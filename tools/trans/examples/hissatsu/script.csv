@@ -1,0 +1,2 @@
+id,japanese,english,note
+menu_play,パチンコをする,PLAY PACHINKO,Pointer at A00.BIN:0x2abac; prototype only

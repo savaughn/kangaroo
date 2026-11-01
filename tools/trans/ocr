@@ -1,0 +1,32 @@
+#!/usr/bin/env python3
+"""Check emulator screenshots with the locally installed Tesseract OCR."""
+import argparse
+import pathlib
+import subprocess
+import sys
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument('image', type=pathlib.Path)
+    p.add_argument('--expect', action='append', default=[], help='expected English text')
+    p.add_argument('--psm', type=int, default=11)
+    args = p.parse_args()
+    result = subprocess.run(
+        ['tesseract', 'stdin', 'stdout', '-l', 'eng', '--psm', str(args.psm)],
+        input=args.image.read_bytes(), capture_output=True,
+    )
+    if result.returncode:
+        sys.stderr.buffer.write(result.stderr)
+        return result.returncode
+    text = result.stdout.decode(errors='replace').strip()
+    print(text)
+    for expected in args.expect:
+        if expected.casefold() not in ' '.join(text.split()).casefold():
+            print(f'expected text not found: {expected}', file=sys.stderr)
+            return 1
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
