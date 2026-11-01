@@ -132,7 +132,8 @@ module SSMaster(
 // Debug LED                                         //
 ///////////////////////////////////////////////////////
 
-	assign LED0 = 1'b0;
+	// Both LEDs are active low: a set SS_CTRL bit turns the LED off.
+	assign LED0 = ss_reg_ctrl[9];
 	assign LED1 = ss_reg_ctrl[8];
 
 	wire NRESET = ST_GPIO0;
