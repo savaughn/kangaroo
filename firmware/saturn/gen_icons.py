@@ -24,6 +24,9 @@ def tile(im, x, y):
     return [list(im.crop((x, y, x + 16, y + 16)).getdata())[r * 16:(r + 1) * 16]
             for r in range(16)]
 
+def mirror(pixels):
+    return [pixels[y * 16 + 15 - x] for y in range(16) for x in range(16)]
+
 def recolor(tile_pixels):
     result = []
     for row in tile_pixels:
@@ -40,7 +43,6 @@ icons = {
     "B": recolor(tile(buttons, 16, 16)),
     "X": recolor(tile(buttons, 16, 48)),
     "L": recolor(tile(buttons, 16, 112)),
-    "R": recolor(tile(buttons, 96, 112)),
     "D": recolor(tile(cross, 16, 0)),
 }
 
@@ -61,12 +63,13 @@ def relabel(pixels, glyph, x0, x1, y0, y1, gx, gy):
 icons["C"] = relabel(icons["A"],
     ["01110", "10001", "10000", "10000", "10001", "01110"],
     6, 11, 4, 10, 6, 4)
+# The right shoulder is the left one flipped, so the two bumpers match.
+icons["R"] = relabel(mirror(icons["L"]),
+    ["1110", "1001", "1001", "1110", "1010", "1001"],
+    5, 12, 5, 11, 6, 5)
 icons["L"] = relabel(icons["L"],
     ["1000", "1000", "1000", "1000", "1000", "1111"],
     5, 12, 5, 11, 6, 5)
-icons["R"] = relabel(icons["R"],
-    ["1110", "1001", "1001", "1110", "1010", "1001"],
-    5, 12, 5, 11, 7, 5)
 
 # Page arrows for the footer. Drawn in the label color, index 8.
 ARROW_LEFT = [

@@ -481,15 +481,22 @@ void put_box(int x1, int y1, int x2, int y2, int c)
 /******************************************************************************/
 
 
-#define PAD_REPEAT_TIME  500
-#define PAD_REPEAT_RATE  100
+#define PAD_REPEAT_TIME  1000
+#define PAD_REPEAT_RATE  220
+/* A change must hold this long before it counts, so switch bounce is ignored. */
+#define PAD_DEBOUNCE_TIME 50
+/* Minimum gap between D-pad presses, so quick taps don't outrun the cursor. */
+#define DPAD_TAP_GAP     220
+#define DPAD_BITS        (PAD_UP|PAD_DOWN|PAD_LEFT|PAD_RIGHT)
+#define SHOULDER_BITS    (PAD_LT|PAD_RT)
 
 static u32 last_pdat = 0;
 static u32 last_value;
 static u32 curr_pdat = 0;
 static int pdat_state = 0;
-static int pdat_count = 0;
 static int pdat_wait;
+static int pdat_stable;
+static int dpad_ready;
 
 u32 conio_getc(void)
 {
@@ -503,14 +510,13 @@ u32 conio_getc(void)
 		if(pdat != curr_pdat){
 			curr_pdat = pdat;
 			pdat_state = 1;
-			pdat_count = 0;
+			pdat_stable = get_timer() + MS2TICK(PAD_DEBOUNCE_TIME);
 		}
 		break;
 	case 1:
 		// 等待稳定
 		if(pdat == curr_pdat){
-			pdat_count += 1;
-			if(pdat_count==2){
+			if(get_timer()>=pdat_stable){
 				pdat_state = 2;
 			}
 		}else{
@@ -529,6 +535,11 @@ u32 conio_getc(void)
 			pdat_state = 0;
 		}
 		last_value = (pdat<<16) | curr_pdat;
+		if(pdat & curr_pdat & DPAD_BITS){
+			if(get_timer()<dpad_ready)
+				return 0;
+			dpad_ready = get_timer() + MS2TICK(DPAD_TAP_GAP);
+		}
 		return last_value;
 	case 3:
 		// 重复状态
@@ -536,8 +547,9 @@ u32 conio_getc(void)
 			pdat_state = 0;
 		}else{
 			if(get_timer()>=pdat_wait){
-				pdat_wait  = PAD_REPEAT_RATE;
-				return last_value;
+				pdat_wait  = get_timer() + MS2TICK(PAD_REPEAT_RATE);
+				/* The shoulder buttons act once per press, so they never repeat. */
+				return last_value & ~(SHOULDER_BITS<<16);
 			}
 		}
 		break;
@@ -553,7 +565,9 @@ u32 conio_getc(void)
 
 #define MENU_LB  8
 #define MENU_RB  311
-#define MENU_TEXT_RB 284
+#define MENU_TEXT_LB (MENU_LB+8)
+#define MENU_TEXT_RB (MENU_RB-8)
+#define MENU_MARK_X (MENU_TEXT_RB-5)
 #define STYLE(fg,bg) (0x10000 | ((fg)<<8) | (bg))
 #define UI_BG 17
 #define UI_PANEL 18
@@ -635,18 +649,24 @@ int menu_draw_string(int x, int y, int color, char *str, int lb, int rb)
 }
 
 
+/* Favorited rows leave room for the star, so their text ends before it. */
+static int item_rb(int mark)
+{
+	return mark? MENU_MARK_X-4: MENU_TEXT_RB;
+}
+
 static void draw_menu_item(int index, char *item, int select, int mark)
 {
 	int y = MENU_ROW_Y+index*16;
 	int bg = select? UI_SELECT : (index&1? UI_PANEL : UI_ROW);
 	put_box(MENU_LB, y, MENU_RB, y+15, bg);
 	if(select) put_box(MENU_LB, y, MENU_LB+2, y+15, UI_ACCENT);
-	menu_draw_string(MENU_LB+8, y, STYLE(UI_TEXT,bg), item, MENU_LB+8, MENU_TEXT_RB);
-	if(mark) menu_draw_string(293, y, STYLE(UI_ACCENT,bg), "*", 293, 310);
+	menu_draw_string(MENU_TEXT_LB, y, STYLE(UI_TEXT,bg), item, MENU_TEXT_LB, item_rb(mark));
+	if(mark) menu_draw_string(MENU_MARK_X, y, STYLE(UI_ACCENT,bg), "*", MENU_MARK_X, 310);
 }
 
 
-static int draw_menu_item_select(int index, char *item)
+static int draw_menu_item_select(char *item, int rb)
 {
 	int x;
 	int color = STYLE(UI_TEXT,UI_SELECT);
@@ -654,16 +674,16 @@ static int draw_menu_item_select(int index, char *item)
 
 	memset(sel_pbuf, UI_SELECT, llen*16);
 
-	x = MENU_LB+8-sel_offset;
+	x = MENU_TEXT_LB-sel_offset;
 	i = 0;
 	while(sel_fdat[i]){
 		adv = (sel_fdat[i])[0];
-		if(x+adv>=MENU_LB+8){
-			fb_draw_font_buf(sel_pbuf, x, color, sel_fdat[i], MENU_LB+8, MENU_TEXT_RB);
+		if(x+adv>=MENU_TEXT_LB){
+			fb_draw_font_buf(sel_pbuf, x, color, sel_fdat[i], MENU_TEXT_LB, rb);
 		}
 		i += 1;
 		x += adv;
-		if(x>MENU_TEXT_RB){
+		if(x>rb){
 			return 1;
 		}
 	}
@@ -690,23 +710,29 @@ static void put_select_item(MENU_DESC *menu)
 	}
 	put_box(MENU_LB, y, MENU_LB+2, y+15, UI_ACCENT);
 	if(menu->marks[menu->current])
-		menu_draw_string(293, y, STYLE(UI_ACCENT,UI_SELECT), "*", 293, 310);
+		menu_draw_string(MENU_MARK_X, y, STYLE(UI_ACCENT,UI_SELECT), "*", MENU_MARK_X, 310);
 }
 
 
-#define SEL_IDLE_TIME 1000
+#define SEL_START_TIME 5000
+#define SEL_END_TIME 2000
+/* One frame in this many holds still, so the text scrolls a little slower. */
+#define SEL_HOLD_EVERY 5
 static int scroll_oob;
 static int stimer_end;
 
+/* Scroll the selected title until its end shows, pause, jump back to the
+ * start, pause, and repeat. */
 void menu_timer(MENU_DESC *menu)
 {
+	int i = menu->current;
 
 	if(sel_state==0){
 		if(sel_oob==0)
 			return;
 
 		int now = get_timer();
-		stimer_end = now + MS2TICK(SEL_IDLE_TIME);
+		stimer_end = now + MS2TICK(SEL_START_TIME);
 		sel_state = 1;
 	}else if(sel_state==1){
 		int now = get_timer();
@@ -715,9 +741,10 @@ void menu_timer(MENU_DESC *menu)
 			sel_offset = 0;
 		}
 	}else if(sel_state==2){
-		sel_offset += 1;
-		int i = menu->current;
-		scroll_oob = draw_menu_item_select(i, menu->items[i]);
+		if(++sel_cnt%SEL_HOLD_EVERY){
+			sel_offset += 1;
+			scroll_oob = draw_menu_item_select(menu->items[i], item_rb(menu->marks[i]));
+		}
 		sel_state = 3;
 	}else if(sel_state==3){
 		if((TVSTAT&0x0008)==0)
@@ -726,29 +753,22 @@ void menu_timer(MENU_DESC *menu)
 		if(scroll_oob==0){
 			sel_state = 4;
 			int now = get_timer();
-			stimer_end = now + MS2TICK(SEL_IDLE_TIME);
+			stimer_end = now + MS2TICK(SEL_END_TIME);
 		}else{
 			sel_state = 2;
 		}
 	}else if(sel_state==4){
 		int now = get_timer();
 		if(now>=stimer_end){
+			sel_offset = 0;
+			draw_menu_item_select(menu->items[i], item_rb(menu->marks[i]));
 			sel_state = 5;
 		}
 	}else if(sel_state==5){
-		sel_offset -= 1;
-		int i = menu->current;
-		draw_menu_item_select(i, menu->items[i]);
-		sel_state = 6;
-	}else if(sel_state==6){
 		if((TVSTAT&0x0008)==0)
 			return;
 		put_select_item(menu);
-		if(sel_offset==0){
-			sel_state = 0;
-		}else{
-			sel_state = 5;
-		}
+		sel_state = 0;
 	}
 
 }
@@ -768,7 +788,7 @@ static void sel_init(MENU_DESC *menu)
 	}
 	sel_fdat[n] = NULL;
 
-	sel_oob = (w>(MENU_TEXT_RB+1-MENU_LB-8))? 1: 0;
+	sel_oob = (w>(item_rb(menu->marks[menu->current])+1-MENU_TEXT_LB))? 1: 0;
 	sel_state = 0;
 	sel_cnt = 0;
 	sel_offset = 0;
@@ -819,9 +839,12 @@ void draw_menu_frame(MENU_DESC *menu)
 	if(menu->view==4){
 		menu_draw_string(8, 36, STYLE(UI_TEXT,UI_BG), "LAST BOOT LOG", 8, 310);
 	}else{
-		/* The shoulder buttons switch tabs, so they sit at the row's ends. */
-		draw_icon(4, 8, 34);
-		x = 28;
+		/* Center the tab names, with the shoulder buttons on their outer ends. */
+		int span = -TAB_GAP;
+		for(int i=0; i<4; i++)
+			span += menu_string_width(tabs[i]) + TAB_GAP;
+		x = (fbw-span)/2;
+		draw_icon(4, x-4-16, 40);
 		for(int i=0; i<4; i++){
 			active = menu->view==i || (menu->view==5 && i==3);
 			w = menu_string_width(tabs[i]);
@@ -829,7 +852,7 @@ void draw_menu_frame(MENU_DESC *menu)
 			if(active) put_hline(54, x, x+w-1, UI_ACCENT);
 			x += w + TAB_GAP;
 		}
-		draw_icon(5, x-TAB_GAP+4, 34);
+		draw_icon(5, x-TAB_GAP+4, 40);
 	}
 	put_hline(57, 0, 319, UI_PANEL);
 

@@ -239,10 +239,8 @@ static void fill_page(void)
 		}
 		else if(idx<ngames){
 			char *name = game_name(idx);
-			if(category_open){
-				int len = category_prefix(idx);
-				if(len) name += len+3;
-			}
+			int len = category_prefix(idx);
+			if(len) name += len+3;
 			utf8_copy(tmp, name, 92);
 		}
 		else if(idx==ngames)
