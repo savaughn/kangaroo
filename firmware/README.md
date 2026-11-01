@@ -7,6 +7,8 @@ sector-rate streaming, 4.45 s authentication — so the games just run.
 
 Replaces SAROO's two software parts and keeps its FPGA bitstream:
 
+The SD card mounts at `/Volumes/saturnsd` on the Mac.
+
 | File on the SD card | Built from | Size |
 |---|---|---|
 | `/SAROO/mcuapp.bin` | `mcu/` (STM32H750, arm-none-eabi-gcc) | 42 KB |
@@ -98,7 +100,7 @@ timing = fast
 The 320×240 screen keeps the title 16 pixels below the top edge and the
 single row of controller hints 17 pixels above the bottom edge. Nine games
 fit between the collection tabs and the footer. The hint labels are short:
-**tabs/page**, **nav**, **play/open**, **fast**, **fav**, and **bk**. They change
+**page**, **play/open**, **fast**, **favorite**, and **bk**. They change
 with the current screen, so the category picker shows **open** and the boot
 log shows **page** and **bk**.
 

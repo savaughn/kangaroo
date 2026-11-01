@@ -564,6 +564,7 @@ u32 conio_getc(void)
 #define MENU_ROW_Y 60
 #define MENU_HINT_Y 207
 int menu_draw_string(int x, int y, int color, char *str, int lb, int rb);
+static int menu_string_width(char *str);
 
 static void draw_icon(int kind, int x, int y)
 {
@@ -575,25 +576,39 @@ static void draw_icon(int kind, int x, int y)
 	}
 }
 
-static void draw_hint(int icon, int x, int y, char *label)
+#define HINT_GAP 14
+#define TAB_GAP 8
+
+/* Draws one controller hint at x and returns the x just past it. */
+static int draw_hint(int icon, int x, int y, char *label)
 {
 	draw_icon(icon, x, y);
 	menu_draw_string(x+17, y, STYLE(UI_TEXT,UI_BG), label, x+17, MENU_RB);
+	return x + 17 + menu_string_width(label) + HINT_GAP;
 }
 
 static void draw_footer(MENU_DESC *menu)
 {
+	int x, px;
+
 	put_box(0, 206, 319, 239, UI_BG);
 	put_hline(206, 0, 319, UI_ACCENT);
-	draw_icon(4, 8, MENU_HINT_Y);
-	draw_icon(5, 23, MENU_HINT_Y);
-	menu_draw_string(40, MENU_HINT_Y, STYLE(UI_TEXT,UI_BG),
-		menu->view==4? "page" : "tabs", 40, 73);
-	draw_hint(6, 78, MENU_HINT_Y, "nav");
-	if(menu->view!=4) draw_hint(0, 124, MENU_HINT_Y, menu->view==3? "open" : "play");
-	if(menu->view!=3 && menu->view!=4) draw_hint(2, 178, MENU_HINT_Y, "fast");
-	if(menu->view!=3 && menu->view!=4) draw_hint(3, 232, MENU_HINT_Y, "fav");
-	if(menu->view==4 || menu->view==5) draw_hint(1, 278, MENU_HINT_Y, "bk");
+	draw_icon(7, 8, MENU_HINT_Y);
+	draw_icon(8, 23, MENU_HINT_Y);
+	menu_draw_string(40, MENU_HINT_Y, STYLE(UI_TEXT,UI_BG), "page", 40, 73);
+	x = 40 + menu_string_width("page") + HINT_GAP;
+	if(menu->view!=4)
+		x = draw_hint(0, x, MENU_HINT_Y, menu->view==3? "open" : "play");
+	if(menu->view!=3 && menu->view!=4)
+		x = draw_hint(2, x, MENU_HINT_Y, "fast");
+	if(menu->view!=3 && menu->view!=4)
+		x = draw_hint(3, x, MENU_HINT_Y, "favorite");
+	if(menu->view==4 || menu->view==5)
+		draw_hint(1, x, MENU_HINT_Y, "bk");
+	if(menu->pages[0]){
+		px = 312 - menu_string_width(menu->pages);
+		menu_draw_string(px, MENU_HINT_Y, STYLE(UI_TEXT,UI_BG), menu->pages, px, MENU_RB);
+	}
 }
 
 static int sel_oob;
@@ -781,20 +796,40 @@ void menu_update(MENU_DESC *menu, int new)
 }
 
 
+static int menu_string_width(char *str)
+{
+	int ch, w = 0;
+
+	while( (ch=utf8_to_ucs(&str)) )
+		w += find_font(ch)[0];
+	return w;
+}
+
 void draw_menu_frame(MENU_DESC *menu)
 {
 	static char *tabs[4] = { "ALL", "FAV", "RECENT", "CATEGORIES" };
-	static int tx[4] = { 8, 58, 111, 186 };
+	int x, w, active;
+
 	memset(fbptr, UI_BG, fbh*llen);
 	put_box(0, 12, 319, 32, UI_PANEL);
 	menu_draw_string(8, 16, STYLE(UI_TEXT,UI_PANEL), menu->title, 8, 311);
-	for(int i=0; i<4 && menu->view!=4; i++){
-		int active = menu->view==i || (menu->view==5 && i==3);
-		menu_draw_string(tx[i], 36, STYLE(active? UI_TEXT : 22,UI_BG), tabs[i], tx[i], 310);
-		if(active) put_hline(54, tx[i], tx[i]+(i==3? 78 : i==2? 52 : 34), UI_ACCENT);
-	}
-	if(menu->view==4)
+	x = 312 - menu_string_width(menu->tab);
+	menu_draw_string(x, 16, STYLE(UI_TEXT,UI_PANEL), menu->tab, x, 311);
+	if(menu->view==4){
 		menu_draw_string(8, 36, STYLE(UI_TEXT,UI_BG), "LAST BOOT LOG", 8, 310);
+	}else{
+		/* The shoulder buttons switch tabs, so they sit at the row's ends. */
+		draw_icon(4, 8, 34);
+		x = 28;
+		for(int i=0; i<4; i++){
+			active = menu->view==i || (menu->view==5 && i==3);
+			w = menu_string_width(tabs[i]);
+			menu_draw_string(x, 36, STYLE(active? UI_TEXT : 22,UI_BG), tabs[i], x, 310);
+			if(active) put_hline(54, x, x+w-1, UI_ACCENT);
+			x += w + TAB_GAP;
+		}
+		draw_icon(5, x-TAB_GAP+4, 34);
+	}
 	put_hline(57, 0, 319, UI_PANEL);
 
 	menu_update(menu, -1);

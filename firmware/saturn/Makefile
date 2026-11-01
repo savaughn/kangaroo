@@ -2,11 +2,13 @@
 # Needs the sh-elf GCC 3.4.3 toolchain from ../../toolchain.
 
 TOOLCHAIN ?= ../../toolchain/sh-elf/bin
+VERSION   ?= 0.1
 CC      = $(TOOLCHAIN)/sh-elf-gcc
 AS      = $(TOOLCHAIN)/sh-elf-as
 OBJCOPY = $(TOOLCHAIN)/sh-elf-objcopy
 
-CFLAGS  = -Wall -m2 -Os -fomit-frame-pointer -std=c99
+CFLAGS  = -Wall -m2 -Os -fomit-frame-pointer -std=c99 \
+	-DKANGAROO_VERSION=\"$(VERSION)\"
 LDFLAGS = -nostartfiles -T ldscript
 LIBS    = -lgcc
 
@@ -32,6 +34,9 @@ obj/%.o: %.c main.h
 	$(CC) -c $< -o $@ $(CFLAGS)
 
 obj/conio.o: button_icons.h
+
+# A new VERSION rebuilds every object, since each one bakes it in.
+$(OBJ): Makefile
 
 obj/%.o: %.S
 	$(CC) -c $< -o $@

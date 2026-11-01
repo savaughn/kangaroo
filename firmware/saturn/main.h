@@ -399,6 +399,8 @@ typedef struct menu_desc_t {
 	int num;
 	int current;
 	char title[64];
+	char tab[64];
+	char pages[16];
 	char items[MENU_ITEMS][96];
 	u8 marks[MENU_ITEMS];
 	int view; /* All, Favorites, Recent, Categories, or boot log. */

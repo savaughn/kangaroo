@@ -196,6 +196,8 @@ static void fill_log_page(void)
 		add_menu_item(&menu, "(no CD-block commands since the last boot)");
 	snprintf(menu.title, sizeof(menu.title), "Boot log: %d  page %d/%d  B: back",
 		(int)log_total(), log_page+1, log_pages);
+	menu.tab[0] = 0;
+	menu.pages[0] = 0;
 	if(menu.current>=menu.num)
 		menu.current = menu.num-1;
 }
@@ -259,11 +261,14 @@ static void fill_page(void)
 	if(category_open){
 		char name[40];
 		category_name(category_selected, name, sizeof(name));
-		snprintf(menu.title, sizeof(menu.title), "%s  %d  %d/%d", name, view_count, page+1, npages);
+		menu.title[0] = 0;
+		snprintf(menu.tab, sizeof(menu.tab), "%s  %d", name, view_count);
 	}else{
 		static char *names[4] = { "ALL GAMES", "FAVORITES", "RECENT", "CATEGORIES" };
-		snprintf(menu.title, sizeof(menu.title), "SAROO  %s  %d  %d/%d", names[view], view_count, page+1, npages);
+		snprintf(menu.title, sizeof(menu.title), "Kangaroo v%s", KANGAROO_VERSION);
+		snprintf(menu.tab, sizeof(menu.tab), "%s  %d", names[view], view_count);
 	}
+	snprintf(menu.pages, sizeof(menu.pages), "%d/%d", page+1, npages);
 	if(menu.current>=menu.num)
 		menu.current = menu.num-1;
 }

@@ -40,11 +40,11 @@ compared on the Mac.
    **Saved. Done - power off.**, switch off.
 6. Put the SD card in the Mac and run:
    ```bash
-   python3 tests/cdtiming/analyze.py /Volumes/<card name>
+   python3 tests/cdtiming/analyze.py /Volumes/saturnsd
    ```
    For every event in one scenario from both logs:
    ```bash
-   python3 tests/cdtiming/analyze.py /Volumes/<card name> --timeline seek2
+   python3 tests/cdtiming/analyze.py /Volumes/saturnsd --timeline seek2
    ```
 
 The test writes `cdt_real.bin`, `cdt_saroo.bin` and `cdt_screen.txt` into
