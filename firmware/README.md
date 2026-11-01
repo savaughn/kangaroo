@@ -21,6 +21,11 @@ make -C saturn       # -> saturn/ssfirm.bin
 ./install.sh --restore
 ```
 
+`install.sh` also stages the FPGA bitstream (`fpga/out/rtl/SSMaster.rbf`, or
+`FPGA_RBF=...`) as `/SAROO/update/SSMaster.rbf` and ejects the card when it
+finishes. Flash it from the Start page (Start > Update FPGA now), then power
+cycle. `--restore` ejects the card too.
+
 ## How a game boots
 
 SAROO patches the BIOS's boot code and each game's memory (`game_patch.c`,
@@ -160,6 +165,10 @@ cart_boot = 1        ; overrides the global setting (0 or 1)
 `cart_boot` is read per game, falling back to `[global]`, and defaults to 0.
 It is ignored for `cart = rom:...`.
 
+The cart LEDs are switched from the menu's Info page. Their state is kept in
+`/SAROO/leds.txt` (`on` or `off`), not in `saroocfg.txt`, so a power cycle
+keeps the choice. A missing file means on.
+
 ## Menu
 
 The 320×240 screen keeps the title 16 pixels below the top edge and the
@@ -172,7 +181,7 @@ boot log shows **page** and **back**.
 | Button | Action |
 |---|---|
 | A | boot with the configured timing |
-| Start | open the build information page; press Start again, or B, to close it |
+| Start | open the Start page (build information, FPGA update, cart LEDs); press Start again, or B, to close it |
 | C | boot with fast loading (no seek or sector timing) |
 | X | add or remove the selected game from Favorites |
 | L / R | switch All, Favorites, Recent, Categories |
@@ -187,6 +196,13 @@ there is no automatic genre classification. The menu uses 16×16 controller
 icons from ElvGames' *Controller Buttons 16x16 Pixelart* pack. Its missing C
 button and Saturn L/R labels were drawn to match the supplied sprites.
 Credit: ElvGames.
+
+The Start page shows the menu, FPGA and MCU versions and whether an FPGA file
+is staged in `/SAROO/update`. **Update FPGA now** asks for a second A press,
+then shows a "Don't turn off the console" modal while the MCU flashes the
+bitstream. On success it asks for a power cycle; on failure it says no update
+was written. **Turn the cart LEDs off** (or on) switches both debug LEDs on the cart; the
+choice is saved (see the `saroocfg.txt` section).
 
 The last two entries in All are **Boot the CD in the drive** (the FPGA hands the
 bus back to the real CD block, then the console resets) and **Last boot
@@ -231,8 +247,9 @@ no patches, and plays normally with CD audio. The first hardware run found
 a bug the emulator test had missed: get-then-delete kept a sector the game
 had read only partly, so OutRun's data came out shifted.
 Amagi Shien (Japan) and Hissatsu Pachinko Collection (Japan), which SAROO
-patches because they hang at the SEGA logo, boot unpatched: like a real drive, the status now reads BUSY for
-20 ms after a pause instead of going straight to PAUSE. The later drive
+patches because they hang at the SEGA logo, boot unpatched. Like a real
+drive, the status now reads BUSY for 20 ms after a pause instead of going
+straight to PAUSE. The later drive
 changes above (seek position, auth timing, end of range, report rate, stop) have
 not been on hardware yet.
 
@@ -242,5 +259,8 @@ not been on hardware yet.
   states). This needs the FPGA work in `DESIGN.md`.
 - MPEG card commands (answered as "no card"), CD+G subcode (empty packs),
   modem games, and cheat or debugger hooks.
-- FPGA/MCU firmware updates from the menu. Use SAROO's firmware for those,
-  then reinstall.
+- MCU and ssfirm updates from the menu. Those are copied from the Mac with
+  `install.sh`. The FPGA can be updated from the Start page (see Menu).
+- Ripping a disc to the SD card. The plan, with open questions, is in
+  [RIP_TO_SD.md](RIP_TO_SD.md); nothing in it is implemented or tested on
+  hardware.

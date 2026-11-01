@@ -206,6 +206,10 @@ directly whether the timing assumptions in section 2 hold. Any non-zero
 high byte in an ASR-patched game is a fault. The version register stays
 at `0x1206`, so existing firmware sees no difference.
 
+The two debug LEDs are active low. LED1 follows `SS_CTRL` bit 8
+(`SAROO_LED`) and LED0 follows bit 9 (`SAROO_LED0`); a set bit turns its LED
+off. The menu's cart LED switch sets both bits together (`SAROO_LEDS`).
+
 ## 4. Worst case, in clocks
 
 From R0 (the clock `ss_rd_start` is seen), with tRCD = tRP = 2,
@@ -320,4 +324,6 @@ coherence fixes are not tested on hardware yet (test 5).
   hint.
 - Flashing needs SAROO's own mcuapp for one boot, because only it has
   `fpga_update`. Porting that into the Kangaroo mcuapp (`firmware/mcu`)
-  would remove the swap.
+  would remove the swap. The Start page's Update FPGA row calls
+  `MC_FPGA_UPDATE` in the Kangaroo MCU; check that the call links and flashes
+  before relying on it in place of the swap.
