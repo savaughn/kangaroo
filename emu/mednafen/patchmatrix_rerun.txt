@@ -1,0 +1,9 @@
+# Games from patchmatrix.txt that ran before the 20:28:31 ssrun rebuild;
+# rerun on the new build into runs/patchmatrix_rerun. See firmware/PATCH_MATRIX.md.
+NOeL 3 - Not Digital (Japan) (Disc 2)
+NOeL 3 - Not Digital (Japan) (Disc 3)
+Friends - Seishun no Kagayaki (Japan) (Disc 2) (Special Disc)
+Dungeons & Dragons Collection (Japan) (Disc 2) (Shadow over Mystara)
+Pia Carrot e Youkoso!! 2 (Japan) (Disc 2) (Special Disc) (1M)
+Metal Slug - Super Vehicle-001 (Japan)
+Real Bout Garou Densetsu Special (Japan)

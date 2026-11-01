@@ -1,0 +1,232 @@
+--- a/src/ss/cdb.cpp	2026-10-31 09:56:23
++++ b/src/ss/cdb.cpp	2026-10-31 09:56:40
+@@ -539,6 +539,8 @@
+ //static bool CommandYield;
+ static int64 CommandClockCounter;
+ static uint32 CDB_ClockRatio;
++
++#include "../../../saroo/cdb_saroo.inc"
+ 
+ static struct
+ {
+@@ -1502,6 +1504,7 @@
+ 
+ void CDB_Init(void)
+ {
++ CDB_LogInit();
+  lastts = 0;
+  Cur_CDIF = NULL;
+  TrayOpen = false;
+@@ -1509,6 +1512,7 @@
+ 
+ void CDB_Kill(void)
+ {
++ CDB_LogSave();
+ 
+ }
+ 
+@@ -1532,11 +1536,20 @@
+ 
+ static INLINE void RecalcIRQOut(void)
+ {
++ if(Saroo_Active)
++  return;
+  SCU_SetInt(16, (bool)(HIRQ & HIRQ_Mask));
+ }
+ 
+ void CDB_Reset(bool powering_up)
+ {
++ if(Saroo_Active)
++ {
++  saroo_saturn_reset();
++  if(powering_up)
++   saroo_power_on();
++  return;
++ }
+  if(powering_up)
+  {
+   //
+@@ -1640,6 +1653,7 @@
+ 
+ static INLINE void TriggerIRQ(unsigned bs)
+ {
++ CmdLog_Raise(bs);
+  HIRQ |= bs;
+ 
+  RecalcIRQOut();
+@@ -2513,6 +2527,14 @@
+ 
+ void CDB_GetCDDA(uint16* outbuf)
+ {
++ if(Saroo_Active)
++ {
++  int16 o[2];
++  saroo_cdda(o);
++  outbuf[0] = o[0];
++  outbuf[1] = o[1];
++  return;
++ }
+  outbuf[0] = outbuf[1] = 0;
+ 
+  if(CDDABuf_Count)
+@@ -2543,6 +2565,9 @@
+ 
+ sscpu_timestamp_t CDB_Update(sscpu_timestamp_t timestamp)
+ {
++ if(Saroo_Active)
++  return Saroo_Update(timestamp);
++
+  if(MDFN_UNLIKELY(timestamp < lastts))
+  {
+   SS_DBG(SS_DBG_WARNING | SS_DBG_CDB, "[CDB] [BUG] timestamp(%d) < lastts(%d)\n", timestamp, lastts);
+@@ -2551,6 +2576,7 @@
+  {
+   int64 clocks = (int64)(timestamp - lastts) * CDB_ClockRatio;
+   lastts = timestamp;
++  CDB_AddClocks(clocks);
+ 
+   Drive_Run(clocks);
+ 
+@@ -2585,6 +2611,7 @@
+      CTR.CD[i] = CData[i];
+ 
+     CTR.Command = CTR.CD[0] >> 8;
++    CmdLog_Begin(CTR.CD, HIRQ);
+     if(MDFN_UNLIKELY(ss_dbg_mask & SS_DBG_CDB))
+     {
+      char cdet[128];
+@@ -3992,6 +4019,7 @@
+      }
+     }
+ 
++    CmdLog_End(Results);
+     continue;
+     //
+     //
+@@ -4092,6 +4120,9 @@
+ 
+ uint16 CDB_Read(uint32 offset)
+ {
++ if(Saroo_Active)
++  return Saroo_Read(offset);
++
+  uint16 ret = 0; //0xFFFF;
+ 
+ #if 1
+@@ -4144,6 +4175,12 @@
+ 
+ void CDB_Write_DBM(uint32 offset, uint16 DB, uint16 mask)
+ {
++ if(Saroo_Active)
++ {
++  Saroo_Write(offset, DB, mask);
++  return;
++ }
++
+  sscpu_timestamp_t nt = CDB_Update(SH7095_mem_timestamp);
+ 
+  //SS_DBG(SS_DBG_WARNING | SS_DBG_CDB, "[CDB] Write %02x %04x %04x\n", offset, DB, mask);
+@@ -4227,6 +4264,9 @@
+ 
+ void CDB_StateAction(StateMem* sm, const unsigned load, const bool data_only)
+ {
++ if(Saroo_Active)
++  return;	// no save states with the SAROO firmware
++
+  SFORMAT StateRegs[] =
+  {
+   SFVAR(GetSecLen),
+--- a/src/ss/cart.cpp
++++ b/src/ss/cart.cpp
+@@ -20,6 +20,7 @@
+ */
+ 
+ #include "ss.h"
++#include <cstdlib>
+ #include <mednafen/mednafen.h>
+ #include <mednafen/FileStream.h>
+ #include <mednafen/general.h>
+@@ -39,6 +40,26 @@
+ 
+ CartInfo Cart;
+ 
++extern "C" uint8_t host_pack[0x800000];
++
++template<typename T, bool IsWrite>
++static MDFN_HOT void SarooPack_RW_DB(uint32 A, uint16* DB)
++{
++ const uint32 o = (A - 0x02800000) & 0x7FFFFF;
++ if(IsWrite)
++ {
++  if(sizeof(T) == 1)
++   host_pack[o ^ 1] = (A & 1) ? *DB : (*DB >> 8);
++  else
++  {
++   host_pack[o] = *DB;
++   host_pack[(o + 1) & 0x7FFFFF] = *DB >> 8;
++  }
++ }
++ else
++  *DB = host_pack[o] | (uint16(host_pack[(o + 1) & 0x7FFFFF]) << 8);
++}
++
+ template<typename T>
+ static MDFN_HOT void DummyRead(uint32 A, uint16* DB)
+ {
+@@ -172,6 +193,10 @@
+ 	CART_CS1RAM_Init(&Cart);
+ 	break;
+ 
++  case CART_SAROO:
++	CART_Backup_Init(&Cart);
++	break;
++
+   case CART_STV:
+ 	CART_STV_Init(&Cart, gf, sgi);
+ 	break;
+@@ -185,6 +210,17 @@
+ //	break;
+  }
+ 
++ /* The real SAROO free window is present alongside any RAM/backup mode. */
++ const char* cdb = std::getenv("MDFN_SS_CDB");
++ if(cart_type == CART_SAROO || (cdb && !strcmp(cdb, "saroo")))
++ {
++  SS_SetPhysMemMap(0x02800000, 0x02FFFFFF,
++   reinterpret_cast<uint16*>(host_pack), 0x800000, true);
++  Cart.CS01_SetRW8W16(0x02800000, 0x02FFFFFF,
++   SarooPack_RW_DB<uint16, false>, SarooPack_RW_DB<uint8, true>,
++   SarooPack_RW_DB<uint16, true>);
++ }
++
+  for(auto& m : Cart.CS01_RW)
+   assert(m.Read16 != nullptr && m.Write8 != nullptr && m.Write16 != nullptr);
+ 
+--- a/src/ss/cart.h
++++ b/src/ss/cart.h
+@@ -91,6 +91,7 @@
+  CART_AR4MP	 = 0x400,
+ 
+  CART_CS1RAM_16M = 0x500,
++	CART_SAROO      = 0x501,
+ 
+  CART_NLMODEM	 = 0x600,
+ 
+--- a/src/ss/ss.cpp
++++ b/src/ss/ss.cpp
+@@ -1333,6 +1333,7 @@
+    { CART_ULTRAMAN, _("Ultraman ROM"), "ss.cart.ultraman_path" },
+    { CART_AR4MP, _("Action Replay 4M Plus"), "ss.cart.satar4mp_path" },
+    { CART_CS1RAM_16M, _("16MiB CS1 RAM"), nullptr },
++   { CART_SAROO, _("SAROO translation RAM"), nullptr },
+    { CART_NLMODEM, _("Netlink Modem"), nullptr },
+    { CART_BOOTROM, _("Bootable ROM"), nullptr }, 
+ 
+@@ -2328,6 +2329,7 @@
+  { "backup", CART_BACKUP_MEM, gettext_noop("Backup Memory(512KiB)") },					\
+  { "extram1", CART_EXTRAM_1M, gettext_noop("1MiB Extended RAM") },					\
+  { "extram4", CART_EXTRAM_4M, gettext_noop("4MiB Extended RAM") },					\
++ { "saroo", CART_SAROO, gettext_noop("SAROO translation RAM") },					\
+  { "cs1ram16", CART_CS1RAM_16M, gettext_noop("16MiB RAM mapped in A-bus CS1") },			\
+  { "ar4mp", CART_AR4MP, NULL }, /* Undocumented, unfinished. gettext_noop("Action Replay 4M Plus") },*/	\
+  /* { "nlmodem", CART_NLMODEM, gettext_noop("NetLink Modem") }, */

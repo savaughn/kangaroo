@@ -1,0 +1,57 @@
+# 50-game sample: Redump zip names (without .zip). Japanese images only, since
+# the target console is a JP Saturn. Most are games SAROO patches
+# (SAROO/Firm_Saturn/game_patch.c); the last few are big titles for variety.
+#
+# The nine test games already on the SD card
+Sega Ages - OutRun (Japan)
+Amagi Shien (Japan)
+Hissatsu Pachinko Collection (Japan) (Rev A)
+Virtua Cop (Japan) (2M)
+Virtua Cop 2 (Japan) (Rev B) (23M)
+Batsugun (Japan)
+Battle Garegga (Japan)
+Kaitei Daisensou (Japan)
+Galaxy Fight - Universal Warriors (Japan) :: press+0.5
+Sol Divide (Japan)
+# SAROO-patched games
+Vampire Savior - The Lord of Vampire (Japan)
+Gouketsuji Ichizoku 3 - Groove on Fight (Japan)
+NOeL 3 - Not Digital (Japan) (Disc 1)
+Friends - Seishun no Kagayaki (Japan) (Disc 1) (Game Disc)
+Dungeons & Dragons Collection (Japan) (Disc 1) (Tower of Doom)
+Astra Superstars (Japan)
+Pocket Fighter (Japan)
+Street Fighter Zero 3 (Japan)
+Metal Slug - Super Vehicle-001 (Japan) (Rev A)
+King of Fighters '96, The (Japan) (4M, 5M)
+King of Fighters '97, The (Japan)
+Samurai Spirits - Zankurou Musouken (Japan)
+Samurai Spirits - Amakusa Kourin (Japan) (En,Ja,Es,Pt)
+Real Bout Garou Densetsu (Japan) (2M)
+Real Bout Garou Densetsu Special (Japan) (Rev A)
+Ultraman - Hikari no Kyojin Densetsu (Japan) :: --cart none
+Super Real Mahjong P7 (Japan) (3M)
+Waku Waku 7 (Japan)
+Fighter's History Dynamite (Japan)
+Final Fight Revenge (Japan)
+X-Men vs. Street Fighter (Japan) (3M)
+Marvel Super Heroes (Japan)
+Marvel Super Heroes vs. Street Fighter (Japan)
+Sega Saturn de Hakken!! Tamagotchi Park (Japan)
+Cyberbots - Fullmetal Madness (Japan) (2M)
+Fighters Megamix (Japan)
+Fighting Vipers (Japan) (Rev C)
+Gotha - Ismailia SenEki (Japan)
+Terra Cresta 3D (Japan) (2M) :: every=1
+Die Hard Trilogy (Japan)
+Kidou Senshi Z Gundam - Zenpen Zeta no Kodou (Japan)
+Pia Carrot e Youkoso!! 2 (Japan) (Disc 1) (Game Disc) (4M)
+Whizz (Japan)
+Vandal Hearts - Ushinawareta Kodai Bunmei (Japan)
+Manx TT SuperBike (Japan)
+Habitat II (Japan)
+Dragon's Dream (Japan)
+# Variety
+Panzer Dragoon (Japan) (5A)
+Sega Rally Championship (Japan)
+Radiant Silvergun (Japan)

@@ -1,0 +1,33 @@
+# Patch matrix: SAROO-patched games (SAROO/Firm_Saturn/game_patch.c game_dbs[])
+# not already covered by sample50.txt. Redump zip names (without .zip),
+# extra ssrun options after ' :: '. Japanese images (or region-free discs
+# that boot on a JP console). See firmware/PATCH_MATRIX.md.
+#
+# Other discs of multi-disc games
+NOeL 3 - Not Digital (Japan) (Disc 2)
+NOeL 3 - Not Digital (Japan) (Disc 3)
+Friends - Seishun no Kagayaki (Japan) (Disc 2) (Special Disc)
+Dungeons & Dragons Collection (Japan) (Disc 2) (Shadow over Mystara)
+Pia Carrot e Youkoso!! 2 (Japan) (Disc 2) (Special Disc) (1M)
+# Other revisions of games in sample50
+Metal Slug - Super Vehicle-001 (Japan)
+Real Bout Garou Densetsu Special (Japan)
+Fighting Vipers (Japan) (Rev A)
+Hissatsu Pachinko Collection (Japan)
+Marvel Super Heroes (Japan) (Demo)
+Super Real Mahjong P7 (Japan) (P's Club Special Edition)
+# Patched games not yet run
+Magical Night Dreams - Cotton 2 (Japan)
+Magical Night Dreams - Cotton Boomerang (Japan)
+King of Fighters '95, The (Japan) (1M) :: --cart none
+Pad Nifty (Japan)
+Popoitto Hebereke (Japan)
+Heart of Darkness (Japan) (Proto) (1996-05-31)
+Batman Forever - The Arcade Game (Japan)
+Game no Tatsujin 2 (Japan)
+Shichuu Suimei Pitagraph (Japan) (2M)
+Sega Ages - Phantasy Star Collection (Japan)
+Croc - Legend of the Gobbos (USA)
+# Product ID collides with a game_dbs entry (patch has a code check)
+Message Navi (Japan)
+Bio Hazard (Japan)
