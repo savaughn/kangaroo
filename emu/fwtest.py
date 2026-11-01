@@ -1,0 +1,417 @@
+#!/usr/bin/env python3
+"""Drive the custom MCU firmware (../firmware/mcu) as the Saturn would.
+
+Follows what the menu and then the stock BIOS do: list and mount an image,
+hand over with MC_BOOT, then init, TOC, auth, IP read, the ISO9660 commands,
+CDDA, seek, repeat, buffer-full and PUT. Prints timings and checks results.
+Usage: fwtest.py MCUAPP.bin [fw.img]
+"""
+import os
+import struct
+import sys
+
+from stm32h7 import Machine
+
+CMOK, DRDY, CSCT, BFUL, PEND, DCHG, ESEL, EHST, ECPY, EFLS, SCDQ = (
+    0x1, 0x2, 0x4, 0x8, 0x10, 0x20, 0x40, 0x80, 0x100, 0x200, 0x400)
+STATUS = {0: "BUSY", 1: "PAUSE", 2: "STANDBY", 3: "PLAY", 4: "SEEK", 5: "SCAN",
+          6: "OPEN", 7: "NODISC", 0xFF: "REJECT"}
+MC_HELLO, MC_LIST, MC_MOUNT, MC_BOOT = 0x0102, 0x0103, 0x0104, 0x0105
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+layout = dict(l.split() for l in open(os.path.join(HERE, "cards/fw/layout.txt")))
+layout = {k: int(v) for k, v in layout.items()}
+
+m = Machine(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else os.path.join(HERE, "fw.img"),
+            trace=None, log=lambda *a: None)
+f = m.fpga
+fails = []
+
+
+def check(cond, what):
+    print("  %s: %s" % ("ok  " if cond else "FAIL", what))
+    if not cond:
+        fails.append(what)
+
+
+def run_until(cond, ms):
+    end = m.us() + ms * 1000
+    return m.run(until_us=end, until=lambda _m: cond()) == "condition"
+
+
+def run_for(ms):
+    m.run(until_us=m.us() + ms * 1000)
+
+
+def ms():
+    return m.us() / 1000
+
+
+def ss(cmd, arg=0, timeout=5000):
+    f.saturn_ss_cmd(cmd, arg)
+    ok = run_until(lambda: f.ss_cmd == 0, timeout)
+    v = f.ss_arg
+    return ok, (v - 0x10000 if v & 0x8000 else v)
+
+
+def cdc(name, cr, timeout=500, quiet=False):
+    t0 = m.us()
+    f.saturn_command(cr)
+    ok = run_until(lambda: f.hirq & CMOK, timeout)
+    r = f.saturn_read_resp()
+    st = r[0] >> 8
+    if not quiet:
+        print("  %-20s %s -> %s %-6s hirq=%04x %.2f ms" % (
+            name, " ".join("%04x" % c for c in cr), " ".join("%04x" % x for x in r),
+            STATUS.get(st if st == 0xFF else st & 0x0F, "%02x" % st), f.hirq, (m.us() - t0) / 1000))
+    if not ok:
+        check(False, name + " got CMOK")
+    return r
+
+
+def status():
+    r = cdc("get_status", [0, 0, 0, 0], quiet=True)
+    return (r[0] >> 8) & 0x0F, ((r[2] & 0xFF) << 16) | r[3], r[0] & 0x0F
+
+
+def wait_hirq(bit, timeout):
+    return run_until(lambda: f.hirq & bit, timeout)
+
+
+def read_fifo(nwords, timeout=2000):
+    out = []
+    end = m.us() + timeout * 1000
+    while len(out) < nwords and m.us() < end:
+        if f.fifo:
+            out += f.saturn_read_fifo(min(64, nwords - len(out)))
+        else:
+            run_until(lambda: bool(f.fifo), 5)
+    return out
+
+
+def wbytes(w):
+    return b"".join(struct.pack("<H", x) for x in w)
+
+
+def be32(b, o):
+    return struct.unpack_from(">I", b, o)[0]
+
+
+def sdram(off, n):
+    return bytes(m.uc.mem_read(0x61000000 + off, n))
+
+
+def play_fad(start, count, mode=0):
+    s, e = 0x800000 | start, 0x800000 | count
+    return [0x1000 | (s >> 16), s & 0xFFFF, (mode << 8) | (e >> 16), e & 0xFFFF]
+
+
+def pattern(n, seed):
+    return bytes((seed + i * 7) & 0xFF for i in range(n))
+
+
+# -- boot and menu ----------------------------------------------------------
+print("boot")
+check(run_until(lambda: b"fw: ready" in m.console, 3000), "firmware ready (%.0f ms)" % ms())
+check(sdram(0, 16) == b"SEGA SEGASATURN ", "ssfirm.bin loaded at CS0")
+f.r[0x14] = 0x8000 | 0x3000                # the menu sets SAROO_EN + 4 MB cart
+
+print("menu")
+ok, v = ss(MC_HELLO)
+check(ok and v == 0x100, "hello -> %#x" % v)
+ok, n = ss(MC_LIST)
+names = [sdram(0x80010 + i * 128, 128).split(b"\0")[0].decode() for i in range(max(n, 0))]
+check(ok and names == ["Alpha", "Test Game"], "list sorted: %s" % names)
+ok, v = ss(MC_MOUNT, 0)
+check(ok and v == 0x2000, "Alpha mounts with cart=1m from saroocfg.txt (%#x)" % v)
+ok, v = ss(MC_MOUNT, 1)
+check(ok and v == 0x3000, "Test Game mounts with the default 4 MB cart (%#x)" % v)
+check(f.hirq & DCHG, "disc change raised")
+
+ok, v = ss(MC_BOOT, 0)
+check(ok and v == 0, "boot handover")
+check(sdram(0, 16) == bytes(16), "cartridge header hidden for the BIOS")
+check(f.resp == [ord('C'), 0x4442, 0x4c4f, 0x434b], "power-on CDBLOCK signature")
+f.saturn_clear_hirq(0xFFFF)
+
+# -- what the BIOS does -----------------------------------------------------
+print("BIOS boot sequence")
+t0 = ms()
+while status()[0] == 0 and ms() - t0 < 1000:
+    run_for(10)
+st, fad, _ = status()
+check(st == 1 and fad == 150, "spin-up -> PAUSE at 150 after %.0f ms" % (ms() - t0))
+cdc("init", [0x0401, 0, 0, 0x040F])
+r = cdc("get_toc", [0x0200, 0, 0, 0])
+toc = wbytes(read_fifo(204))
+cdc("end_trans", [0x0600, 0, 0, 0])
+check(be32(toc, 0) == 0x41000096, "TOC track 1 data at 150")
+check(be32(toc, 4) == 0x01000000 | layout["audio_index1"], "TOC track 2 audio at %d" % layout["audio_index1"])
+check(be32(toc, 101 * 4) & 0xFFFFFF == layout["audio_end"], "TOC leadout %d" % layout["audio_end"])
+f.saturn_clear_hirq(EFLS | CSCT)
+r = cdc("auth_device", [0xE000, 0, 0, 0])
+check(r[0] >> 8 == 1 and r[3] == 150, "auth answers with the current status (PAUSE at 150)")
+t0 = ms()
+check(wait_hirq(CSCT, 300), "auth: CSCT after %.0f ms (real drive 127)" % (ms() - t0))
+check(status()[0] == 0, "auth: status BUSY while authenticating")
+check(wait_hirq(EFLS, 6000), "auth finished after %.0f ms (real drive 4448)" % (ms() - t0))
+r = cdc("get_auth_status", [0xE100, 0, 0, 0])
+check(r[1] == 4, "auth status 4 (Saturn disc)")
+nlog = struct.unpack_from("<I", sdram(0xB0000, 4))[0]
+logged = [struct.unpack_from("<14H", sdram(0xB0010 + i * 28, 28)) for i in range(nlog)]
+check(any(e[0] == 0xE000 for e in logged) and logged[0][0] >> 8 == 0x00 and logged[0][9] > 1,
+      "boot log: %d entries, status polls folded (%d), auth logged" % (nlog, logged[0][9] if logged else 0))
+
+cdc("reset_selector", [0x48FC, 0, 0, 0])
+cdc("set_cdev", [0x3000, 0, 0, 0])
+f.saturn_clear_hirq(PEND | CSCT)
+t0 = ms()
+cdc("play IP", play_fad(150, 16))
+check(wait_hirq(PEND, 1000), "PEND after 16 sectors")
+dt = ms() - t0
+check(90 < dt < 160, "16 sectors at 2x took %.0f ms (a real drive: ~112)" % dt)
+r = cdc("get_sector_num", [0x5100, 0, 0, 0])
+check(r[3] == 16, "16 sectors buffered")
+check(sdram(0, 16) == bytes(16), "header still hidden while the IP is read")
+cdc("get_del_data", [0x6300, 0, 0, 16])
+data = wbytes(read_fifo(16 * 1024))
+r = cdc("end_trans", [0x0600, 0, 0, 0])
+check(data[:16] == b"SEGA SEGASATURN ", "IP.BIN arrives in order")
+check(((r[0] & 0xFF) << 16 | r[1]) == 16 * 1024, "end_trans counts 16384 words")
+r = cdc("get_sector_num", [0x5100, 0, 0, 0])
+check(r[3] == 0, "get-then-delete emptied the partition")
+
+# -- ISO9660 file commands ---------------------------------------------------
+print("file system")
+f.saturn_clear_hirq(EFLS)
+t0 = ms()
+cdc("change_dir root", [0x7000, 0, 0x00FF, 0xFFFF])
+check(wait_hirq(EFLS, 1000), "root directory read in %.0f ms" % (ms() - t0))
+check(sdram(0, 16) == b"SEGA SEGASATURN ", "header restored once the BIOS read past the IP")
+r = cdc("get_file_scope", [0x7200, 0, 0, 0])
+nfiles, drend, first = r[1], r[2] >> 8, r[3]
+check(first == 2 and drend == 1, "scope: %d entries from fid %d, end of dir" % (nfiles, first))
+
+
+def file_table(n):
+    cdc("get_file_info all", [0x7300, 0, 0x00FF, 0xFFFF], quiet=True)
+    raw = wbytes(read_fifo(n * 6))
+    cdc("end_trans", [0x0600, 0, 0, 0], quiet=True)
+    return [struct.unpack_from(">II4B", raw, i * 12) for i in range(n)]
+
+
+def read_file(fid, size):
+    f.saturn_clear_hirq(EFLS | PEND)
+    cdc("read_file fid %d" % fid, [0x7400, 0, 0x0000 | (fid >> 16), fid & 0xFFFF])
+    check(wait_hirq(EFLS, 2000), "file read finished")
+    nsec = cdc("get_sector_num", [0x5100, 0, 0, 0], quiet=True)[3]
+    cdc("get_del_data", [0x6300, 0, 0, nsec], quiet=True)
+    got = wbytes(read_fifo(nsec * 1024))
+    cdc("end_trans", [0x0600, 0, 0, 0], quiet=True)
+    return got[:size]
+
+
+ft = file_table(nfiles)
+for e in ft:
+    print("    fad=%d size=%d attr=%02x" % (e[0], e[1], e[5]))
+bin0 = [i for i, e in enumerate(ft) if e[1] == 5000]
+dirs = [i for i, e in enumerate(ft) if e[5] & 0x02]
+check(len(bin0) == 1 and len(dirs) == 1, "root has 0.BIN and DATA/")
+if bin0:
+    check(read_file(2 + bin0[0], 5000) == pattern(5000, 1), "0.BIN contents")
+if dirs:
+    f.saturn_clear_hirq(EFLS)
+    d = 2 + dirs[0]
+    cdc("change_dir DATA", [0x7000, 0, d >> 16, d & 0xFFFF])
+    check(wait_hirq(EFLS, 1000), "DATA directory read")
+    r = cdc("get_file_scope", [0x7200, 0, 0, 0])
+    ft = file_table(r[1])
+    f1 = [i for i, e in enumerate(ft) if e[1] == 9000]
+    check(len(f1) == 1, "DATA/FILE1.DAT listed")
+    if f1:
+        check(read_file(2 + f1[0], 9000) == pattern(9000, 2), "FILE1.DAT contents")
+
+# -- CDDA ----------------------------------------------------------------------
+print("CDDA")
+f.saturn_clear_hirq(PEND)
+t_cmd = ms()
+cdc("play track 2", [0x1000, 0x0201, 0x0000, 0x0201])
+trace = []
+while not (f.hirq & PEND) and ms() - t_cmd < 6000:
+    st, fad, _ = status()
+    trace.append((ms(), st, fad))
+    run_for(20)
+t_pend = ms()
+st, fad, _ = status()
+plays = [t for t in trace if t[1] == 3]
+seeks = [t for t in trace if t[1] == 4]
+first_play = plays[0][0] if plays else t_cmd
+check(len(seeks) > 0, "SEEK for %.0f ms before PLAY" % (first_play - t_cmd))
+na = layout["audio_end"] - layout["audio_index1"]
+check(abs((t_pend - first_play) - na / 75 * 1000) < 120,
+      "PEND %.0f ms after PLAY began (track is %.0f ms)" % (t_pend - first_play, na / 75 * 1000))
+# The reported FAD should advance at 75 sectors/s.
+mid = [t for t in plays if t[0] - first_play > 500]
+if len(mid) > 10:
+    (ta, _, fa), (tb, _, fb) = mid[0], mid[-1]
+    rate = (fb - fa) / (tb - ta) * 1000
+    check(70 < rate < 80, "reported FAD advances at %.1f sectors/s" % rate)
+    lag = (mid[0][0] - first_play) / 1000 * 75 - (fa - layout["audio_index1"])
+    check(abs(lag) < 6, "reported FAD is the playing sector (%.1f sectors off)" % lag)
+check(st == 1 and fad == layout["audio_end"] - 1, "PAUSE at the last sector (%d)" % fad)
+
+# -- seek -----------------------------------------------------------------------
+print("seek")
+t0 = ms()
+cdc("seek 160", [0x1180, 160, 0, 0])
+while status()[0] in (0, 4) and ms() - t0 < 3000:
+    run_for(2)
+dt = ms() - t0
+st, fad, _ = status()
+check(st == 1 and fad == 160, "seek %d sectors took %.0f ms, PAUSE at 160" % (layout["audio_end"] - 160, dt))
+cdc("pause", [0x11FF, 0xFFFF, 0, 0], quiet=True)
+run_for(1)
+st1 = status()[0]
+run_for(30)
+st2 = status()[0]
+check(st1 == 0 and st2 == 1, "pause: BUSY 1 ms later (%s), PAUSE after 30 ms (%s)" % (STATUS.get(st1), STATUS.get(st2)))
+# Seek to 0 stops the disc (Mednafen): BUSY with every position field ff,
+# STANDBY about 34 ms later; a pause from there seeks back to FAD 150.
+cdc("stop", [0x1100, 0, 0, 0], quiet=True)
+run_for(5)
+r1 = cdc("get_status", [0, 0, 0, 0], quiet=True)
+run_for(40)
+r2 = cdc("get_status", [0, 0, 0, 0], quiet=True)
+check(r1[0] == 0x00FF and r1[1:] == [0xFFFF] * 3 and r2[0] == 0x02FF,
+      "stop: %s, then %s (BUSY, then STANDBY, position ff)" % (
+          " ".join("%04x" % x for x in r1), " ".join("%04x" % x for x in r2)))
+cdc("pause", [0x11FF, 0xFFFF, 0, 0], quiet=True)
+t0 = ms()
+while status()[0] != 1 and ms() - t0 < 2000:
+    run_for(2)
+st, fad, _ = status()
+check(st == 1 and fad == 150, "pause after stop seeks to 150 (%s at %d)" % (STATUS.get(st), fad))
+
+# -- repeat ---------------------------------------------------------------------
+print("repeat")
+# The file reads left selector 0 filtering on FILE1.DAT; reset everything.
+cdc("reset_selector", [0x48FC, 0, 0, 0], quiet=True)
+f.saturn_clear_hirq(PEND)
+cdc("play 200 x3", play_fad(200, 10, mode=2))
+check(wait_hirq(PEND, 2000), "PEND after the repeats")
+st, fad, rep = status()
+n = cdc("get_sector_num", [0x5100, 0, 0, 0], quiet=True)[3]
+check(rep == 2 and n == 30, "repeat count %d, %d sectors" % (rep, n))
+
+# -- buffer full ----------------------------------------------------------------
+print("buffer full")
+cdc("reset_selector", [0x48FC, 0, 0, 0], quiet=True)
+f.saturn_clear_hirq(PEND | BFUL)
+cdc("play 250", play_fad(150, 250))
+check(wait_hirq(BFUL, 3000), "BFUL")
+run_for(50)
+st, fad, _ = status()
+n = cdc("get_sector_num", [0x5100, 0, 0, 0], quiet=True)[3]
+check(st == 1 and n == 200, "drive paused with %d sectors buffered" % n)
+cdc("delete 100", [0x6200, 0, 0, 100], quiet=True)
+check(wait_hirq(PEND, 3000), "drive resumed and finished")
+n = cdc("get_sector_num", [0x5100, 0, 0, 0], quiet=True)[3]
+check(n == 150, "remaining 50 sectors arrived (%d buffered)" % n)
+cdc("get_data first", [0x6100, 0, 0, 1], quiet=True)
+first = wbytes(read_fifo(1024))
+cdc("end_trans", [0x0600, 0, 0, 0], quiet=True)
+cdc("sector info", [0x5400, 0, 0, 0])
+n0 = cdc("get_sector_num", [0x5100, 0, 0, 0], quiet=True)[3]
+f.saturn_clear_hirq(EHST)
+cdc("get_del 2", [0x6300, 0, 0, 2], quiet=True)
+check(not f.hirq & EHST, "get data raises DRDY but not EHST")
+nmid = cdc("get_sector_num", [0x5100, 0, 0, 0], quiet=True)[3]
+check(nmid == n0 - 2, "get-then-delete takes the sectors out at once (%d -> %d)" % (n0, nmid))
+read_fifo(300)
+cdc("end_trans", [0x0600, 0, 0, 0], quiet=True)
+check(f.hirq & EHST, "end-transfer raises EHST")
+f.saturn_clear_hirq(EHST)
+r = cdc("end_trans again", [0x0600, 0, 0, 0], quiet=True)
+check(not f.hirq & EHST and r[1] == 0xFFFF, "end-transfer with no transfer: ffff, no EHST")
+n1 = cdc("get_sector_num", [0x5100, 0, 0, 0], quiet=True)[3]
+check(n1 == n0 - 2, "get-then-delete read in part removes both sectors (%d -> %d)" % (n0, n1))
+
+# -- PUT ------------------------------------------------------------------------
+print("put")
+cdc("reset_selector", [0x4804, 0, 0, 0], quiet=True)
+words = [(i * 3) & 0xFFFF for i in range(1024)]
+cdc("put 1 sector", [0x6400, 0, 0x0100, 1])
+f.saturn_write_fifo(words)
+run_for(5)
+r = cdc("end_trans", [0x0600, 0, 0, 0])
+check(((r[0] & 0xFF) << 16 | r[1]) == 1024, "put counted 1024 words")
+r = cdc("get_sector_num", [0x5100, 0, 0x0100, 0])
+check(r[3] == 1, "put sector stored in partition 1")
+cdc("get_data", [0x6100, 0, 0x0100, 1], quiet=True)
+back = read_fifo(1024)
+cdc("end_trans", [0x0600, 0, 0, 0], quiet=True)
+check(back == words, "put data reads back")
+check(f.overflow == 0, "FIFO never overflowed")
+
+# -- OutRun: puts into partitions 3-8 while the drive streams into 0 ----------
+print("put while streaming (OutRun pattern)")
+cdc("reset_selector", [0x48FC, 0, 0, 0], quiet=True)
+cdc("set_cddev 0", [0x3000, 0, 0x0000, 0], quiet=True)
+f.saturn_clear_hirq(PEND | BFUL)
+cdc("play 60", play_fad(200, 60), quiet=True)
+sizes = [(3, 20), (4, 20), (5, 20), (6, 10), (7, 64), (8, 29)]
+sent = {}
+for pt, n in sizes:
+    cdc("set_sector_length", [0x60FF, 0, 0, 0], quiet=True)
+    r = cdc("put %d to %d" % (n, pt), [0x6400, 0, pt << 8, n], quiet=True)
+    data = []
+    for s_ in range(n):
+        data += [(pt * 0x1111 + s_ * 31 + i) & 0xFFFF for i in range(1024)]
+    for i in range(0, len(data), 512):
+        f.saturn_write_fifo(data[i:i + 512])
+        run_for(0.2)
+    run_for(1)
+    r = cdc("end_trans", [0x0600, 0, 0, 0], quiet=True)
+    got = (r[0] & 0xFF) << 16 | r[1]
+    check(got == n * 1024, "put %d sectors to partition %d: %d words" % (n, pt, got))
+    sent[pt] = data
+    # drain the stream the way the game does
+    while True:
+        k = cdc("get_sector_num", [0x5100, 0, 0, 0], quiet=True)[3]
+        if k == 0:
+            break
+        cdc("get_del", [0x6300, 0, 0, k], quiet=True)
+        read_fifo(1024 * k)
+        cdc("end_trans", [0x0600, 0, 0, 0], quiet=True)
+for pt, n in sizes:
+    r = cdc("get_sector_num", [0x5100, 0, pt << 8, 0], quiet=True)
+    check(r[3] == n, "partition %d holds %d sectors (%d)" % (pt, n, r[3]))
+cdc("get partition 8", [0x6100, 0, 0x0800, 29], quiet=True)
+back = read_fifo(29 * 1024)
+cdc("end_trans", [0x0600, 0, 0, 0], quiet=True)
+check(back == sent[8], "partition 8 reads back what was put")
+check(f.overflow == 0, "FIFO never overflowed")
+
+print("command log")
+total = struct.unpack_from("<I", sdram(0x0B0000, 4))[0]
+keep, cmax = struct.unpack_from("<HH", sdram(0x0B0000, 8), 4)
+check(total > 0 and keep == 500 and cmax == 2300, "log head: %d entries" % total)
+found = False
+seqs = range(total) if total <= cmax else list(range(keep)) + list(range(total - (cmax - keep), total))
+for seq in seqs:
+    slot = seq if seq < keep else keep + (seq - keep) % (cmax - keep)
+    e = struct.unpack("<14H", sdram(0x0B0010 + slot * 28, 28))
+    if e[0] == 0x5100 and e[2] == 0x0800 and e[13] == 1:
+        found = e[7] == 29
+check(found, "logged get_sector_num shows the real response (29 sectors)")
+
+print("log file")
+ok, v = ss(MC_HELLO)
+check(b"log: saved" in m.console, "previous boot's log written to the card")
+
+print("\n%s (%d failures)" % ("PASS" if not fails else "FAIL", len(fails)))
+if fails:
+    print("\n".join("  - " + x for x in fails))
+    tail = m.console.decode("latin-1")[-3000:]
+    print("--- console tail ---\n" + tail)
+sys.exit(1 if fails else 0)
