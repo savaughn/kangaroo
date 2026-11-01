@@ -576,7 +576,7 @@ static void draw_icon(int kind, int x, int y)
 	}
 }
 
-#define HINT_GAP 14
+#define HINT_GAP 8
 #define TAB_GAP 8
 
 /* Draws one controller hint at x and returns the x just past it. */
@@ -589,14 +589,11 @@ static int draw_hint(int icon, int x, int y, char *label)
 
 static void draw_footer(MENU_DESC *menu)
 {
-	int x, px;
+	int x = 8, px;
 
 	put_box(0, 206, 319, 239, UI_BG);
 	put_hline(206, 0, 319, UI_ACCENT);
-	draw_icon(7, 8, MENU_HINT_Y);
-	draw_icon(8, 23, MENU_HINT_Y);
-	menu_draw_string(40, MENU_HINT_Y, STYLE(UI_TEXT,UI_BG), "page", 40, 73);
-	x = 40 + menu_string_width("page") + HINT_GAP;
+
 	if(menu->view!=4)
 		x = draw_hint(0, x, MENU_HINT_Y, menu->view==3? "open" : "play");
 	if(menu->view!=3 && menu->view!=4)
@@ -606,8 +603,12 @@ static void draw_footer(MENU_DESC *menu)
 	if(menu->view==4 || menu->view==5)
 		draw_hint(1, x, MENU_HINT_Y, "bk");
 	if(menu->pages[0]){
-		px = 312 - menu_string_width(menu->pages);
+		px = 312 - menu_string_width(menu->pages) - 20;
+		draw_icon(7, px, MENU_HINT_Y);
+		px += 12;
 		menu_draw_string(px, MENU_HINT_Y, STYLE(UI_TEXT,UI_BG), menu->pages, px, MENU_RB);
+		px += menu_string_width(menu->pages) - 4;
+		draw_icon(8, px, MENU_HINT_Y);
 	}
 }
 
