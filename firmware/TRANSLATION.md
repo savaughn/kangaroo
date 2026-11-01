@@ -61,8 +61,9 @@ over that same bus. Ways to handle it, in order of preference:
 2. Copy the hot code into a free area of work RAM that the pack declares
    (`ram_copy` in the manifest). This is per game and has to be checked
    game by game.
-3. The FPGA SDRAM scheduler from `DESIGN.md`, which fixes this for all
-   games.
+3. The FPGA SDRAM scheduler in `fpga/`, which meets the deadline in
+   simulation and on the six games tried on hardware. It only helps carts
+   flashed with that bitstream.
 
 ## Getting control after the handover
 

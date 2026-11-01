@@ -306,7 +306,8 @@ flashed from SD; the procedure and the full results are in
 
 This is consistent with the timing model in section 2, including the
 one-clock RD lead the guard relies on, but it doesn't measure it. The
-`0x2e` counter does (test 3), once the MCU firmware logs it. The #341
+`0x2e` counter does (test 3); the MCU now logs it, and it hasn't been read
+on hardware yet. The #341
 coherence fixes are not tested on hardware yet (test 5).
 
 ## 6. Open items

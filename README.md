@@ -26,7 +26,8 @@ Now that I have fully embraced the era of AI slop-fest, I present to you, reader
   in `saroocfg.txt`. Verified on hardware with OutRun (Japan), which plays
   with CD audio.
 - **Optional FPGA SDRAM scheduler** (`firmware/fpga/`). Lets games that
-  SAROO patches for ASR timing run unpatched.
+  SAROO patches for ASR timing run unpatched. Six such games run on hardware;
+  on the stock bitstream, five of them fail.
 
 **Menu**
 
@@ -51,8 +52,6 @@ Now that I have fully embraced the era of AI slop-fest, I present to you, reader
   ([`firmware/RIP_TO_SD.md`](firmware/RIP_TO_SD.md)) but not implemented.
 - MCU and ssfirm updates still come from the Mac through `install.sh`, not
   from the menu.
-- Cartridge RAM timing for games that program ASR without wait states needs
-  the FPGA work in `firmware/fpga/DESIGN.md`.
 
 See [`firmware/README.md`](firmware/README.md) for the details and limits of
 each feature.

@@ -47,7 +47,7 @@ The default screenshots come every 3 s. Three games run a little behind stock in
 
 ## What an emulator pass does not cover
 
-**Cart RAM timing.** Mednafen's RAM cart ignores SCU A-bus (ASR) timing. In most of the SAROO patches in this sample, the game writes `0x23301ff0` to the A-bus timing register (ASR) and SAROO removes that write, because of the FPGA's SDRAM latency (DESIGN.md, layer 1). For these games, a pass here says nothing about hardware until the FPGA scheduler is done:
+**Cart RAM timing.** Mednafen's RAM cart ignores SCU A-bus (ASR) timing. In most of the SAROO patches in this sample, the game writes `0x23301ff0` to the A-bus timing register (ASR) and SAROO removes that write, because of the FPGA's SDRAM latency (DESIGN.md, layer 1). For these games, a pass here says nothing about hardware. They need the new bitstream in `fpga/`, and only the six games in `fpga/TESTPLAN.md` have been run on it:
 
 - Vampire Savior, Groove on Fight, Noel 3, Friends, D&D Collection, Astra Superstars
 - Pocket Fighter, SF Zero 3, Metal Slug, KOF96/97, Samurai Spirits 3/4

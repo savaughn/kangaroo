@@ -43,7 +43,8 @@ This document lists every entry and its status on our firmware.
   are verified, booting unpatched (plus OutRun, which SAROO doesn't patch).
 - **The emulator can't answer the hardware question for most entries.**
   37 of 73 entries are ASR/A-bus patches. They need the FPGA SDRAM
-  scheduler before they can work on hardware, whatever the emulator says.
+  scheduler (`fpga/`) to work on hardware, whatever the emulator says. Six
+  of those games have been run on it, and all six work.
   13 of them also need `cart = 1m` in `saroocfg.txt`. The 12 CD-behaviour
   entries and the 3 modem entries should behave on hardware as they do in
   the emulator. The ROM-cart games (KOF95, Ultraman) need a ROM dump to
@@ -94,11 +95,12 @@ This document lists every entry and its status on our firmware.
   earlier stock screen. Neither side applies SAROO's patches.
 - **Hardware**: run on the user's Japanese Saturn with this firmware.
 - **Expected on hardware**:
-  - *needs FPGA work*: an emulator pass says nothing here, because
+  - *needs new bitstream*: an emulator pass says nothing here, because
     Mednafen's RAM cart ignores ASR wait states and doesn't model the
-    FPGA's SDRAM latency. Until the FPGA scheduler (DESIGN.md phase 1)
-    exists, these games will likely read bad cart data on hardware as
-    they did before SAROO patched them. *set `cart = 1m`*: SAROO also
+    FPGA's SDRAM latency. On a stock bitstream, these games will likely
+    read bad cart data, as they did before SAROO patched them. The FPGA
+    scheduler (`fpga/DESIGN.md`) is meant to fix that; `fpga/TESTPLAN.md`
+    has the games tried so far. *set `cart = 1m`*: SAROO also
     switches the cart to 1 MB for this game. Our firmware takes that from
     `saroocfg.txt` (`[ID] cart = 1m`), and the default is 4 MB. Mednafen
     picks the right cart itself, so the emulator doesn't test this.
@@ -118,68 +120,68 @@ several discs (regions, revisions, discs of a set) span several rows.
 
 | # | Product ID | SAROO name | Category | Patch function | Disc (Redump) | Area | Emulator | Hardware | Expected on hardware | Notes |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 1 | `T-1229G` | VAMPIRE_SAVIOR | ASR/A-bus | `VAMPIRE_SAVIOR_patch` | Vampire Savior - The Lord of Vampire (Japan) | J | **pass** (s50) | not tested | needs FPGA work |  |
-| 2 | `T-14411G` | GROOVE_ON_FIGHT | ASR/A-bus | `GROOVE_ON_FIGHT_patch` | Gouketsuji Ichizoku 3 - Groove on Fight (Japan) | J | **pass** (s50) | not tested | needs FPGA work |  |
-| 3 | `T-22205G` | NOEL3 | ASR/A-bus | `NOEL3_patch` | NOeL 3 - Not Digital (Japan) (Disc 1) | J | **pass** (s50) | not tested | needs FPGA work |  |
-|  | | | |  | NOeL 3 - Not Digital (Japan) (Disc 2) | J | **pass** (pm) | not tested | needs FPGA work |  |
-|  | | | |  | NOeL 3 - Not Digital (Japan) (Disc 3) | J | **pass** (pm) | not tested | needs FPGA work |  |
-| 4 | `T-20109G` | FRIENDS | ASR/A-bus | `FRIENDS_patch` | Friends - Seishun no Kagayaki (Japan) (Disc 1) (Game Disc) | J | **pass** (s50) | not tested | needs FPGA work |  |
-|  | | | |  | Friends - Seishun no Kagayaki (Japan) (Disc 2) (Special Disc) | J | **pass** (pm) | not tested | needs FPGA work |  |
-| 5 | `T-1245G` | DND2 | ASR/A-bus | `DND2_patch` | Dungeons & Dragons Collection (Japan) (Disc 1) (Tower of Doom) | J | **pass** (s50) | not tested | needs FPGA work |  |
-|  | | | |  | Dungeons & Dragons Collection (Japan) (Disc 2) (Shadow over Mystara) | J | **behind** (pm) | not tested | needs FPGA work | Not stuck: same attract sequence about 19 s late (each NOW LOADING is longer), so the fixed Start presses miss the title. Same verdict on the rebuilt ssrun. The disc SAROO's comment names. |
-| 6 | `T-1521G` | ASTRA | ASR/A-bus | `ASTRA_SUPERSTARS_patch` | Astra Superstars (Japan) | J | **pass** (s50) | not tested | needs FPGA work |  |
-| 7 | `T-9904G` | cotton2 | ASR/A-bus | `cotton2_patch` | Magical Night Dreams - Cotton 2 (Japan) | J | **pass** (pm) | not tested | needs FPGA work |  |
-| 8 | `T-9906G` | cotton1 | ASR/A-bus | `cotton1_patch` | Magical Night Dreams - Cotton Boomerang (Japan) | J | **behind** (pm) | not tested | needs FPGA work | Fine by eye: reaches the same stage about 3 s after stock. |
-| 9 | `T-1230G` | POCKET_FIGHTER | ASR/A-bus | `POCKET_FIGHTER_patch` | Pocket Fighter (Japan) | JT | **pass** (s50) | not tested | needs FPGA work | Stock itself freezes for the last 77 s (pass compares the same end screen). |
-| 10 | `T-1246G` | SF_ZERO3 | ASR/A-bus | `SF_ZERO3_patch` | Street Fighter Zero 3 (Japan) | J | **pass** (s50) | not tested | needs FPGA work |  |
-| 11 | `T-3111G   V1.002` | Metal_Slug | ASR/A-bus | `Metal_Slug_patch` | Metal Slug - Super Vehicle-001 (Japan) | J | **pass** (pm) | not tested | needs FPGA work; set `cart = 1m` |  |
-| 12 | `T-3111G   V1.005` | Metal_Slug_A | ASR/A-bus | `Metal_Slug_A_patch` | Metal Slug - Super Vehicle-001 (Japan) (Rev A) | J | **pass** (s50) | not tested | needs FPGA work; set `cart = 1m` |  |
+| 1 | `T-1229G` | VAMPIRE_SAVIOR | ASR/A-bus | `VAMPIRE_SAVIOR_patch` | Vampire Savior - The Lord of Vampire (Japan) | J | **pass** (s50) | not tested | needs new bitstream |  |
+| 2 | `T-14411G` | GROOVE_ON_FIGHT | ASR/A-bus | `GROOVE_ON_FIGHT_patch` | Gouketsuji Ichizoku 3 - Groove on Fight (Japan) | J | **pass** (s50) | not tested | needs new bitstream |  |
+| 3 | `T-22205G` | NOEL3 | ASR/A-bus | `NOEL3_patch` | NOeL 3 - Not Digital (Japan) (Disc 1) | J | **pass** (s50) | not tested | needs new bitstream |  |
+|  | | | |  | NOeL 3 - Not Digital (Japan) (Disc 2) | J | **pass** (pm) | not tested | needs new bitstream |  |
+|  | | | |  | NOeL 3 - Not Digital (Japan) (Disc 3) | J | **pass** (pm) | not tested | needs new bitstream |  |
+| 4 | `T-20109G` | FRIENDS | ASR/A-bus | `FRIENDS_patch` | Friends - Seishun no Kagayaki (Japan) (Disc 1) (Game Disc) | J | **pass** (s50) | not tested | needs new bitstream |  |
+|  | | | |  | Friends - Seishun no Kagayaki (Japan) (Disc 2) (Special Disc) | J | **pass** (pm) | not tested | needs new bitstream |  |
+| 5 | `T-1245G` | DND2 | ASR/A-bus | `DND2_patch` | Dungeons & Dragons Collection (Japan) (Disc 1) (Tower of Doom) | J | **pass** (s50) | not tested | needs new bitstream |  |
+|  | | | |  | Dungeons & Dragons Collection (Japan) (Disc 2) (Shadow over Mystara) | J | **behind** (pm) | not tested | needs new bitstream | Not stuck: same attract sequence about 19 s late (each NOW LOADING is longer), so the fixed Start presses miss the title. Same verdict on the rebuilt ssrun. The disc SAROO's comment names. |
+| 6 | `T-1521G` | ASTRA | ASR/A-bus | `ASTRA_SUPERSTARS_patch` | Astra Superstars (Japan) | J | **pass** (s50) | not tested | needs new bitstream |  |
+| 7 | `T-9904G` | cotton2 | ASR/A-bus | `cotton2_patch` | Magical Night Dreams - Cotton 2 (Japan) | J | **pass** (pm) | not tested | needs new bitstream |  |
+| 8 | `T-9906G` | cotton1 | ASR/A-bus | `cotton1_patch` | Magical Night Dreams - Cotton Boomerang (Japan) | J | **behind** (pm) | not tested | needs new bitstream | Fine by eye: reaches the same stage about 3 s after stock. |
+| 9 | `T-1230G` | POCKET_FIGHTER | ASR/A-bus | `POCKET_FIGHTER_patch` | Pocket Fighter (Japan) | JT | **pass** (s50) | not tested | needs new bitstream | Stock itself freezes for the last 77 s (pass compares the same end screen). |
+| 10 | `T-1246G` | SF_ZERO3 | ASR/A-bus | `SF_ZERO3_patch` | Street Fighter Zero 3 (Japan) | J | **pass** (s50) | **runs** on new bitstream, fails on stock | needs new bitstream |  |
+| 11 | `T-3111G   V1.002` | Metal_Slug | ASR/A-bus | `Metal_Slug_patch` | Metal Slug - Super Vehicle-001 (Japan) | J | **pass** (pm) | not tested | needs new bitstream; set `cart = 1m` |  |
+| 12 | `T-3111G   V1.005` | Metal_Slug_A | ASR/A-bus | `Metal_Slug_A_patch` | Metal Slug - Super Vehicle-001 (Japan) (Rev A) | J | **pass** (s50) | **runs** on new bitstream, fails on stock | needs new bitstream; set `cart = 1m` |  |
 | 13 | `MK-81088` | KOF95 | ROM cart | `kof95_patch` | King of Fighters '95, The (Europe) | E | not run: E disc, no JP | not tested | needs ROM file |  |
 | 14 | `T-3101G` | KOF95 | ROM cart | `kof95_patch` | King of Fighters '95, The (Japan) (1M) | J | **pass** (pm) | not tested | needs ROM file | Run with `--cart none` on both sides (no ROM dump); both stop on the cart-missing screen. |
 |  | | | |  | King of Fighters '95, The (Japan) (2M) | J | not run: same data track as (1M) | not tested | needs ROM file |  |
 |  | | | |  | King of Fighters '95, The (Japan) (3M) | J | not run: same data track as (1M) | not tested | needs ROM file |  |
-| 15 | `T-3108G` | KOF96 | ASR/A-bus | `kof96_patch` | King of Fighters '96, The (Japan) (1M) | J | not run: same data track as (4M, 5M) | not tested | needs FPGA work; set `cart = 1m` |  |
-|  | | | |  | King of Fighters '96, The (Japan) (4M, 5M) | J | **pass** (s50) | not tested | needs FPGA work; set `cart = 1m` |  |
-| 16 | `T-3121G` | KOF97 | ASR/A-bus | `kof97_patch` | King of Fighters '97, The (Japan) | J | **pass** (s50) | not tested | needs FPGA work; set `cart = 1m` |  |
+| 15 | `T-3108G` | KOF96 | ASR/A-bus | `kof96_patch` | King of Fighters '96, The (Japan) (1M) | J | not run: same data track as (4M, 5M) | **runs** on new bitstream, fails on stock | needs new bitstream; set `cart = 1m` |  |
+|  | | | |  | King of Fighters '96, The (Japan) (4M, 5M) | J | **pass** (s50) | not tested | needs new bitstream; set `cart = 1m` |  |
+| 16 | `T-3121G` | KOF97 | ASR/A-bus | `kof97_patch` | King of Fighters '97, The (Japan) | J | **pass** (s50) | not tested | needs new bitstream; set `cart = 1m` |  |
 | 17 | `T-4401G` | KOF97 | ASR/A-bus | `kof97_patch` | Message Navi (Japan) | J | **pass** (pm) | not tested | not patched by SAROO (ID collision) | Shares `T-4401G` with the KOF97 entry; the patch's code check doesn't match, so SAROO doesn't change it. |
-| 18 | `T-3104G` | SamuraiSp3 | ASR/A-bus | `smrsp3_patch` | Samurai Spirits - Zankurou Musouken (Japan) | JT | **pass** (s50) | not tested | needs FPGA work; set `cart = 1m` |  |
-| 19 | `T-3116G` | SamuraiSp4 | ASR/A-bus | `smrsp4_patch` | Samurai Spirits - Amakusa Kourin (Japan) (En,Ja,Es,Pt) | J | **pass** (s50) | not tested | needs FPGA work; set `cart = 1m` |  |
-| 20 | `T-3105G` | REAL_BOUT | ASR/A-bus | `REAL_BOUT_patch` | Real Bout Garou Densetsu (Japan) (2M) | J | **pass** (s50) | not tested | needs FPGA work; set `cart = 1m` |  |
-| 21 | `T-3119G   V1.001` | REAL_BOUT_SP_v1 | ASR/A-bus | `REAL_BOUT_SP_v1_patch` | Real Bout Garou Densetsu Special (Japan) | J | **pass** (pm) | not tested | needs FPGA work; set `cart = 1m` |  |
-| 22 | `T-3119G   V1.002` | REAL_BOUT_SP_v2 | ASR/A-bus | `REAL_BOUT_SP_v2_patch` | Real Bout Garou Densetsu Special (Japan) (Rev A) | J | **pass** (s50) | not tested | needs FPGA work; set `cart = 1m` |  |
+| 18 | `T-3104G` | SamuraiSp3 | ASR/A-bus | `smrsp3_patch` | Samurai Spirits - Zankurou Musouken (Japan) | JT | **pass** (s50) | not tested | needs new bitstream; set `cart = 1m` |  |
+| 19 | `T-3116G` | SamuraiSp4 | ASR/A-bus | `smrsp4_patch` | Samurai Spirits - Amakusa Kourin (Japan) (En,Ja,Es,Pt) | J | **pass** (s50) | **runs** on new bitstream, fails on stock | needs new bitstream; set `cart = 1m` |  |
+| 20 | `T-3105G` | REAL_BOUT | ASR/A-bus | `REAL_BOUT_patch` | Real Bout Garou Densetsu (Japan) (2M) | J | **pass** (s50) | not tested | needs new bitstream; set `cart = 1m` |  |
+| 21 | `T-3119G   V1.001` | REAL_BOUT_SP_v1 | ASR/A-bus | `REAL_BOUT_SP_v1_patch` | Real Bout Garou Densetsu Special (Japan) | J | **pass** (pm) | not tested | needs new bitstream; set `cart = 1m` |  |
+| 22 | `T-3119G   V1.002` | REAL_BOUT_SP_v2 | ASR/A-bus | `REAL_BOUT_SP_v2_patch` | Real Bout Garou Densetsu Special (Japan) (Rev A) | J | **pass** (s50) | not tested | needs new bitstream; set `cart = 1m` |  |
 | 23 | `T-10001G  V1.000` | KAITEI_DAISENSOU | CD behaviour | `KAITEI_DAISENSOU_patch` | In the Hunt (Europe) | E | not run: E disc, no JP | not tested | expect as emulator |  |
 |  | | | |  | In the Hunt (USA) (Beta) (1996-04-11) | U | not run: U disc, no JP | not tested | expect as emulator |  |
 |  | | | |  | In the Hunt (USA) | U | not run: U disc, no JP | not tested | expect as emulator |  |
 | 24 | `T-15006G  V1.004` | KAITEI_DAISENSOU | CD behaviour | `KAITEI_DAISENSOU_patch` | Kaitei Daisensou (Japan) | J | **live** (s50) | not tested | expect as emulator | Reaches the same stage; the music fix (stage 1, second half) needs checking by ear. |
 | 25 | `T-13308G` | ULTRAMAN | ROM cart | `ULTRAMAN_patch` | Ultraman - Hikari no Kyojin Densetsu (Japan) | J | **pass** (s50) | not tested | needs ROM file | Run with `--cart none` on both sides (no ROM dump); both stop on the cart-missing screen. |
-| 26 | `T-16509G` | SRMP7 | ASR/A-bus | `srmp7_patch` | Super Real Mahjong P7 (Japan) (3M) | J | **pass** (s50) | not tested | needs FPGA work |  |
-| 27 | `T-16510G` | SRMP7SP | ASR/A-bus | `srmp7_patch` | Super Real Mahjong P7 (Japan) (P's Club Special Edition) | J | **pass** (pm) | not tested | needs FPGA work |  |
-| 28 | `T-1515G` | WAKU7 | ASR/A-bus | `WAKU7_patch` | Waku Waku 7 (Japan) | J | **pass** (s50) | not tested | needs FPGA work; set `cart = 1m` |  |
-| 29 | `GS-9107` | FIGHTERS_HISTORY | ASR/A-bus | `FIGHTERS_HISTORY_patch` | Fighter's History Dynamite (Japan) | JT | **pass** (s50) | not tested | needs FPGA work; set `cart = 1m` |  |
-| 30 | `T-1248G` | FINAL_FIGHT_REVENGE | ASR/A-bus | `FINAL_FIGHT_REVENGE_patch` | Final Fight Revenge (Japan) | J | **pass** (s50) | not tested | needs FPGA work | saroocfg.txt also sets sector_delay for it. |
-| 31 | `T-1226G` | XMEN_VS_SF | ASR/A-bus | `xmvsf_patch` | X-Men vs. Street Fighter (Japan) (1M) | J | not run: same data track as (3M) | not tested | needs FPGA work |  |
-|  | | | |  | X-Men vs. Street Fighter (Japan) (2M) | J | not run: same data track as (3M) | not tested | needs FPGA work |  |
-|  | | | |  | X-Men vs. Street Fighter (Japan) (3M) | J | **pass** (s50) | not tested | needs FPGA work |  |
-| 32 | `T-1215G` | MARVEL_SUPER | ASR/A-bus | `MARVEL_SUPER_patch` | Marvel Super Heroes (Japan) | J | **pass** (s50) | not tested | needs FPGA work; set `cart = 1m` |  |
-| 33 | `T-1214H` | MARVEL_SUPER | ASR/A-bus | `MARVEL_SUPER_patch` | Marvel Super Heroes (USA) | U | not run: U disc, no JP | not tested | needs FPGA work; set `cart = 1m` |  |
-| 34 | `6106664` | MARVEL_SUPER | ASR/A-bus | `MARVEL_SUPER_patch` | Marvel Super Heroes (Japan) (Demo) | J | **pass** (pm) | not tested | needs FPGA work; set `cart = 1m` |  |
-| 35 | `T-7032H` | MARVEL_SUPER | ASR/A-bus | `MARVEL_SUPER_patch` | Marvel Super Heroes (Europe) | E | not run: E disc, no JP | not tested | needs FPGA work; set `cart = 1m` |  |
-| 36 | `T-1238G   V1.000` | MSH_VS_SF | ASR/A-bus | `mshvssf_patch` | Marvel Super Heroes vs. Street Fighter (Japan) | J | **pass** (s50) | not tested | needs FPGA work |  |
+| 26 | `T-16509G` | SRMP7 | ASR/A-bus | `srmp7_patch` | Super Real Mahjong P7 (Japan) (3M) | J | **pass** (s50) | not tested | needs new bitstream |  |
+| 27 | `T-16510G` | SRMP7SP | ASR/A-bus | `srmp7_patch` | Super Real Mahjong P7 (Japan) (P's Club Special Edition) | J | **pass** (pm) | not tested | needs new bitstream |  |
+| 28 | `T-1515G` | WAKU7 | ASR/A-bus | `WAKU7_patch` | Waku Waku 7 (Japan) | J | **pass** (s50) | not tested | needs new bitstream; set `cart = 1m` |  |
+| 29 | `GS-9107` | FIGHTERS_HISTORY | ASR/A-bus | `FIGHTERS_HISTORY_patch` | Fighter's History Dynamite (Japan) | JT | **pass** (s50) | not tested | needs new bitstream; set `cart = 1m` |  |
+| 30 | `T-1248G` | FINAL_FIGHT_REVENGE | ASR/A-bus | `FINAL_FIGHT_REVENGE_patch` | Final Fight Revenge (Japan) | J | **pass** (s50) | not tested | needs new bitstream | saroocfg.txt also sets sector_delay for it. |
+| 31 | `T-1226G` | XMEN_VS_SF | ASR/A-bus | `xmvsf_patch` | X-Men vs. Street Fighter (Japan) (1M) | J | not run: same data track as (3M) | **runs** on new bitstream, fails on stock | needs new bitstream |  |
+|  | | | |  | X-Men vs. Street Fighter (Japan) (2M) | J | not run: same data track as (3M) | not tested | needs new bitstream |  |
+|  | | | |  | X-Men vs. Street Fighter (Japan) (3M) | J | **pass** (s50) | not tested | needs new bitstream |  |
+| 32 | `T-1215G` | MARVEL_SUPER | ASR/A-bus | `MARVEL_SUPER_patch` | Marvel Super Heroes (Japan) | J | **pass** (s50) | not tested | needs new bitstream; set `cart = 1m` |  |
+| 33 | `T-1214H` | MARVEL_SUPER | ASR/A-bus | `MARVEL_SUPER_patch` | Marvel Super Heroes (USA) | U | not run: U disc, no JP | not tested | needs new bitstream; set `cart = 1m` |  |
+| 34 | `6106664` | MARVEL_SUPER | ASR/A-bus | `MARVEL_SUPER_patch` | Marvel Super Heroes (Japan) (Demo) | J | **pass** (pm) | not tested | needs new bitstream; set `cart = 1m` |  |
+| 35 | `T-7032H` | MARVEL_SUPER | ASR/A-bus | `MARVEL_SUPER_patch` | Marvel Super Heroes (Europe) | E | not run: E disc, no JP | not tested | needs new bitstream; set `cart = 1m` |  |
+| 36 | `T-1238G   V1.000` | MSH_VS_SF | ASR/A-bus | `mshvssf_patch` | Marvel Super Heroes vs. Street Fighter (Japan) | J | **pass** (s50) | not tested | needs new bitstream |  |
 | 37 | `T-1513G` | Amagi_Shien | CD behaviour | `Amagi_Shien_patch` | Amagi Shien (Japan) | J | **pass** (s50) | boots | verified | Boots unpatched on hardware. |
 | 38 | `T-13325G` | Tamagotchi_Park | unclear | `Tamagotchi_Park_patch` | Sega Saturn de Hakken!! Tamagotchi Park (Japan) | JT | **pass** (s50) | not tested | unknown |  |
-| 39 | `T-1217G` | CYBER_BOTS | ASR/A-bus | `CYBER_BOTS_patch` | Cyberbots - Fullmetal Madness (Japan) (1M) | J | not run: same data track as (2M) | not tested | needs FPGA work; set `cart = 1m` |  |
-|  | | | |  | Cyberbots - Fullmetal Madness (Japan) (2M) | J | **pass** (s50) | not tested | needs FPGA work; set `cart = 1m` |  |
-| 40 | `GS-9126` | FIGHTERS_MEGAMIX | ASR/A-bus | `FIGHTERS_MEGAMIX_JAP_patch` | Fighters Megamix (Japan) (1M) | J | not run: same data track as (unmarked) | not tested | needs FPGA work |  |
-|  | | | |  | Fighters Megamix (Japan) (2M) | J | not run: same data track as (unmarked) | not tested | needs FPGA work |  |
-|  | | | |  | Fighters Megamix (Japan) | J | **pass** (s50) | not tested | needs FPGA work | Passed on the unmarked pressing; 1M/2M share the data track. |
-| 41 | `MK-81073` | FIGHTERS_MEGAMIX | ASR/A-bus | `FIGHTERS_MEGAMIX_USA_patch` | Fighters Megamix (Europe) | E | not run: E disc, no JP | not tested | needs FPGA work |  |
-|  | | | |  | Fighters Megamix (USA) (RE) | U | not run: U disc, no JP | not tested | needs FPGA work |  |
-|  | | | |  | Fighters Megamix (USA) | U | not run: U disc, no JP | not tested | needs FPGA work |  |
-| 42 | `GS-9101` | Fighting_Vipers | ASR/A-bus | `Fighting_Vipers_JAP_patch` | Fighting Vipers (Japan) (Rev A) | J | **live** (pm) | not tested | needs FPGA work | SAROO's patch only matches Rev C, so SAROO runs Rev A unpatched too. |
-|  | | | |  | Fighting Vipers (Japan) (Rev C) | J | **live** (s50) | not tested | needs FPGA work | Player select, loading and the fight within 0.7 s of stock. |
-| 43 | `MK-81041` | Fighting_Vipers | ASR/A-bus | `Fighting_Vipers_USA_patch` | Fighting Vipers (Europe) | E | not run: E disc, no JP | not tested | needs FPGA work |  |
-|  | | | |  | Fighting Vipers (Korea) | TJ | not run: Korean disc (TJ); the Japanese discs were run | not tested | needs FPGA work |  |
-|  | | | |  | Fighting Vipers (USA) (5S, 6S) | U | not run: U disc, no JP | not tested | needs FPGA work |  |
+| 39 | `T-1217G` | CYBER_BOTS | ASR/A-bus | `CYBER_BOTS_patch` | Cyberbots - Fullmetal Madness (Japan) (1M) | J | not run: same data track as (2M) | not tested | needs new bitstream; set `cart = 1m` |  |
+|  | | | |  | Cyberbots - Fullmetal Madness (Japan) (2M) | J | **pass** (s50) | not tested | needs new bitstream; set `cart = 1m` |  |
+| 40 | `GS-9126` | FIGHTERS_MEGAMIX | ASR/A-bus | `FIGHTERS_MEGAMIX_JAP_patch` | Fighters Megamix (Japan) (1M) | J | not run: same data track as (unmarked) | not tested | needs new bitstream |  |
+|  | | | |  | Fighters Megamix (Japan) (2M) | J | not run: same data track as (unmarked) | not tested | needs new bitstream |  |
+|  | | | |  | Fighters Megamix (Japan) | J | **pass** (s50) | **runs** on both bitstreams | needs new bitstream | Passed on the unmarked pressing; 1M/2M share the data track. |
+| 41 | `MK-81073` | FIGHTERS_MEGAMIX | ASR/A-bus | `FIGHTERS_MEGAMIX_USA_patch` | Fighters Megamix (Europe) | E | not run: E disc, no JP | not tested | needs new bitstream |  |
+|  | | | |  | Fighters Megamix (USA) (RE) | U | not run: U disc, no JP | not tested | needs new bitstream |  |
+|  | | | |  | Fighters Megamix (USA) | U | not run: U disc, no JP | not tested | needs new bitstream |  |
+| 42 | `GS-9101` | Fighting_Vipers | ASR/A-bus | `Fighting_Vipers_JAP_patch` | Fighting Vipers (Japan) (Rev A) | J | **live** (pm) | not tested | needs new bitstream | SAROO's patch only matches Rev C, so SAROO runs Rev A unpatched too. |
+|  | | | |  | Fighting Vipers (Japan) (Rev C) | J | **live** (s50) | not tested | needs new bitstream | Player select, loading and the fight within 0.7 s of stock. |
+| 43 | `MK-81041` | Fighting_Vipers | ASR/A-bus | `Fighting_Vipers_USA_patch` | Fighting Vipers (Europe) | E | not run: E disc, no JP | not tested | needs new bitstream |  |
+|  | | | |  | Fighting Vipers (Korea) | TJ | not run: Korean disc (TJ); the Japanese discs were run | not tested | needs new bitstream |  |
+|  | | | |  | Fighting Vipers (USA) (5S, 6S) | U | not run: U disc, no JP | not tested | needs new bitstream |  |
 | 44 | `GS-9009   V1.000` | Gotha | CD behaviour | `Gotha_patch` | Gotha - Ismailia SenEki (Japan) | JT | **pass** (s50) | not tested | expect as emulator | saroocfg.txt also sets play_delay/sector_delay for it. |
 | 45 | `T-7102G` | Terra_Cresta_3D | CD behaviour | `Terra_Cresta_3D_patch` | Terra Cresta 3D (Japan) (2M) | J | **live** (s50) | not tested | expect as emulator | Reaches the same stage. |
 | 46 | `GS-9123` | Die_Hard_Trilogy | game bug | `Die_Hard_Trilogy_patch` | Die Hard Trilogy (Japan) | J | **pass** (s50) | not tested | unknown (cart open-bus) | Mednafen reads open bus at CS0; the cart won't. |
@@ -204,11 +206,11 @@ several discs (regions, revisions, discs of a set) span several rows.
 | 62 | `GS-9102   V1.001` | ManX_TT_Super_Bike | unclear | `MANX_TT_SUPER_BIKE_patch` | Manx TT SuperBike (Japan) | JT | **pass** (s50) | not tested | unknown |  |
 | 63 | `MK-81210  V1.001` | ManX_TT_Super_Bike | unclear | `MANX_TT_SUPER_BIKE_patch` | Manx TT SuperBike (USA) | UJT | not run: US disc (UJT); the Japanese disc was run | not tested | unknown |  |
 | 64 | `MK-81210  V1.000` | ManX_TT_Super_Bike | unclear | `MANX_TT_SUPER_BIKE_patch` | Manx TT SuperBike (Europe) | E | not run: E disc, no JP | not tested | unknown |  |
-| 65 | `T-20114G` | PIA  CARROT 2 | ASR/A-bus | `Pia_Carrot_e_Youkoso_2_patch` | Pia Carrot e Youkoso!! 2 (Japan) (Disc 1) (Game Disc) (2M) | J | not run: same data track as (4M) | not tested | needs FPGA work |  |
-|  | | | |  | Pia Carrot e Youkoso!! 2 (Japan) (Disc 1) (Game Disc) (3M) | J | not run: same data track as (4M) | not tested | needs FPGA work |  |
-|  | | | |  | Pia Carrot e Youkoso!! 2 (Japan) (Disc 1) (Game Disc) (4M) | J | **pass** (s50) | not tested | needs FPGA work |  |
-|  | | | |  | Pia Carrot e Youkoso!! 2 (Japan) (Disc 2) (Special Disc) (1M) | J | **pass** (pm) | not tested | needs FPGA work |  |
-|  | | | |  | Pia Carrot e Youkoso!! 2 (Japan) (Disc 2) (Special Disc) (2M) | J | not run: same data track as (1M) | not tested | needs FPGA work |  |
+| 65 | `T-20114G` | PIA  CARROT 2 | ASR/A-bus | `Pia_Carrot_e_Youkoso_2_patch` | Pia Carrot e Youkoso!! 2 (Japan) (Disc 1) (Game Disc) (2M) | J | not run: same data track as (4M) | not tested | needs new bitstream |  |
+|  | | | |  | Pia Carrot e Youkoso!! 2 (Japan) (Disc 1) (Game Disc) (3M) | J | not run: same data track as (4M) | not tested | needs new bitstream |  |
+|  | | | |  | Pia Carrot e Youkoso!! 2 (Japan) (Disc 1) (Game Disc) (4M) | J | **pass** (s50) | not tested | needs new bitstream |  |
+|  | | | |  | Pia Carrot e Youkoso!! 2 (Japan) (Disc 2) (Special Disc) (1M) | J | **pass** (pm) | not tested | needs new bitstream |  |
+|  | | | |  | Pia Carrot e Youkoso!! 2 (Japan) (Disc 2) (Special Disc) (2M) | J | not run: same data track as (1M) | not tested | needs new bitstream |  |
 | 66 | `T-25403H` | u_m_k3 | unclear | `Ultimate_Mortal_Kombat_3_patch` | Ultimate Mortal Kombat 3 (Europe) (Rev A) | E | not run: E disc, no JP | not tested | unknown |  |
 |  | | | |  | Ultimate Mortal Kombat 3 (Europe) | E | not run: E disc, no JP | not tested | unknown |  |
 | 67 | `T-9701H` | u_m_k3 | unclear | `Ultimate_Mortal_Kombat_3_patch` | Ultimate Mortal Kombat 3 (USA) | U | not run: U disc, no JP | not tested | unknown |  |

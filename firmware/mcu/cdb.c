@@ -1548,6 +1548,8 @@ void cdb_log_state(void)
 	for(int i=3; i<MAX_SELECTORS; i+=3)
 		if(part[i].num || part[i+1].num || part[i+2].num)
 			cdb_event(0x10+i, part[i].num, part[i+1].num, part[i+2].num);
+	int stat = MEM_STAT;
+	cdb_event(0x30, stat>>8, stat&0xff, 0);
 	restore_irq(key);
 }
 

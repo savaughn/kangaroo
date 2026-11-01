@@ -211,7 +211,9 @@ then the response, and the HIRQ bits raised), with repeated status polls
 folded into one line. The first 500 entries are kept and the rest is a
 ring of the newest 1,800. A command that never finished shows as "...".
 Lines starting `event ff..` come from the MCU: put results, buffer-full
-stops, and a state snapshot once a second. The same log is written to
+stops, and a state snapshot once a second. In the snapshot, `event ff30 L F`
+gives the new bitstream's A-bus counters from FPGA register `0x2e`: late reads
+and forced refreshes (`ffff` on stock; see `fpga/TESTPLAN.md`, test 3). The same log is written to
 `/SAROO/fw_bootlog.txt` when the menu starts. If a game doesn't boot, press Reset and photograph
 this screen.
 
@@ -255,8 +257,9 @@ not been on hardware yet.
 
 ## Not covered (yet)
 
-- The FPGA's cartridge-RAM timing (games that program ASR without wait
-  states). This needs the FPGA work in `DESIGN.md`.
+- Most ASR-patch games on hardware. The new bitstream (`fpga/`) runs the six
+  tried so far; the rest of `PATCH_MATRIX.md` is untested, and stock SAROO
+  bitstreams still fail these games.
 - MPEG card commands (answered as "no card"), CD+G subcode (empty packs),
   modem games, and cheat or debugger hooks.
 - MCU and ssfirm updates from the menu. Those are copied from the Mac with

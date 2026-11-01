@@ -129,8 +129,9 @@ Phase 1 (FPGA) has a new SDRAM scheduler in `fpga/` (design in
 `fpga/DESIGN.md`, results in `fpga/TESTPLAN.md`). On the console, six
 ASR-patch games (Fighters Megamix, KOF96, Metal Slug, SF Zero 3, X-Men vs.
 SF, Samurai Spirits Amakusa Kourin) run unpatched with it; on the stock
-bitstream five of them fail. Still to do: the `0x2e` timing counter, #349
-and the #341 soak.
+bitstream five of them fail. The MCU now logs the `0x2e` timing counter, but
+it hasn't been read on hardware. Still to do: that reading, #349 and the #341
+soak.
 
 ## Plan
 

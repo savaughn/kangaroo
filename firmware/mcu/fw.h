@@ -30,6 +30,7 @@
 #define RESP4      REG16(FPGA_BASE + 0x26)
 #define HIRQ       REG16(FPGA_BASE + 0x28)  /* write: set bits */
 #define HIRQ_CLR   REG16(FPGA_BASE + 0x2c)  /* write: clear bits */
+#define MEM_STAT   REG16(FPGA_BASE + 0x2e)  /* A-bus late<<8 | forced refresh; 0xffff on stock */
 
 /* ST_CTRL / ST_STAT */
 #define STIRQ_CDC     0x0001

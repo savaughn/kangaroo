@@ -125,10 +125,13 @@ FPGA register `0x2e`, as the MCU sees it at `FPGA_BASE + 0x2e`:
   every game in test 2.
 - **Low byte:** refreshes that had to interrupt the A-bus. Expect 0.
 
-`mcuapp.bin` doesn't print it yet. This needs one line in the MCU
-firmware, logging `*(volatile u16*)(FPGA_BASE+0x2e)` with the CD-block
-log at each game's exit or every few seconds. That is a follow-up for
-the `firmware/mcu` owner.
+`mcuapp.bin` logs it with the CD-block state snapshot, about once a second
+while the game sends commands. To read it, play the game, press Reset to
+return to the menu, and look in `/SAROO/fw_bootlog.txt` for the last
+`event ff30` line: the first number is the high byte and the second is the
+low byte, both in hex. `00ff 00ff` means the stock bitstream, whose register
+reads `0xffff`. The counters clear on FPGA reset, so note whether they survive
+Reset before comparing games.
 
 A non-zero high byte means one of the A-bus assumptions in DESIGN.md
 section 2 is wrong. The most likely is RD not leading CS. That would be
