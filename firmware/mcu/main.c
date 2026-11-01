@@ -171,6 +171,36 @@ static int cfg_get(const char *sect, const char *key, char *out, int outlen)
 	return 0;
 }
 
+/* The LED choice survives a power cycle in /SAROO/leds.txt: "on" or "off".
+ * A separate file keeps the user's saroocfg.txt as they wrote it. */
+#define LEDS_PATH "/SAROO/leds.txt"
+
+static void leds_load(void)
+{
+	FIL fp;
+	UINT rd = 0;
+	char val[4] = { 0 };
+	if(f_open(&fp, LEDS_PATH, FA_READ)==FR_OK){
+		f_read(&fp, val, sizeof(val)-1, &rd);
+		f_close(&fp);
+	}
+	if(lower(val[0])=='o')
+		leds_on = (lower(val[1])=='n');
+}
+
+static void leds_save(void)
+{
+	FIL fp;
+	UINT n;
+	const char *s = leds_on? "on\n" : "off\n";
+	fs_lock();
+	if(f_open(&fp, LEDS_PATH, FA_WRITE|FA_CREATE_ALWAYS)==FR_OK){
+		f_write(&fp, s, strlen(s), &n);
+		f_close(&fp);
+	}
+	fs_unlock();
+}
+
 /******************************************************************************/
 /* The cartridge boot header at CS0 */
 
@@ -751,6 +781,7 @@ static void svc_thread(void *arg)
 		case MC_LEDS:
 			leds_on = a? 1 : 0;
 			leds_apply();
+			leds_save();
 			r = leds_on;
 			break;
 		default:
@@ -851,6 +882,8 @@ static void main_task(void *arg)
 		cfg_cart_boot = (val[0]=='1');
 	if(cfg_get("global", "log", val, sizeof(val)))
 		log_level = val[0]-'0';
+	leds_load();
+	leds_apply();
 
 	load_firmware();
 
