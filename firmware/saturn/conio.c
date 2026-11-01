@@ -884,6 +884,23 @@ void conio_message(char *string)
 }
 
 
+/* A panel in the middle of the screen with one centred line per string,
+ * drawn over whatever is there. */
+void menu_modal(char **lines, int n)
+{
+	int x1 = 16, x2 = fbw-17, h = 16*n + 16;
+	int y1 = (fbh-h)/2, y2 = y1+h-1;
+
+	put_box(x1, y1, x2, y2, UI_PANEL);
+	put_hline(y1, x1, x2, UI_ACCENT);
+	put_hline(y2, x1, x2, UI_ACCENT);
+	for(int i=0; i<n; i++){
+		int x = (fbw-menu_string_width(lines[i]))/2;
+		menu_draw_string(x, y1+8+16*i, STYLE(UI_TEXT,UI_PANEL), lines[i], 0, fbw-1);
+	}
+}
+
+
 void add_menu_item(MENU_DESC *menu, char *item)
 {
 	strncpy(menu->items[menu->num], item, 96);

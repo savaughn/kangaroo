@@ -549,6 +549,32 @@ static void info_flash_label(void)
 		snprintf(info.items[INFO_FLASH], 96, "Update FPGA (no file in /SAROO/update)");
 }
 
+/* Writes the staged file to the FPGA. The MCU does the work while the Saturn
+ * waits in ss_call, so the modal is drawn first and stays on screen. A
+ * successful write never returns: the console has to be power-cycled. */
+static void flash_fpga(void)
+{
+	char *working[] = { "Updating the FPGA", "Don't turn off the console." };
+	char *done[] = { "FPGA update written.",
+		"Please turn the console off and back on",
+		"again to complete the update." };
+	char *failed[] = { "No update written", "(file missing from /SAROO/update?)" };
+	u32 ctrl;
+
+	menu_modal(working, 2);
+	if(ss_call(MC_FPGA_UPDATE, 0)==0){
+		menu_modal(done, 3);
+		while(1)
+			msleep(100);
+	}
+	menu_modal(failed, 2);
+	do{
+		ctrl = conio_getc();
+		msleep(20);
+	}while(!BUTTON_DOWN(ctrl, PAD_A) && !BUTTON_DOWN(ctrl, PAD_B));
+	snprintf(info_note, sizeof(info_note), "No update written (file missing?)");
+}
+
 static void info_led_label(void)
 {
 	snprintf(info.items[INFO_LEDS], 96, "Cart LED: %s", leds_on? "on" : "off");
@@ -570,8 +596,6 @@ static int info_handle(int ctrl)
 		return MENU_RESTART;
 	}
 	if(BUTTON_DOWN(ctrl, PAD_A) && info.current==INFO_FLASH){
-		int r;
-
 		if(!info_staged)
 			return 0;
 		if(!info_confirm){
@@ -580,10 +604,7 @@ static int info_handle(int ctrl)
 			return MENU_RESTART;
 		}
 		info_confirm = 0;
-		r = ss_call(MC_FPGA_UPDATE, 0);
-		snprintf(info_note, sizeof(info_note), r==0?
-			"Written. Power-cycle the console to load it":
-			"No update written (file missing?)");
+		flash_fpga();
 		return MENU_RESTART;
 	}
 	return menu_default(&info, ctrl);

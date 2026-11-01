@@ -431,6 +431,7 @@ void add_menu_item(MENU_DESC *menu, char *item);
 int menu_run(MENU_DESC *menu);
 
 void menu_status(MENU_DESC *menu, char *string);
+void menu_modal(char **lines, int n);
 void draw_menu_frame(MENU_DESC *menu);
 void menu_update(MENU_DESC *menu, int new);
 int menu_default(MENU_DESC *menu, int ctrl);
