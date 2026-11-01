@@ -214,6 +214,9 @@ def main():
     args.out.mkdir(parents=True, exist_ok=True)
     resfile = args.out / 'results.json'
     results = json.loads(resfile.read_text()) if resfile.exists() else {}
+    listed = [l.strip() for l in args.list.read_text().splitlines() if l.strip() and not l.startswith('#')]
+    results = {k: v for k, v in results.items() if k in listed}   # entries renamed or removed
+    resfile.write_text(json.dumps(results, indent=1))
     for g in games:
         print('==', g, flush=True)
         try:

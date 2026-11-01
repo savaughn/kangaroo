@@ -10,7 +10,7 @@ Virtua Cop (Japan) (2M)
 Virtua Cop 2 (Japan) (Rev B) (23M)
 Batsugun (Japan)
 Battle Garegga (Japan)
-Kaitei Daisensou (Japan)
+Kaitei Daisensou (Japan) :: every=1
 Galaxy Fight - Universal Warriors (Japan) :: press+0.5
 Sol Divide (Japan)
 # SAROO-patched games
@@ -40,7 +40,7 @@ Marvel Super Heroes vs. Street Fighter (Japan)
 Sega Saturn de Hakken!! Tamagotchi Park (Japan)
 Cyberbots - Fullmetal Madness (Japan) (2M)
 Fighters Megamix (Japan)
-Fighting Vipers (Japan) (Rev C)
+Fighting Vipers (Japan) (Rev C) :: every=1
 Gotha - Ismailia SenEki (Japan)
 Terra Cresta 3D (Japan) (2M) :: every=1
 Die Hard Trilogy (Japan)

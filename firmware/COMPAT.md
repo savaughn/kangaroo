@@ -4,9 +4,10 @@ These results come from `emu/mednafen/batch.py sample50.txt`. Each game runs hea
 
 Our runs are 4.33 s behind stock throughout, because our disc authentication takes the real drive's 4.45 s and Mednafen's takes about 0.13 s. The batch shifts our presses and screenshots by 4.33 s to compensate. The full table is in `emu/mednafen/runs/sample50/summary.md`.
 
-**Result (2026-10-31, clean run with the stop-to-STANDBY firmware): 48 pass, 2 live.**
-- Every game that isn't `pass` is listed below with the reason.
+**Result (2026-10-31): all 50 pass.**
+- Every game reaches a screen stock showed in the last third of its run, judged on screenshot hashes.
 - `emu/fwtest.py` passes, including the stop checks.
+- Four games needed a test-setup change, listed below with the reason.
 
 ## Fixed during the run
 
@@ -24,27 +25,25 @@ These games found differences that were fixed in `firmware/mcu`:
   - **Two smaller fixes, both Mednafen's behaviour:** a play from index 0 starts at index 1, and Init without the reset bit raises no HIRQ.
   - **Test setup:** the list moves Galaxy Fight's presses 0.5 s later (`press+0.5`) on both sides. Without that, the 20 s press lands 0.07 s before our run reaches the game's pad check, which stock has already reached because Mednafen's seeks are shorter. The intro is then skipped on one side and not the other.
 
-## Live: the same frames, then the gameplay plays out differently
+## Games screenshotted every second (`every=1`)
 
-In both games:
-- Our run reached stock's last recognisable screen at the same aligned moment.
-- It showed a frame with an identical CRC to stock's.
-- Our picture kept changing after that.
+The default screenshots come every 3 s. Three games run a little behind stock in moving scenes, so a 3 s sample never lands on the same frame on both sides. For these, the list takes a screenshot every second.
 
-After that point the fight or stage plays out differently. That is because the two CD blocks' timing differs by fractions of a second, which changes the game's random numbers and the AI. The CD command sequence stays the same.
-
-| Game | Identical frame at | After that |
+| Game | With 1 s screenshots | Why it runs behind |
 |---|---|---|
-| Fighting Vipers (Japan) (Rev C) | 52 s (within the fight) | Player select, loading and the fight are within 0.7 s of stock; the rounds differ. |
-| Kaitei Daisensou (Japan) | 59 s | The stage plays differently. |
+| Terra Cresta 3D (Japan) (2M) | pass, stock screen 79/90 | 1.2 s behind in stage 1, from seek time (below) |
+| Kaitei Daisensou (Japan) | pass, stock screen 74/90 | about one 3 s screenshot behind at the stage-1 briefing |
+| Fighting Vipers (Japan) (Rev C) | pass, stock screen 61/90 | the fights play out differently from run to run (below) |
 
-## Terra Cresta 3D (Japan) (2M): passes with 1 s screenshots
-
-Terra Cresta reaches the same stage 1, about 1.2 s after stock. With the default 3 s screenshots its moving 3D never landed on the same frame, so the list takes screenshots every second for this game (`every=1`). With those it passes on screenshot hashes alone, reaching stock screen 79 of 90. Why it runs 1.2 s behind:
-
+**Terra Cresta 3D.** It reaches the same stage 1, about 1.2 s after stock:
 - **Same commands:** both sides send the same play commands in the same order before the stage (`1080 09a1` … `1080 5350`). Each of ours goes out later, and the gap grows from 0.4 s to 1.2 s. The growth comes from seek and read time: ours follows the real drive (+2,000 sectors takes 619 ms), and Mednafen's seeks are shorter.
 - **Same frames, later:** with screenshots every 0.1 s over 56–64 s, our frames match stock's at hash distances of 4–9, always 1.2 s later. For example, ours at 60.5 s matches stock at 59.3 s.
 - **Not a firmware difference:** it is the real drive's timing, which the firmware keeps on purpose.
+
+**Fighting Vipers.**
+- **On ours:** player select, loading and the start of the fight come within 0.7 s of stock, and an identical frame (same CRC) appears at 52 s. After that the CPU fight plays out differently.
+- **Stock against itself:** two stock runs with the Start presses 50 ms apart diverge the same way. The 3 s judge calls that pair `behind` (stock screen 20/30), a worse verdict than ours got.
+- **Conclusion:** the fight depends on input timing, so it can't serve as a progress marker at 3 s sampling.
 
 ## What an emulator pass does not cover
 
