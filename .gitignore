@@ -1,0 +1,41 @@
+.DS_Store
+__pycache__/
+*.pyc
+.venv/
+
+# Upstream clones (tpunix/SAROO and older releases), kept as their own repos
+/SAROO/
+/reference/
+
+# Downloaded sources and build output
+/toolchain/src/
+/toolchain/build/
+/toolchain/sh-elf/
+/mcu-gcc/deps/
+/mcu-gcc/build/
+/mcu-gcc/build-v0.7/
+/mcu-gcc/*.log
+/firmware/mcu/build/
+/firmware/saturn/obj/
+/firmware/saturn/ssfirm.bin
+/firmware/saturn/ssfirm.elf
+/emu/mednafen/build/
+/emu/mednafen/dl/
+/emu/mednafen/mednafen-1.32.1/
+/emu/mednafen/ssrun
+/emu/mednafen/runs/
+/firmware/fpga/sim/build/
+
+# Disk images, card contents and SD backups (generated or personal)
+/emu/*.img
+/emu/cards/
+/backup/
+/hwtest/*.bin
+
+# Object files and test-ROM build output
+*.o
+/tests/cdtiming/cdtiming.bin
+/tests/cdtiming/cdtiming.elf
+/tests/cdtiming/cdtiming.lst
+/tools/trans/runtime/entry.bin
+/tools/trans/runtime/entry.elf

@@ -1,0 +1,24 @@
+--- binutils-2.15/gas/tc.h	2003-12-03 17:39:38
++++ binutils-2.15/gas/tc.h	2026-10-30 21:27:41
+@@ -43,6 +43,10 @@
+ 
+ typedef struct relax_type relax_typeS;
+ 
++#ifdef TC_GENERIC_RELAX_TABLE
++extern const relax_typeS TC_GENERIC_RELAX_TABLE[];
++#endif
++
+ extern const int md_reloc_size;	/* Size of a relocation record */
+ 
+ char *md_atof (int what_statement_type, char *literalP, int *sizeP);
+--- binutils-2.15/gas/config/tc-sh.h	2004-05-17 14:36:11
++++ binutils-2.15/gas/config/tc-sh.h	2026-10-30 21:27:41
+@@ -103,7 +103,7 @@
+ 
+ #define md_operand(x)
+ 
+-extern const struct relax_type md_relax_table[];
++/* md_relax_table is declared in tc.h once struct relax_type is complete.  */
+ #define TC_GENERIC_RELAX_TABLE md_relax_table
+ 
+ /* We record, for each section, whether we have most recently output a

@@ -1,0 +1,51 @@
+--- gcc-3.4.3/gcc/recog.h	2004-01-09 14:03:53
++++ gcc-3.4.3/gcc/recog.h	2026-10-30 21:30:27
+@@ -213,7 +213,9 @@
+ 
+ typedef int (*insn_operand_predicate_fn) (rtx, enum machine_mode);
+ typedef const char * (*insn_output_fn) (rtx *, rtx);
+-typedef rtx (*insn_gen_fn) (rtx, ...);
++/* Not variadic: on Darwin/arm64 variadic args are passed on the stack,
++   but the gen_* functions take fixed args in registers.  */
++typedef rtx (*insn_gen_fn) ();
+ 
+ struct insn_operand_data
+ {
+--- gcc-3.4.3/gcc/expr.c	2004-05-27 14:35:17
++++ gcc-3.4.3/gcc/expr.c	2026-10-30 21:31:38
+@@ -134,7 +134,7 @@
+ static rtx enqueue_insn (rtx, rtx);
+ static unsigned HOST_WIDE_INT move_by_pieces_ninsns (unsigned HOST_WIDE_INT,
+ 						     unsigned int);
+-static void move_by_pieces_1 (rtx (*) (rtx, ...), enum machine_mode,
++static void move_by_pieces_1 (rtx (*) (), enum machine_mode,
+ 			      struct move_by_pieces *);
+ static bool block_move_libcall_safe_for_call_parm (void);
+ static bool emit_block_move_via_movstr (rtx, rtx, rtx, unsigned);
+@@ -144,7 +144,7 @@
+ static rtx clear_by_pieces_1 (void *, HOST_WIDE_INT, enum machine_mode);
+ static void clear_by_pieces (rtx, unsigned HOST_WIDE_INT, unsigned int);
+ static void store_by_pieces_1 (struct store_by_pieces *, unsigned int);
+-static void store_by_pieces_2 (rtx (*) (rtx, ...), enum machine_mode,
++static void store_by_pieces_2 (rtx (*) (), enum machine_mode,
+ 			       struct store_by_pieces *);
+ static bool clear_storage_via_clrstr (rtx, rtx, unsigned);
+ static rtx clear_storage_via_libcall (rtx, rtx);
+@@ -1253,7 +1253,7 @@
+    to make a move insn for that mode.  DATA has all the other info.  */
+ 
+ static void
+-move_by_pieces_1 (rtx (*genfun) (rtx, ...), enum machine_mode mode,
++move_by_pieces_1 (rtx (*genfun) (), enum machine_mode mode,
+ 		  struct move_by_pieces *data)
+ {
+   unsigned int size = GET_MODE_SIZE (mode);
+@@ -2526,7 +2526,7 @@
+    to make a move insn for that mode.  DATA has all the other info.  */
+ 
+ static void
+-store_by_pieces_2 (rtx (*genfun) (rtx, ...), enum machine_mode mode,
++store_by_pieces_2 (rtx (*genfun) (), enum machine_mode mode,
+ 		   struct store_by_pieces *data)
+ {
+   unsigned int size = GET_MODE_SIZE (mode);

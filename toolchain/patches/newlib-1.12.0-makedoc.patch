@@ -1,0 +1,14 @@
+--- newlib-1.12.0/newlib/doc/makedoc.c	2000-02-17 13:39:46
++++ newlib-1.12.0/newlib/doc/makedoc.c	2026-10-30 21:38:00
+@@ -38,9 +38,9 @@
+ #include "ansidecl.h"
+ #include <stdio.h>
+ #include <ctype.h>
++#include <stdlib.h>
++#include <string.h>
+ 
+-extern PTR malloc();
+-extern PTR realloc();
+ 
+ #define DEF_SIZE 5000
+ #define STACK 50
