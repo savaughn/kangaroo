@@ -33,8 +33,20 @@ module sdram_model(
 	parameter tRRD = 2;
 	parameter tWR  = 2;
 	parameter tRFC = 7;
-	parameter real tAC = 5.4;   // clock to data valid (ns)
-	parameter real tOH = 2.7;   // data hold after the next clock (ns)
+	// Data window at the FPGA, relative to the SDRAM clock edge. The stock
+	// controller samples the first word 3 mclk after the clock that
+	// registers READ, i.e. 25 ns after the SDRAM clock edge that takes
+	// it plus CL=2 (sd_clk is mclk + 180 degrees). On the board that
+	// works through the pin and trace delays; here the window is set so
+	// the stock design passes: valid from +TAC to the next edge +TOH.
+`ifndef TAC
+	`define TAC 4.0
+`endif
+`ifndef TOH
+	`define TOH 2.7
+`endif
+	parameter real tAC = `TAC;
+	parameter real tOH = `TOH;
 	parameter tREFI = 781;      // cycles per refresh owed
 	parameter MAX_POSTPONE = 8;
 
@@ -80,6 +92,7 @@ module sdram_model(
 	assign dq = dq_drv ? dq_out : 16'hzzzz;
 
 	integer debt, ref_tick;
+	reg[19:0] ak;
 
 	task err;
 		input[8*80-1:0] msg;
@@ -114,7 +127,12 @@ module sdram_model(
 		dqm_d1 = 2'b11; dqm_d2 = 2'b11;
 		dq_drv = 0; dq_out = 0;
 		debt = 0; ref_tick = 0; max_debt = 0;
-		for(k=0; k<(1<<20); k=k+1) mem[k] = 16'hdead;
+		// initial contents: a function of the 64 MB-map byte address /2
+		// ({row, bank, col}), which the testbench computes the same way
+		for(k=0; k<(1<<20); k=k+1) begin
+			ak = {k[17:10], k[19:18], k[9:0]};
+			mem[k] = ak[15:0] ^ {ak[19:16], ak[19:16], ak[19:16], ak[19:16]} ^ 16'h5a00;
+		end
 	end
 
 	// bank state housekeeping: auto precharge
@@ -140,7 +158,7 @@ module sdram_model(
 	           CMD_WR=4'b0100, CMD_PRE=4'b0010, CMD_REF=4'b0001,
 	           CMD_MRS=4'b0000, CMD_BST=4'b0110;
 
-	always @(posedge clk) begin : edge
+	always @(posedge clk) begin : on_clk
 		integer b, i;
 		reg[1:0] cb;
 		reg[9:0] col;
@@ -235,12 +253,12 @@ module sdram_model(
 				if(!wb_single) err("model expects single-location writes");
 				if(!fpga_oe) err("WRITE without the controller driving DQ");
 				if(dq_drv) err("WRITE while the SDRAM drives DQ");
-				// a write interrupts a read burst
+				// a write stops further reads; words already in the output
+				// pipeline still come out unless masked (contention check)
 				rd_left = 0;
-				for(i=0; i<8; i=i+1) pipe_v[i] = 0;
 				if(dqm[1]==0) mem[idx(cb, bank_row[cb], addr[9:0])][15:8] = dq[15:8];
 				if(dqm[0]==0) mem[idx(cb, bank_row[cb], addr[9:0])][ 7:0] = dq[ 7:0];
-				t_wr_last[cb] = cyc + 1;
+				t_wr_last[cb] = cyc;
 				if(addr[10]) begin
 					ap_pend[cb] = 1;
 					ap_at[cb] = cyc + 1 + tWR - 1;

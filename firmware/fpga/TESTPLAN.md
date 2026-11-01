@@ -1,0 +1,153 @@
+# FPGA Phase 1: flashing and hardware tests
+
+Do the steps in order and stop at the first failure.
+
+## Results (Japanese Saturn, Kangaroo firmware)
+
+| Date | Test | Bitstream | Result |
+|---|---|---|---|
+| 2026-10-31 | 0 | rebuilt stock | Pass: OutRun (JP) and Amagi Shien as before |
+| 2026-10-31 | 1 | new | Pass: menu, both games, 10 min of play, other games loaded |
+| 2026-10-31 | 2 | new | Pass: all six games ran with no issues |
+| 2026-10-31 | 2 (A/B) | rebuilt stock | 5 of 6 fail; see below |
+
+Test 2 on each bitstream (same card, firmware and `saroocfg.txt`):
+
+| Game | Stock | New |
+|---|---|---|
+| Fighters Megamix (Japan) | runs | runs |
+| King of Fighters '96 (Japan) (1M) | blue error screen: "the extended RAM cartridge is not inserted correctly" | runs |
+| Metal Slug (Japan) (Rev A) | same RAM cart error | runs |
+| Street Fighter Zero 3 (Japan) | same RAM cart error | runs |
+| X-Men vs. Street Fighter (Japan) (1M) | graphics corruption, crash at the menu | runs |
+| Samurai Spirits - Amakusa Kourin (Japan) | same RAM cart error | runs |
+
+The error screen is the game's own check of the cart's ID and RAM. Read
+at the game's ASR0 setting, the stock design returns wrong data, which
+matches the simulation (about half of stock reads late at NW=3).
+
+## Files
+
+| File | What |
+|---|---|
+| `out/stock/SSMaster.rbf` | The stock source (`SAROO/FPGA`), rebuilt with our Quartus. Use it to check the toolchain. |
+| `out/rtl/SSMaster.rbf` | The new scheduler. |
+| `../../reference/v0.9/SAROO/update/SSMaster.rbf` | The shipped SAROO v0.9 bitstream: **the way back**. MD5 `1ff99c0e427ebe5c4c91bb060fd74d7d`, 122 527 bytes. |
+
+## Flashing
+
+The FPGA update is done by SAROO's own **MCU app**
+(`Firm_MCU/Main/spi1_fpga.c: fpga_update`), not by the bootloader. Our
+`mcuapp.bin` doesn't contain it, so with our firmware on the card,
+`/SAROO/update/SSMaster.rbf` is ignored.
+
+To flash:
+
+1. **Put SAROO v0.9 firmware on the card.** Back up ours as
+   `mcuapp_kangaroo.bin` / `ssfirm_kangaroo.bin`, then copy
+   `reference/v0.9/SAROO/mcuapp.bin` and `ssfirm.bin` to `/SAROO/`.
+2. **Put the bitstream on the card** at `/SAROO/update/SSMaster.rbf`.
+   All three bitstreams are in `/SAROO/fpga/` on the card, so later
+   rounds don't need the Mac.
+3. **Flash.** Power on. SAROO's menu shows an extra upgrade item at the
+   bottom; select it.
+   - It erases and writes the configuration flash, deletes
+     `/SAROO/update/SSMaster.rbf`, and asks for a power cycle.
+   - Don't power off while it writes.
+4. **Power-cycle.** The new FPGA image is now loaded.
+5. **Put our firmware back** for testing (`mcuapp_kangaroo.bin` →
+   `mcuapp.bin`, `ssfirm_kangaroo.bin` → `ssfirm.bin`). The ASR tests need
+   our patch-free firmware: SAROO's would patch the games.
+
+Check that it flashed: `/SAROO/update/SSMaster.rbf` should be gone. A
+`._SSMaster.rbf` left behind is macOS metadata from the copy, not the
+bitstream; delete it.
+
+To go back, flash `/SAROO/fpga/SSMaster_v0.9_shipped.rbf` the same way.
+
+Recovery depends on the MCU still being able to reach the FPGA's
+SPI-flash register (FSMC `0x16`), because the update is written through
+the FPGA:
+
+- The new design doesn't touch that path; the only register change is
+  the new read-only `0x2e`.
+- If the cart doesn't come back at all, the fallback is JTAG with a
+  USB-Blaster and `out/<build>/ssmaster.jic`.
+- So flash the rebuilt stock bitstream first (test 0). It proves the
+  path works with our toolchain before anything new goes on the cart.
+
+## Tests
+
+### 0. Toolchain check: rebuilt stock
+
+Flash `out/stock/SSMaster.rbf`, then boot OutRun (JP) and Amagi Shien
+with our `mcuapp.bin`/`ssfirm.bin`.
+
+Pass: both behave exactly as they do with the shipped bitstream.
+
+### 1. New bitstream: no regressions
+
+Flash `out/rtl/SSMaster.rbf`, then:
+
+- Boot the menu, OutRun (JP) and Amagi Shien: same as test 0.
+- Run the SAROO SDRAM test, if the bootloader's debug flag for it is
+  set (`mem_test` over 8 MB at boot).
+- Play for 10 minutes and use the menu to load a few more games.
+
+### 2. ASR-patch games, unpatched
+
+Our `ssfirm.bin` has no patch table, so these games already run without
+their ASR patch. Run each one on both bitstreams (in either order: the
+2026-10-31 run did the new one first, to save a flash). Expected:
+
+- **Stock:** wrong graphics or sound, a hang at the first cart access, or
+  a black screen.
+- **New:** the game runs.
+
+| Game | ID | `saroocfg.txt` | Where the cart is used |
+|---|---|---|---|
+| Fighters Megamix (Japan) | `GS-9126` | | character select, first fight |
+| King of Fighters '96 (Japan) | `T-3108G` | `cart = 1m` | title, first fight |
+| Metal Slug (Japan) | `T-3111G` | `cart = 1m` | mission 1 |
+| Street Fighter Zero 3 (Japan) | `T-1246G` | 4M (default) | first fight |
+| X-Men vs. Street Fighter (Japan) | `T-1226G` | 4M | first fight |
+| Samurai Spirits - Amakusa Kourin (Japan) | `T-3116G` | `cart = 1m` | first fight |
+
+Note what happens in each. A game that still fails with the new
+bitstream: record the screen and the `0x2e` reading (test 3).
+
+### 3. Diagnostics register
+
+FPGA register `0x2e`, as the MCU sees it at `FPGA_BASE + 0x2e`:
+
+- **High byte:** Saturn reads that weren't ready in time, or accesses
+  that arrived while the previous one was still busy. It should stay 0 in
+  every game in test 2.
+- **Low byte:** refreshes that had to interrupt the A-bus. Expect 0.
+
+`mcuapp.bin` doesn't print it yet. This needs one line in the MCU
+firmware, logging `*(volatile u16*)(FPGA_BASE+0x2e)` with the CD-block
+log at each game's exit or every few seconds. That is a follow-up for
+the `firmware/mcu` owner.
+
+A non-zero high byte means one of the A-bus assumptions in DESIGN.md
+section 2 is wrong. The most likely is RD not leading CS. That would be
+fixed in the guard, not with patches.
+
+### 4. Issue #349: RAM cart set up the way Sega documents
+
+Use TrekkiesUnite118's RAM-cart Cinepak test from issue #349 (not yet in
+`tests/`; Phase 0). It sets ASR0 as Sega's documents say.
+
+Pass: it plays without corruption on the new bitstream. It is expected
+to fail on stock.
+
+### 5. Issue #341: CRC errors after hours
+
+Use TrekkiesUnite118's CRC loader from issue #341. Run it on the new
+bitstream for at least 4 hours, ideally overnight, then count CRC
+failures.
+
+The stale-cache bug fixed in `cacheblk.v` (DESIGN.md section 1) is the
+suspected cause. Pass: zero failures. For comparison, a run on stock
+should show the reported failures.

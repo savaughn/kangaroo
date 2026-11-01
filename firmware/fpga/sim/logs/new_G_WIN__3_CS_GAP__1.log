@@ -1,0 +1,56 @@
+tb_hub: new, seed 5, TAB 34.92 ns, NW 3, CS_GAP 1
+[263876800] A read 043ec8: data changed after the deadline (6741 -> 6746)
+[287308120] A read 0d7938: data changed after the deadline (ae23 -> 80fa)
+[310809280] A read 0a4b98: data changed after the deadline (5154 -> 2a99)
+[350129200] A read 02c24c: data changed after the deadline (e265 -> 2a37)
+phase 1: A reads 1365 writes 635 | late/changed 4 wrong 0 | max CS->data 118.8 ns, min slack 8.9 ns (deadline 127.7 ns after CS)
+         B ops 0 fail 0 max wait 0 clk | SDRAM errors 0, REF 59, max refresh debt 0 | stat 0400
+         CS->data histogram (10 ns bins): 0:109 20:324 50:250 70:142 80:3 90:531 110:2
+[648206320] A read 0a6588: data changed after the deadline (3d96 -> 3d91)
+[653828440] A read 0eb23e: data changed after the deadline (4dc2 -> 7468)
+[664548880] A read 070c80: data changed after the deadline (3b4e -> ef73)
+[674745520] A read 045cde: data changed after the deadline (1f14 -> 564d)
+[702995800] A read 01c74e: data changed after the deadline (3b81 -> b9a7)
+[790819600] A read 0cc228: data changed after the deadline (5d75 -> 5d72)
+[793578280] A read 05a8b8: data changed after the deadline (ac79 -> ac7e)
+[794416360] A read 046a0a: data changed after the deadline (531b -> 4d27)
+[812295400] A read 08ca30: data changed after the deadline (7936 -> 7b5c)
+[822946000] A read 057768: data changed after the deadline (c391 -> c396)
+[869284840] A read 0d11c8: got b485 want b482 (phase 2)
+[941324800] A read 023d96: got 3eaa want 55da (phase 2)
+[1026424840] A read 0548c8: got 30c7 want dc46 (phase 2)
+[1452064720] A read 0208f0: got 4f66 want 4f69 (phase 2)
+[1591674880] A read 0df3ac: got eb64 want c5b0 (phase 2)
+[1617934720] A read 0caa6a: got 2ce0 want 6953 (phase 2)
+[1790264920] A read 080a60: got 1b6b want 1b74 (phase 2)
+[1912484920] A read 071c9a: got 487d want e77e (phase 2)
+[2294404960] A read 02c048: got 2b32 want 2b35 (phase 2)
+phase 2: A reads 5577 writes 2423 | late/changed 129 wrong 9 | max CS->data 127.6 ns, min slack 0.0 ns (deadline 127.7 ns after CS)
+         B ops 6404 fail 0 max wait 84 clk | SDRAM errors 0, REF 285, max refresh debt 0 | stat bd00
+         CS->data histogram (10 ns bins): 0:360 20:1393 50:606 60:8 70:440 80:60 90:2408 100:50 110:67 120:47
+[2429345400] A read 0f0018: data changed after the deadline (4e63 -> ad7b)
+[2457525840] A read 00464e: data changed after the deadline (7878 -> 7927)
+[2481096840] A read 07206c: data changed after the deadline (c5d6 -> f905)
+[2481865080] A read 0f0068: data changed after the deadline (97ab -> b6c0)
+[2488639560] A read 0f0062: data changed after the deadline (2d3c -> d39a)
+[2495379120] A read 0f0068: data changed after the deadline (d998 -> b6c0)
+[2500477440] A read 0d84ba: data changed after the deadline (7b8e -> fe3b)
+[2503515480] A read 0f003c: data changed after the deadline (8257 -> e613)
+[2531137200] A read 0002de: data changed after the deadline (c4b0 -> 5b6f)
+[2538505320] A read 0f0060: data changed after the deadline (e764 -> cb8c)
+[2545244880] A read 0f0064: got f639 want 62b1 (phase 3)
+[2552193960] A read 0f0032: got de0e want ded0 (phase 3)
+[2665264920] A read 0f0024: got 0eef want 1fbb (phase 3)
+[2676194880] A read 0f0036: got b003 want 660a (phase 3)
+[2778754920] A read 0b52de: got 425a want a63a (phase 3)
+[2863854960] A read 0f0016: got ab2f want a2ae (phase 3)
+[3064714800] A read 0ba40e: got 77e2 want dd52 (phase 3)
+[3114825000] A read 0b6102: got db2c want bfd4 (phase 3)
+phase 3: A reads 2807 writes 1193 | late/changed 97 wrong 8 | max CS->data 127.6 ns, min slack 0.0 ns (deadline 127.7 ns after CS)
+         B ops 3418 fail 0 max wait 119 clk | SDRAM errors 0, REF 397, max refresh debt 1 | stat ff00
+         CS->data histogram (10 ns bins): 0:138 20:455 50:550 60:31 70:292 80:48 90:1092 100:40 110:33 120:23
+phase 4: A reads 0 writes 0 | late/changed 0 wrong 0 | max CS->data 0.0 ns, min slack 1000000000.0 ns (deadline 127.7 ns after CS)
+         B ops 1868 fail 0 max wait 14 clk | SDRAM errors 0, REF 423, max refresh debt 1 | stat ff00
+         CS->data histogram (10 ns bins):
+RESULT FAIL: 247 failures, 0 SDRAM errors
+tb_hub.v:465: $finish called at 3486161640 (1ps)

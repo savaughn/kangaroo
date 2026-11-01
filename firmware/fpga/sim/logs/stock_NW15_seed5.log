@@ -1,0 +1,20 @@
+out/stock/memhub.v:191: warning: Port 8 (cmd_addr) of module tsdram expects 32 bit(s), given 26.
+out/stock/memhub.v:191:        : Padding 6 high bits of the port.
+tb_hub: stock, seed 5, TAB 34.92 ns, NW 15, CS_GAP 2
+phase 1: A reads 1365 writes 635 | late/changed 0 wrong 0 | max CS->data 239.0 ns, min slack 307.8 ns (deadline 546.7 ns after CS)
+         B ops 0 fail 0 max wait 0 clk | SDRAM errors 0, REF 175, max refresh debt 0 | stat 0000
+         CS->data histogram (10 ns bins): 0:109 20:324 110:299 120:219 130:194 140:209 160:3 170:1 180:1 190:1 210:2 220:1 230:2
+phase 2: A reads 5630 writes 2370 | late/changed 0 wrong 0 | max CS->data 329.7 ns, min slack 217.0 ns (deadline 546.7 ns after CS)
+         B ops 36702 fail 0 max wait 33 clk | SDRAM errors 0, REF 860, max refresh debt 4 | stat 0000
+         CS->data histogram (10 ns bins): 0:384 20:1358 110:498 120:441 130:471 140:503 150:287 160:276 170:288 180:319 190:255 200:233 210:137 220:84 230:47 240:9 250:12 260:12 270:6 280:3 290:3 300:3 310:1
+[9148442280] A read 0f007e: got f5f1 want f50c (phase 3)
+[9215174400] A read 0f005a: got e0ea want 48ea (phase 3)
+[9327866000] B read 00e0014: got 52b0 want 0e12 (phase 3)
+phase 3: A reads 2778 writes 1222 | late/changed 0 wrong 2 | max CS->data 323.8 ns, min slack 222.9 ns (deadline 546.7 ns after CS)
+         B ops 18788 fail 1 max wait 33 clk | SDRAM errors 0, REF 1203, max refresh debt 7 | stat 0000
+         CS->data histogram (10 ns bins): 0:141 20:438 110:251 120:241 130:306 140:311 150:168 160:163 170:165 180:172 190:144 200:112 210:70 220:47 230:16 240:6 250:8 260:3 270:5 280:2 290:4 310:3
+phase 4: A reads 0 writes 0 | late/changed 0 wrong 0 | max CS->data 0.0 ns, min slack 1000000000.0 ns (deadline 546.7 ns after CS)
+         B ops 1461 fail 0 max wait 23 clk | SDRAM errors 0, REF 1229, max refresh debt 7 | stat 0000
+         CS->data histogram (10 ns bins):
+RESULT FAIL: 3 failures, 0 SDRAM errors
+tb_hub.v:476: $finish called at 9835071600 (1ps)

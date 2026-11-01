@@ -1,0 +1,29 @@
+out/stock/memhub.v:191: warning: Port 8 (cmd_addr) of module tsdram expects 32 bit(s), given 26.
+out/stock/memhub.v:191:        : Padding 6 high bits of the port.
+tb_hub: stock, seed 5, TAB 34.92 ns, NW 8, CS_GAP 2
+phase 1: A reads 1365 writes 635 | late/changed 0 wrong 0 | max CS->data 245.5 ns, min slack 56.8 ns (deadline 302.3 ns after CS)
+         B ops 0 fail 0 max wait 0 clk | SDRAM errors 0, REF 113, max refresh debt 0 | stat 0000
+         CS->data histogram (10 ns bins): 0:109 20:324 110:293 120:221 130:198 140:208 150:5 160:2 180:1 200:1 220:2 240:1
+[1480245160] A read 0945e8: data changed after the deadline (bcb7 -> bcb0)
+[1818340600] A read 00b522: got 1ab7 want 0091 (phase 2)
+[1944227200] A read 0f3ad4: data changed after the deadline (5e9c -> b01d)
+[2353000720] A read 0cbce6: data changed after the deadline (2e86 -> 6215)
+[3123475600] A read 0550f4: data changed after the deadline (1722 -> d058)
+phase 2: A reads 5574 writes 2426 | late/changed 4 wrong 1 | max CS->data 301.8 ns, min slack 0.5 ns (deadline 302.3 ns after CS)
+         B ops 22419 fail 0 max wait 32 clk | SDRAM errors 0, REF 549, max refresh debt 3 | stat 0000
+         CS->data histogram (10 ns bins): 0:406 20:1332 110:530 120:459 130:469 140:511 150:267 160:293 170:278 180:290 190:236 200:217 210:134 220:75 230:40 240:8 250:9 260:7 270:3 290:4 300:1
+[4750931760] A read 0f001e: got 1945 want 0c68 (phase 3)
+[4848812520] A read 0f007e: got 45bc want d0ec (phase 3)
+[5056237320] A read 0f0048: got 8ca8 want 7442 (phase 3)
+[5319289680] A read 0f0002: got 9cbe want 1bbe (phase 3)
+[5457677640] A read 0f0036: got 85e5 want c8e5 (phase 3)
+[5519555880] A read 0f003a: got d09c want d6ec (phase 3)
+[5812534680] A read 0e0024: data changed after the deadline (6beb -> 032a)
+phase 3: A reads 2761 writes 1239 | late/changed 1 wrong 6 | max CS->data 298.2 ns, min slack 4.1 ns (deadline 302.3 ns after CS)
+         B ops 11385 fail 0 max wait 32 clk | SDRAM errors 0, REF 767, max refresh debt 4 | stat 0000
+         CS->data histogram (10 ns bins): 0:105 20:457 110:232 120:257 130:283 140:339 150:138 160:147 170:174 180:186 190:119 200:142 210:71 220:55 230:24 240:9 250:5 260:4 270:2 280:3 290:2
+phase 4: A reads 0 writes 0 | late/changed 0 wrong 0 | max CS->data 0.0 ns, min slack 1000000000.0 ns (deadline 302.3 ns after CS)
+         B ops 1470 fail 0 max wait 22 clk | SDRAM errors 0, REF 793, max refresh debt 4 | stat 0000
+         CS->data histogram (10 ns bins):
+RESULT FAIL: 12 failures, 0 SDRAM errors
+tb_hub.v:465: $finish called at 6414413160 (1ps)

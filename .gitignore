@@ -39,3 +39,6 @@ __pycache__/
 /tests/cdtiming/cdtiming.lst
 /tools/trans/runtime/entry.bin
 /tools/trans/runtime/entry.elf
+
+# FPGA simulation build outputs
+firmware/fpga/sim/out/

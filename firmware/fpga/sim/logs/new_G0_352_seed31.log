@@ -1,0 +1,15 @@
+tb_hub: new, seed 31, TAB 37.25 ns, NW 3, CS_GAP 2
+phase 1: A reads 2120 writes 880 | late/changed 0 wrong 0 | max CS->data 101.8 ns, min slack 35.2 ns (deadline 137.0 ns after CS)
+         B ops 0 fail 0 max wait 0 clk | SDRAM errors 0, REF 108, max refresh debt 0 | stat 0000
+         CS->data histogram (10 ns bins): 0:139 20:557 50:375 70:269 90:779 100:1
+phase 2: A reads 8394 writes 3606 | late/changed 0 wrong 0 | max CS->data 102.2 ns, min slack 34.8 ns (deadline 137.0 ns after CS)
+         B ops 10209 fail 0 max wait 319 clk | SDRAM errors 0, REF 521, max refresh debt 0 | stat 0000
+         CS->data histogram (10 ns bins): 0:557 20:2042 50:1024 70:664 80:21 90:4059 100:27
+phase 3: A reads 4181 writes 1819 | late/changed 0 wrong 0 | max CS->data 102.5 ns, min slack 34.5 ns (deadline 137.0 ns after CS)
+         B ops 5655 fail 0 max wait 296 clk | SDRAM errors 0, REF 728, max refresh debt 1 | stat 0000
+         CS->data histogram (10 ns bins): 0:178 20:669 50:971 70:403 80:10 90:1933 100:17
+phase 4: A reads 0 writes 0 | late/changed 0 wrong 0 | max CS->data 0.0 ns, min slack 1000000000.0 ns (deadline 137.0 ns after CS)
+         B ops 1855 fail 0 max wait 14 clk | SDRAM errors 0, REF 754, max refresh debt 1 | stat 0000
+         CS->data histogram (10 ns bins):
+RESULT PASS: 0 failures, 0 SDRAM errors
+tb_hub.v:470: $finish called at 6075008250 (1ps)

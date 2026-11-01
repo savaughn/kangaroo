@@ -28,32 +28,32 @@ ssh <linux-user>@linux-host.local 'uname -a; df -h ~'
 ## 2. Quartus Prime Lite
 
 The project targets an EP4CE6F17C8 (Cyclone IV E). Quartus Prime Lite is
-free and still supports Cyclone IV E. The stock project was last saved with
-Quartus 14.1.1; any Lite release from 20.1 to 23.1 should work. The steps
-below use 23.1std.1.
+free and still supports Cyclone IV E. The stock project was last saved
+with Quartus 14.1.1. Intel's old download links now return 404, and the
+tools moved to Altera's site. Altera's site blocks scripted downloads, so
+download the files in a browser on the Linux PC:
 
-1. From Intel's FPGA download centre (Quartus Prime Lite Edition,
-   23.1std.1, Linux, "Individual Files"), download:
-   - `QuartusLiteSetup-23.1std.1.993-linux.run` (Quartus Prime, about 2 GB)
-   - `cyclone-23.1std.1.993.qdz` (Cyclone IV device support)
+1. Open
+   <https://www.altera.com/downloads/fpga-development-tools/quartus-prime-lite-edition-design-software-version-25-1-linux>
+   (Lite 25.1std, Linux; 23.1 or 24.1 work the same way). Under
+   "Individual Files", download:
+   - `QuartusLiteSetup-25.1std.0.1129-linux.run` (Quartus Prime)
+   - `cyclone-25.1std.0.1129.qdz` (Cyclone IV and Cyclone 10 LP device
+     support)
 
-   Put both files in the same folder. You don't need Questa or the other
-   device packs. The install takes about 6 GB.
-2. Install as your user, without sudo, into `~/intelFPGA_lite/23.1std`:
-
-   ```bash
-   chmod +x QuartusLiteSetup-23.1std.1.993-linux.run
-   ./QuartusLiteSetup-23.1std.1.993-linux.run --mode unattended --accept_eula 1 --installdir ~/intelFPGA_lite/23.1std
-   ```
-
-   The installer picks up the `.qdz` file in the same folder. Running it
-   with `--accept_eula 1` accepts Intel's licence for you; leave that flag
-   off to read the licence and accept it yourself.
-3. Check:
+   Put both in `~/Downloads`. You don't need Questa or the other device
+   packs.
+2. Install as your user, without sudo:
 
    ```bash
-   ~/intelFPGA_lite/23.1std/quartus/bin/quartus_sh --version
+   cd ~/Downloads && chmod +x QuartusLiteSetup-*-linux.run
+   ./QuartusLiteSetup-25.1std.0.1129-linux.run --mode unattended --accept_eula 1 --installdir ~/intelFPGA_lite/25.1std
    ```
+
+   The installer picks up the `.qdz` in the same folder. Running it with
+   `--accept_eula 1` accepts Intel's licence for you; leave that flag off
+   to read and accept it yourself.
+3. Check: `~/intelFPGA_lite/25.1std/quartus/bin/quartus_sh --version`
 
 Lite needs no licence file. The build uses only the command-line tools
 (`quartus_sh`, `quartus_map`, `quartus_fit`, `quartus_asm`, `quartus_sta`),

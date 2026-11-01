@@ -21,7 +21,9 @@ Kangaroo only exists because of tpunix's [SAROO](https://github.com/tpunix/SAROO
 and it inherits a lot from it:
 
 - **The cartridge and its FPGA.** The board is tpunix's design, and Kangaroo
-  keeps SAROO's FPGA bitstream unchanged. The FPGA is what bridges the
+  runs on SAROO's FPGA bitstream. An optional rebuild with a new SDRAM
+  scheduler (`firmware/fpga/`) lets ASR-patch games run unpatched; the
+  rest of the FPGA is SAROO's, unchanged. The FPGA is what bridges the
   Saturn's cartridge bus to the STM32, exposes the emulated CD block's
   registers, and streams CD audio over I2S — none of that is reinvented here.
 - **The CD-block interface.** Kangaroo rewrites the CD block's timing and

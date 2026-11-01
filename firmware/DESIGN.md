@@ -123,7 +123,14 @@ Phases 2 and 3 are done without FPGA changes: `mcu/` and `saturn/` build
 `mcuapp.bin` and `ssfirm.bin`. Instead of patching the BIOS, the menu hands
 over through a system reset (see README.md). Both pass the emulator test
 (`../emu/fwtest.py`), and OutRun (JP) boots and plays on a Saturn with no
-patches. Phase 1 (FPGA) is still open.
+patches.
+
+Phase 1 (FPGA) has a new SDRAM scheduler in `fpga/` (design in
+`fpga/DESIGN.md`, results in `fpga/TESTPLAN.md`). On the console, six
+ASR-patch games (Fighters Megamix, KOF96, Metal Slug, SF Zero 3, X-Men vs.
+SF, Samurai Spirits Amakusa Kourin) run unpatched with it; on the stock
+bitstream five of them fail. Still to do: the `0x2e` timing counter, #349
+and the #341 soak.
 
 ## Plan
 
@@ -140,4 +147,5 @@ test passes.
 Phase 1 needs Quartus Prime Lite on the Linux machine. It is free and
 supports Cyclone IV E. The FPGA bitstream can be updated
 from SD (`/SAROO/update/SSMaster.rbf`), and the stock `.rbf` is the way
-back.
+back. Only SAROO's own mcuapp does the update, so it goes on the card for
+one boot (`fpga/TESTPLAN.md`, Flashing).

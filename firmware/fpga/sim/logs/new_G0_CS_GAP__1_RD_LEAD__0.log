@@ -1,0 +1,47 @@
+tb_hub: new, seed 5, TAB 34.92 ns, NW 3, CS_GAP 1
+phase 1: A reads 1365 writes 635 | late/changed 0 wrong 0 | max CS->data 126.1 ns, min slack 1.6 ns (deadline 127.7 ns after CS)
+         B ops 0 fail 0 max wait 0 clk | SDRAM errors 0, REF 59, max refresh debt 0 | stat 0200
+         CS->data histogram (10 ns bins): 0:109 20:324 50:253 70:132 80:2 90:542 100:1 120:2
+[649323760] A read 0c4a04: data changed after the deadline (9383 -> 1964)
+[651139600] A read 00c7f2: data changed after the deadline (1961 -> 39f9)
+[655958560] A read 03a852: data changed after the deadline (f4a1 -> 9f38)
+[658088680] A read 022582: data changed after the deadline (0cda -> 59d0)
+[660114040] A read 069e40: data changed after the deadline (b27a -> 2613)
+[698421280] A read 075bcc: data changed after the deadline (e0ac -> c4d5)
+[711376600] A read 08bfa0: data changed after the deadline (418b -> 4194)
+[717732040] A read 08fce2: data changed after the deadline (76e4 -> 5187)
+[734319040] A read 0812cc: data changed after the deadline (eed0 -> 1722)
+[756144040] A read 019120: data changed after the deadline (b188 -> 9290)
+[930325000] A read 01d6fa: got 07b4 want b17d (phase 2)
+[1015564720] A read 02aec6: got 18f3 want 1c72 (phase 2)
+[1947474760] A read 000b6a: got c272 want 5fb5 (phase 2)
+[2301004840] A read 09a640: got 0539 want cd64 (phase 2)
+[2314134760] A read 04bff8: got d5ad want 27de (phase 2)
+phase 2: A reads 5526 writes 2474 | late/changed 92 wrong 5 | max CS->data 127.6 ns, min slack 0.1 ns (deadline 127.7 ns after CS)
+         B ops 5804 fail 0 max wait 229 clk | SDRAM errors 0, REF 284, max refresh debt 0 | stat 8e00
+         CS->data histogram (10 ns bins): 0:372 20:1364 50:653 60:27 70:367 80:85 90:2431 100:50 110:37 120:43
+[2411256840] A read 0f0076: data changed after the deadline (f34d -> ad4c)
+[2424491520] A read 0f0074: data changed after the deadline (1f6b -> ad4d)
+[2429415240] A read 0f0006: data changed after the deadline (02f1 -> ad74)
+[2447468880] A read 0f007e: data changed after the deadline (497d -> ad48)
+[2594831280] A read 0f004c: data changed after the deadline (0d81 -> 389a)
+[2599685160] A read 070668: data changed after the deadline (8c2e -> ea07)
+[2625945000] A read 086e5c: got cb98 want 296a (phase 3)
+[2664776040] A read 0949c0: data changed after the deadline (1ab0 -> baa4)
+[2701616640] A read 0f0052: data changed after the deadline (5ce8 -> 117c)
+[2720089320] A read 0f0054: data changed after the deadline (ef92 -> da69)
+[2741844480] A read 0f004e: data changed after the deadline (f887 -> 47a6)
+[2804875080] A read 0f006a: got 7e25 want f819 (phase 3)
+[3075854280] A read 0f0024: got f57e want 2533 (phase 3)
+[3078752640] A read 0f0024: got f57e want 2533 (phase 3)
+[3090031800] A read 0f0024: got f57e want 2533 (phase 3)
+[3093349200] A read 0f0024: got f57e want 2533 (phase 3)
+[3110564760] A read 0b176a: got b4c3 want 84e0 (phase 3)
+phase 3: A reads 2830 writes 1170 | late/changed 47 wrong 7 | max CS->data 127.2 ns, min slack 0.5 ns (deadline 127.7 ns after CS)
+         B ops 3069 fail 0 max wait 215 clk | SDRAM errors 0, REF 396, max refresh debt 0 | stat d200
+         CS->data histogram (10 ns bins): 0:133 20:468 50:653 60:23 70:223 80:56 90:1135 100:41 110:25 120:19
+phase 4: A reads 0 writes 0 | late/changed 0 wrong 0 | max CS->data 0.0 ns, min slack 1000000000.0 ns (deadline 127.7 ns after CS)
+         B ops 1872 fail 0 max wait 14 clk | SDRAM errors 0, REF 422, max refresh debt 0 | stat d200
+         CS->data histogram (10 ns bins):
+RESULT FAIL: 151 failures, 0 SDRAM errors
+tb_hub.v:470: $finish called at 3480434760 (1ps)
