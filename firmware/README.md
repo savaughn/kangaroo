@@ -1,4 +1,9 @@
-# SAROO-FW: patch-free firmware for the SAROO cartridge
+# Kangaroo: patch-free firmware for the SAROO cartridge
+
+*Carries your games to the Saturn without cutting them open.* Where SAROO
+patches each game in memory to make it boot, Kangaroo makes the emulated CD
+block behave like a real Saturn drive — true seek times, BUSY windows,
+sector-rate streaming, 4.45 s authentication — so the games just run.
 
 Replaces SAROO's two software parts and keeps its FPGA bitstream:
 

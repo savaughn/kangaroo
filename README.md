@@ -1,46 +1,64 @@
-# SAROO Saturn firmware toolchain for macOS
+# Kangaroo
 
-Native macOS build of the `sh-elf` toolchain that matches what tpunix uses
-(GNUSH v0501 from SaturnOrbit): **GCC 3.4.3, binutils 2.15, newlib 1.12.0**.
-No XP VM. See [tpunix/SAROO#211](https://github.com/tpunix/SAROO/issues/211):
+Patch-free firmware for the [SAROO](https://github.com/tpunix/SAROO) Saturn
+flash cartridge, developed on macOS.
+
+SAROO boots games by patching the BIOS and each game in memory (a table of
+~80 per-game workarounds in `game_patch.c`). **Kangaroo does neither.** It
+makes the cartridge's emulated CD block behave like a real Saturn drive —
+true seek times, BUSY windows, sector-rate streaming, 4.45 s authentication —
+so games boot through the stock BIOS with no patches. The name is a nod to
+SAROO: a kangaroo carries its joey in a pouch, alive and untouched, the way
+this firmware carries games to the Saturn without cutting them open.
+
+**Status (2026-10-31):** OutRun (JP) boots and plays with CD audio on real
+hardware, no patches. See [`firmware/README.md`](firmware/README.md) and
+[`firmware/COMPAT.md`](firmware/COMPAT.md).
+
+## What's in here
+
+| Path | What it is |
+|---|---|
+| `firmware/` | **Kangaroo** itself: the MCU app (`mcu/`) and Saturn menu + boot stub (`saturn/`). Start here. |
+| `toolchain/` | Native macOS `sh-elf` GCC 3.4.3 toolchain that builds the Saturn side (see below). |
+| `emu/` | Emulators for testing: a Unicorn STM32H750 harness (`fwtest.py`) and a headless Mednafen Saturn. |
+| `tests/cdtiming/` | Differential timing harness that measures a real SAROO drive — the ground truth Kangaroo is fitted to. |
+| `mcu-gcc/` | Earlier port of SAROO's MCU app to `arm-none-eabi-gcc` (reference baseline). |
+| `tools/` | Misc tooling (cover art, translation packs). |
+
+The upstream `SAROO/` and `reference/` clones, the built toolchain, and
+Mednafen sources are kept out of git — see `.gitignore`.
+
+## Building the Saturn toolchain
+
+The Saturn side needs a `sh-elf` toolchain matching what tpunix uses (GNUSH
+v0501 from SaturnOrbit): **GCC 3.4.3, binutils 2.15, newlib 1.12.0**. No XP
+VM. See [tpunix/SAROO#211](https://github.com/tpunix/SAROO/issues/211):
 firmware built with modern GCC hangs at "Game Booting".
 
 Tested on macOS 13.6 / Apple Silicon (arm64). Needs Xcode command line tools
 and Homebrew `automake` (only for its modern `config.guess`/`config.sub`).
-
-## Build the toolchain
 
 ```bash
 cd toolchain && ./build.sh
 ```
 
 Installs to `toolchain/sh-elf` (override with `PREFIX=...`). Takes ~4 minutes.
+Builds are deterministic: two clean toolchain builds give byte-identical output.
 
-## Build the firmware
+## Building the firmware
 
 ```bash
 export PATH="$PWD/toolchain/sh-elf/bin:$PATH"
-make -C SAROO/Firm_Saturn
+make -C firmware/mcu          # -> firmware/mcu/build/mcuapp.bin  (needs arm-none-eabi-gcc)
+make -C firmware/saturn       # -> firmware/saturn/ssfirm.bin
+./firmware/install.sh         # copy to the SD card, keeping SAROO's as *_saroo.bin
 ```
 
-Output is `SAROO/Firm_Saturn/ssfirm.bin`. The official release ships this file
-as `SAROO/ssfirm.bin` on the SD card.
+See [`firmware/README.md`](firmware/README.md) for how a game boots, what
+differs from SAROO's MCU firmware, the menu, and `saroocfg.txt`.
 
-## How close is it to the official build?
-
-Building the `v0.9` tag and comparing against `firm_v0.9.rar`:
-
-- `ssfirm.bin` is the same size (484,246 bytes); the CJK font tail is identical.
-- Real code: 70,876 bytes (ours) vs 71,500 (official). The gap is compiler
-  codegen. GNUSH is KPIT's patched GCC 3.4, and their patches were never
-  published. libc only contributes `memcpy`/`memset`.
-- Builds are deterministic: two clean toolchain builds give byte-identical firmware.
-
-**Verified on hardware (2026-10-30):** the `v0.9` tag built with this
-toolchain boots games on a real SAROO cart (v0.9 MCU/FPGA firmware), so the
-modern-GCC "Game Booting" hang does not occur.
-
-## Patches (`toolchain/patches/`)
+## Toolchain patches (`toolchain/patches/`)
 
 | Patch | Why |
 |---|---|

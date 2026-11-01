@@ -593,7 +593,7 @@ static void main_task(void *arg)
 	char val[16];
 
 	uart4_init();
-	printk("\n\nsaroo-fw MCU %08x\n", get_build_date());
+	printk("\n\nkangaroo MCU %08x\n", get_build_date());
 
 	tim2_init();
 	fs_mtx = osMutexNew(NULL);
