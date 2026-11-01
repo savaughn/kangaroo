@@ -743,25 +743,15 @@ void saroo_save_log(const char *path)
 		      (host_pack[0xc7]<<8)|host_pack[0xc6];
 		u32 s=(host_pack[0xc9]<<24)|(host_pack[0xc8]<<16)|
 		      (host_pack[0xcb]<<8)|host_pack[0xca];
-		u32 v=(host_pack[0xd1]<<24)|(host_pack[0xd0]<<16)|
-		      (host_pack[0xd3]<<8)|host_pack[0xd2];
-		u32 bgon=(host_pack[0xd9]<<24)|(host_pack[0xd8]<<16)|
-		         (host_pack[0xdb]<<8)|host_pack[0xda];
-		u32 ov=(host_pack[0xe1]<<24)|(host_pack[0xe0]<<16)|
-		       (host_pack[0xe3]<<8)|host_pack[0xe2];
 		u32 cp=(host_pack[0xd5]<<24)|(host_pack[0xd4]<<16)|
 		       (host_pack[0xd7]<<8)|host_pack[0xd6];
 		u32 cid=0, cf=0;
-		u32 seen=(host_pack[0xe9]<<24)|(host_pack[0xe8]<<16)|
-		         (host_pack[0xeb]<<8)|host_pack[0xea];
-		u32 seen_frame=(host_pack[0xed]<<24)|(host_pack[0xec]<<16)|
-		               (host_pack[0xef]<<8)|host_pack[0xee];
 		if(cp>=0x22800000 && cp<0x22fffff8){
 			u32 o=cp-0x22800000;
 			cid=(host_pack[o+1]<<24)|(host_pack[o]<<16)|(host_pack[o+3]<<8)|host_pack[o+2];
 			cf=(host_pack[o+5]<<24)|(host_pack[o+4]<<16)|(host_pack[o+7]<<8)|host_pack[o+6];
 		}
-		printk("trans: Saturn stub, PTCH applied=%u skipped=%u, VBlank=%u, BGON=%04x overlay=%04x cue=%u:%u seen=%u:%u\n", a, s, v, bgon, ov, cid, cf, seen, seen_frame);
+		printk("trans: Saturn stub, PTCH applied=%u skipped=%u, cue=%u:%u\n", a, s, cid, cf);
 
 	}
 	cdb_log_state();

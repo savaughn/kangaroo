@@ -1,7 +1,7 @@
 typedef unsigned long u32;
 #include "../../../firmware/saturn/font_latin.h"
 
-extern volatile u32 old_vblank, vblank_count, cue_word_address, vdp2_bgon, overlay_enable, overlay_status, subtitle_table_address, cue_seen_id, cue_seen_frame;
+extern volatile u32 old_vblank, cue_word_address, overlay_enable, subtitle_table_address;
 extern void vblank_handler(void);
 
 static volatile unsigned short *reg(unsigned off)
@@ -59,12 +59,9 @@ static u32 be32(const unsigned char *p)
 	return ((u32)p[0]<<24)|((u32)p[1]<<16)|((u32)p[2]<<8)|p[3];
 }
 
-static const char *current_subtitle(void)
+static const char *current_subtitle(u32 id, u32 frame)
 {
-	if(!cue_word_address || !subtitle_table_address) return 0;
-	volatile u32 *cue=(volatile u32 *)cue_word_address;
-	u32 id=cue[0], frame=cue[1];
-	if(!id) return 0;
+	if(!id || !subtitle_table_address) return 0;
 	const unsigned char *table=(const unsigned char *)subtitle_table_address;
 	u32 count=be32(table);
 	if(count>128) return 0;
@@ -76,13 +73,25 @@ static const char *current_subtitle(void)
 	return 0;
 }
 
-void overlay_late_tick(void)
+static int initialized;
+
+/* Movie hooks can prepare the bitmap before starting the stream. */
+void overlay_prepare(void)
 {
-	static int initialized;
+	if(initialized || !overlay_enable) return;
+	volatile unsigned char *vram=(volatile unsigned char *)0x25e60000u;
+	for(unsigned i=0; i<0x20000; i++) vram[i]=0;
+	volatile unsigned short *cram=(volatile unsigned short *)0x25f00000u;
+	cram[2]=0x80ff; cram[3]=0xffff;
+	cram[4]=0x8000; cram[5]=0x0000;
+	initialized=1;
+}
+
+void overlay_frame(u32 id, u32 frame)
+{
 	static const char *last;
-	overlay_status=0x10000000u | overlay_enable;
 	if(!overlay_enable) return;
-	const char *line=current_subtitle();
+	const char *line=current_subtitle(id, frame);
 	if(!line){
 		if(last){
 			volatile unsigned char *vram=(volatile unsigned char *)0x25e60000u;
@@ -95,14 +104,7 @@ void overlay_late_tick(void)
 	}
 	/* Prototype: NBG0 256-color bitmap in VRAM B1, with index zero
 	 * transparent. The pack enables this only for Rayearth's movie cue. */
-	if(!initialized){
-		volatile unsigned char *vram=(volatile unsigned char *)0x25e60000u;
-		for(unsigned i=0; i<0x20000; i++) vram[i]=0;
-		volatile unsigned short *cram=(volatile unsigned short *)0x25f00000u;
-		cram[2]=0x80ff; cram[3]=0xffff;
-		cram[4]=0x8000; cram[5]=0x0000;
-		initialized=1;
-	}
+	overlay_prepare();
 	if(line!=last){
 		volatile unsigned char *vram=(volatile unsigned char *)0x25e60000u;
 		for(unsigned y=188; y<232; y++)
@@ -122,7 +124,16 @@ void overlay_late_tick(void)
 	*reg(0xf6)=0x0606;
 	*reg(0xf8)=7;
 	*reg(0x20)=1;
-	overlay_status=0x30000000u;
+}
+
+void overlay_late_tick(void)
+{
+	u32 id=0, frame=0;
+	if(cue_word_address){
+		volatile u32 *cue=(volatile u32 *)cue_word_address;
+		id=cue[0]; frame=cue[1];
+	}
+	overlay_frame(id, frame);
 }
 
 void vblank_install(void)
@@ -139,13 +150,9 @@ void vblank_install(void)
 
 void vblank_tick(void)
 {
-	vblank_count++;
-	vdp2_bgon=*(volatile unsigned short *)0x25f80020;
-	overlay_late_tick();
+	if(overlay_enable) overlay_late_tick();
 	if(cue_word_address){
 		volatile u32 *cue=(volatile u32 *)cue_word_address;
-		cue_seen_id=cue[0];
-		cue_seen_frame=cue[1];
 		if(cue[0]) cue[1]++;
 	}
 }
