@@ -1,0 +1,34 @@
+CD-block timing test v1
+FRT 1684513 ticks / FPGA 2031647 us / 120 fields (NTSC)
+== Real CD drive ==
+  CDON to PAUSE: 3738 ms
+  init to PAUSE: 21 ms
+  auth: rc 0 status 4, 4447 ms
+  toc: 9 tracks, data 150-1651, lead-out 226592
+  get status: min 62 avg 64 max 95 us
+  idle: 2 register updates in 1 s
+  seek   2150: 638 ms
+  seek 223592: 719 ms
+  seek    166: 1010 ms
+  seek    466: 116 ms
+  stream 450: first 171 ms, 150 sec/s
+  buffer full at 1473 ms, 200 sectors held
+  cdda 300 sectors: PEND at 4585 ms
+  9672 events logged
+Image 2: Sega Ages - OutRun (Japan)
+== SAROO ==
+  init to PAUSE: 0 ms
+  auth: rc 0 status 4, 0 ms
+  toc: 9 tracks, data 150-1654, lead-out 226595
+  get status: min 62 avg 62 max 95 us
+  idle: 1 register updates in 1 s
+  seek   2150: 0 ms
+  seek 223595: 0 ms
+  seek    166: 0 ms
+  seek    466: 0 ms
+  stream 450: first 6 ms, 1154 sec/s
+  buffer full at 60 ms, 200 sectors held
+  cdda 300 sectors: PEND at 3570 ms
+  6433 events logged
+Saving to SD card...
+Saved. Done - power off.

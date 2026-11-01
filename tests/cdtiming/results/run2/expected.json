@@ -1,0 +1,61 @@
+{
+  "source": "run2/cdt_real.bin",
+  "seek": [
+    {
+      "distance": 2000,
+      "target": 2150,
+      "measured_ms": 638.7,
+      "range_ms": [
+        479.1,
+        798.4
+      ]
+    },
+    {
+      "distance": 221442,
+      "target": 223592,
+      "measured_ms": 719.5,
+      "range_ms": [
+        539.6,
+        899.4
+      ]
+    },
+    {
+      "distance": 223426,
+      "target": 166,
+      "measured_ms": 1010.5,
+      "range_ms": [
+        757.9,
+        1263.2
+      ]
+    },
+    {
+      "distance": 300,
+      "target": 466,
+      "measured_ms": 116.1,
+      "range_ms": [
+        87.1,
+        145.1
+      ]
+    }
+  ],
+  "busy_ms": {
+    "measured": [
+      19.8,
+      22.5,
+      30.5,
+      11.1,
+      22.7
+    ],
+    "range": [
+      1.1,
+      40.5
+    ]
+  },
+  "play_to_pend_ms": {
+    "measured": 4585.1,
+    "range": [
+      4355.9,
+      4814.4
+    ]
+  }
+}
