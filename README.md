@@ -1,19 +1,6 @@
 # Kangaroo
 
-Patch-free firmware for the [SAROO](https://github.com/tpunix/SAROO) Saturn
-flash cartridge, developed on macOS.
-
-SAROO boots games by patching the BIOS and each game in memory (a table of
-~80 per-game workarounds in `game_patch.c`). **Kangaroo does neither.** It
-makes the cartridge's emulated CD block behave like a real Saturn drive —
-true seek times, BUSY windows, sector-rate streaming, 4.45 s authentication —
-so games boot through the stock BIOS with no patches. The name is a nod to
-SAROO: a kangaroo carries its joey in a pouch, alive and untouched, the way
-this firmware carries games to the Saturn without cutting them open.
-
-**Status (2026-10-31):** OutRun (JP) boots and plays with CD audio on real
-hardware, no patches. See [`firmware/README.md`](firmware/README.md) and
-[`firmware/COMPAT.md`](firmware/COMPAT.md).
+Now that I have fully embraced the era of AI slop-fest, I present to you, reader, a patch-free firmware for the [SAROO](https://github.com/tpunix/SAROO) Saturn flash cartridge. Kangaroo works by making the cartridge's emulated CD block behave like a real Saturn drive — true seek times, BUSY windows, sector-rate streaming, 4.45 s authentication — so games boot through the stock BIOS with no patches.
 
 ## What's in here
 
@@ -26,15 +13,43 @@ hardware, no patches. See [`firmware/README.md`](firmware/README.md) and
 | `mcu-gcc/` | Earlier port of SAROO's MCU app to `arm-none-eabi-gcc` (reference baseline). |
 | `tools/` | Misc tooling (cover art, translation packs). |
 
-The upstream `SAROO/` and `reference/` clones, the built toolchain, and
-Mednafen sources are kept out of git — see `.gitignore`.
+The upstream `SAROO/` and `reference/` clones, the built toolchain.
+
+## Built on SAROO
+
+Kangaroo only exists because of tpunix's [SAROO](https://github.com/tpunix/SAROO),
+and it inherits a lot from it:
+
+- **The cartridge and its FPGA.** The board is tpunix's design, and Kangaroo
+  keeps SAROO's FPGA bitstream unchanged. The FPGA is what bridges the
+  Saturn's cartridge bus to the STM32, exposes the emulated CD block's
+  registers, and streams CD audio over I2S — none of that is reinvented here.
+- **The CD-block interface.** Kangaroo rewrites the CD block's timing and
+  command handling, but the register map, the command set, and the overall
+  "MCU answers the Saturn's CD-block requests" design come from SAROO's
+  firmware (`Firm_MCU`, `Firm_Saturn`).
+- **The SD-card and config conventions.** The `/SAROO/ISO` folder layout,
+  `.cue`/`.iso` handling, and the `saroocfg.txt` format (including SAROO's
+  `[<product ID>]` sections) are SAROO's, so an existing SAROO SD card works
+  as-is — though saves don't carry over, since Kangaroo writes to the
+  console's own backup memory rather than SAROO's SD-card save files.
+- **The build target.** The `sh-elf` toolchain versions (GNUSH v0501) are the
+  ones tpunix builds with, so the Saturn side matches a known-good setup.
+
+Where Kangaroo goes its own way is the firmware itself: rather than patching
+the BIOS and each game in memory (SAROO's `game_patch.c`), it models a real
+drive's timing so games boot through the stock BIOS unpatched. See
+[`firmware/README.md`](firmware/README.md) for the specifics.
 
 ## Building the Saturn toolchain
 
-The Saturn side needs a `sh-elf` toolchain matching what tpunix uses (GNUSH
-v0501 from SaturnOrbit): **GCC 3.4.3, binutils 2.15, newlib 1.12.0**. No XP
-VM. See [tpunix/SAROO#211](https://github.com/tpunix/SAROO/issues/211):
-firmware built with modern GCC hangs at "Game Booting".
+The Saturn side needs a `sh-elf` toolchain matching what tpunix (SAROO's
+author) builds with — GNUSH v0501 from SaturnOrbit: **GCC 3.4.3, binutils
+2.15, newlib 1.12.0**. The versions matter: firmware built with a modern GCC
+hangs at "Game Booting" (see
+[tpunix/SAROO#211](https://github.com/tpunix/SAROO/issues/211)). GNUSH ships
+as a Windows-only installer that people usually run in a VM; `build.sh`
+builds those same versions natively on macOS instead.
 
 Tested on macOS 13.6 / Apple Silicon (arm64). Needs Xcode command line tools
 and Homebrew `automake` (only for its modern `config.guess`/`config.sub`).
@@ -52,8 +67,9 @@ Builds are deterministic: two clean toolchain builds give byte-identical output.
 export PATH="$PWD/toolchain/sh-elf/bin:$PATH"
 make -C firmware/mcu          # -> firmware/mcu/build/mcuapp.bin  (needs arm-none-eabi-gcc)
 make -C firmware/saturn       # -> firmware/saturn/ssfirm.bin
-./firmware/install.sh         # copy to the SD card, keeping SAROO's as *_saroo.bin
 ```
+
+Then copy `mcuapp.bin` and `ssfirm.bin` to `/SAROO` on the SD card.
 
 See [`firmware/README.md`](firmware/README.md) for how a game boots, what
 differs from SAROO's MCU firmware, the menu, and `saroocfg.txt`.
