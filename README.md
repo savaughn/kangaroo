@@ -65,7 +65,11 @@ each feature.
 | `emu/` | Emulators for testing: a Unicorn STM32H750 harness (`fwtest.py`) and a headless Mednafen Saturn. |
 | `tests/cdtiming/` | Differential timing harness that measures a real SAROO drive — the ground truth Kangaroo is fitted to. |
 | `mcu-gcc/` | Earlier port of SAROO's MCU app to `arm-none-eabi-gcc` (reference baseline). |
-| `tools/` | Misc tooling (cover art, translation packs). |
+
+Translation pack sources, build tools, and game-specific code live in the
+separate private [roo.lang repository](https://github.com/savaughn/roo.lang).
+Kangaroo retains the game-independent `.eng` loader; see
+[the loader reference](firmware/TRANSLATION.md) for its format and limits.
 
 The upstream `SAROO/` and `reference/` clones, the built toolchain.
 

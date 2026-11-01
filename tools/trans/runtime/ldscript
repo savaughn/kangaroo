@@ -1,9 +1,0 @@
-OUTPUT_FORMAT("elf32-sh")
-ENTRY(_start)
-SECTIONS {
-  . = 0x02800000;
-  .text : { *(.text*) *(.rodata*) }
-  .data : { *(.data*) }
-  .bss : { *(.bss*) }
-  __runtime_end = .;
-}

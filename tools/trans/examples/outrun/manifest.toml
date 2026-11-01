@@ -1,9 +1,0 @@
-image = "/Users/user/saturn-scratch/Sega Ages - OutRun (Japan)/Sega Ages - OutRun (Japan).cue"
-blob = "../../runtime/entry.bin"
-symbol_elf = "../../runtime/entry.elf"
-cue_word_offset = "auto"
-
-[[cue]]
-id = 1
-start_fad = 1501
-end_fad = 32610

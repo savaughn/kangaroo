@@ -1,9 +1,0 @@
-# Magic Knight Rayearth (Japan), standard 4M Redump revision: GS-9018 V1.007.
-# Pass --image /path/to/the/extracted.cue when building.
-image = "rayearth.cue"
-blob = "../../runtime/entry.bin"
-symbol_elf = "../../runtime/entry.elf"
-cue_word_offset = "auto"
-overlay_test = true
-script = "script.csv"
-cue_files = "CINEPAK/GAME_*.CPK"

@@ -39,8 +39,8 @@ __pycache__/
 /tests/cdtiming/cdtiming.bin
 /tests/cdtiming/cdtiming.elf
 /tests/cdtiming/cdtiming.lst
-/tools/trans/runtime/entry.bin
-/tools/trans/runtime/entry.elf
+# Translation packs are built and distributed by roo.lang, not firmware.
+*.eng
 
 # FPGA simulation build outputs
 firmware/fpga/sim/out/
