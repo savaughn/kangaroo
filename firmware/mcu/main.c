@@ -408,12 +408,29 @@ static void swap_games(int a, int b)
 	strcpy(t, game_name(a)); strcpy(game_name(a), game_name(b)); strcpy(game_name(b), t);
 }
 
-static int name_cmp(const char *a, const char *b)
+/* The title after a "Category / " prefix (the menu's convention), or the whole name. */
+static const char *game_title(const char *n)
+{
+	for(const char *p=n; p[0] && p[1] && p[2]; p++)
+		if(p[0]==' ' && p[1]=='/' && p[2]==' ')
+			return p+3;
+	return n;
+}
+
+static int title_cmp(const char *a, const char *b)
 {
 	while(*a && lower(*a)==lower(*b)){
 		a++; b++;
 	}
 	return lower(*(u8 *)a) - lower(*(u8 *)b);
+}
+
+/* By title, so the category doesn't decide the order; equal titles fall back
+   to the full name, which keeps them grouped by category. */
+static int name_cmp(const char *a, const char *b)
+{
+	int r = title_cmp(game_title(a), game_title(b));
+	return r? r : title_cmp(a, b);
 }
 
 static int join(char *out, const char *a, const char *b)
@@ -470,7 +487,7 @@ static int scan_games(void)
 	}
 	fs_unlock();
 
-	/* Insertion sort by name. */
+	/* Insertion sort by title. */
 	for(int i=1; i<ngames; i++){
 		for(int j=i; j>0 && name_cmp(game_name(j-1), game_name(j))>0; j--)
 			swap_games(j-1, j);
