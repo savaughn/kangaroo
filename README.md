@@ -4,6 +4,59 @@ Now that I have fully embraced the era of AI slop-fest, I present to you, reader
 
 <img width="960" height="720" alt="image-1793516716156" src="https://github.com/user-attachments/assets/267310d9-5e61-4f94-bbd6-0cc1a80a7a33" />
 
+## Features
+
+**Booting games**
+
+- **Patch-free SD-card games.** Games in `/SAROO/ISO` boot through the stock
+  BIOS with no BIOS or game patches. The MCU models a real drive's seek
+  times, BUSY windows, sector streaming and authentication.
+- **Region-free SD-card games.** The menu reads the console's area code and
+  passes it to the MCU. If a disc's IP doesn't list that area, the MCU
+  rewrites the area fields in the sectors it serves, so the BIOS accepts the
+  disc on a console from any region.
+- **Region-free discs in the Saturn's own drive.** "Boot the CD in the drive"
+  (also automatic at power-on) boots a disc from the console's drive from the
+  menu. Pressed discs for the console's area and audio CDs go through the
+  stock BIOS. Foreign discs and CD-Rs are loaded by the BIOS's own loader,
+  with the JHL auth hack for CD-Rs. Hold a button at power-on to reach the
+  menu instead.
+- **Drive-off cart boot (`cart_boot = 1`).** Boots an SD-card game so the
+  console's CD drive stays silent after the reset. Set globally or per game
+  in `saroocfg.txt`. Verified on hardware with OutRun (Japan), which plays
+  with CD audio.
+- **Optional FPGA SDRAM scheduler** (`firmware/fpga/`). Lets games that
+  SAROO patches for ASR timing run unpatched.
+
+**Menu**
+
+- All, Favorites, Recent and Categories views, with the game list sorted by
+  title. Favorites and recent games persist on the card.
+- Start page with build information and the **Update FPGA** row, which
+  flashes the bitstream that `install.sh` staged, with a progress modal and a
+  power-cycle prompt on success.
+- **Cart LED switch** on the Start page turns both debug LEDs off or on. The
+  choice is saved in `/SAROO/leds.txt` and survives a power cycle.
+- Boot log of the CD-block commands, written to `/SAROO/fw_bootlog.txt`.
+
+**Install**
+
+- `firmware/install.sh` copies the firmware to the card, keeps SAROO's own
+  files as `*_saroo.bin`, stages the FPGA update, and ejects the card.
+  `--restore` puts SAROO's files back.
+
+**Not yet**
+
+- Ripping a disc in the drive to the SD card is planned
+  ([`firmware/RIP_TO_SD.md`](firmware/RIP_TO_SD.md)) but not implemented.
+- MCU and ssfirm updates still come from the Mac through `install.sh`, not
+  from the menu.
+- Cartridge RAM timing for games that program ASR without wait states needs
+  the FPGA work in `firmware/fpga/DESIGN.md`.
+
+See [`firmware/README.md`](firmware/README.md) for the details and limits of
+each feature.
+
 ## What's in here
 
 | Path | What it is |
@@ -73,7 +126,9 @@ make -C firmware/mcu          # -> firmware/mcu/build/mcuapp.bin  (needs arm-non
 make -C firmware/saturn       # -> firmware/saturn/ssfirm.bin
 ```
 
-Then copy `mcuapp.bin` and `ssfirm.bin` to `/SAROO` on the SD card.
+Then run `firmware/install.sh` with the SD card mounted. It copies both files
+to `/SAROO`, stages the FPGA bitstream for the menu's update, and ejects the
+card. `firmware/install.sh --restore` puts SAROO's own files back.
 
 See [`firmware/README.md`](firmware/README.md) for how a game boots, what
 differs from SAROO's MCU firmware, the menu, and `saroocfg.txt`.
