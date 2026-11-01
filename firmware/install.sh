@@ -1,0 +1,33 @@
+#!/bin/bash
+# Copy the custom firmware to a SAROO SD card, keeping SAROO's files.
+#   install.sh [/Volumes/CARD]          install (default /Volumes/saturnsd)
+#   install.sh --restore [/Volumes/CARD] put SAROO's files back
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+restore=0
+if [ "${1:-}" = "--restore" ]; then restore=1; shift; fi
+card=${1:-/Volumes/saturnsd}
+dir="$card/SAROO"
+[ -d "$dir" ] || { echo "no $dir"; exit 1; }
+
+if [ $restore = 1 ]; then
+	for f in mcuapp ssfirm; do
+		[ -f "$dir/${f}_saroo.bin" ] && cp "$dir/${f}_saroo.bin" "$dir/$f.bin"
+	done
+	echo "SAROO firmware restored in $dir"
+else
+	new_mcuapp="$here/mcu/build/mcuapp.bin"
+	new_ssfirm="$here/saturn/ssfirm.bin"
+	for f in mcuapp ssfirm; do
+		eval new=\$new_$f
+		# Keep the first SAROO copy we see; never replace it with ours.
+		if [ ! -f "$dir/${f}_saroo.bin" ] && ! cmp -s "$dir/$f.bin" "$new"; then
+			cp "$dir/$f.bin" "$dir/${f}_saroo.bin"
+		fi
+		cp "$new" "$dir/$f.bin"
+	done
+	echo "custom firmware installed in $dir"
+fi
+dot_clean -m "$card" 2>/dev/null || true
+ls -l "$dir"/mcuapp*.bin "$dir"/ssfirm*.bin
