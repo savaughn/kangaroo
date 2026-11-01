@@ -1,0 +1,236 @@
+/*
+ * Custom SAROO MCU firmware: shared definitions.
+ *
+ * Drivers (SD, UART, printk) come from SAROO's Firm_MCU; everything that
+ * decides what the Saturn sees is in this directory.
+ */
+#ifndef _FW_H_
+#define _FW_H_
+
+#include "main.h"
+#include "ff.h"
+
+/******************************************************************************/
+/* FPGA, MCU side (FMC bank 1) */
+
+#define REG16(x)   (*(volatile unsigned short *)(x))
+#define FPGA_BASE  0x60000000
+
+#define ST_CTRL    REG16(FPGA_BASE + 0x04)
+#define ST_STAT    REG16(FPGA_BASE + 0x06)
+#define FIFO_DATA  REG16(FPGA_BASE + 0x08)
+#define FIFO_STAT  REG16(FPGA_BASE + 0x0c)
+#define FIFO_RCNT  REG16(FPGA_BASE + 0x0e)
+#define SS_CMD     REG16(FPGA_BASE + 0x10)
+#define SS_ARG     REG16(FPGA_BASE + 0x12)
+#define SS_CTRL    REG16(FPGA_BASE + 0x14)
+#define RESP1      REG16(FPGA_BASE + 0x20)  /* write: response, read: Saturn's CR1 */
+#define RESP2      REG16(FPGA_BASE + 0x22)
+#define RESP3      REG16(FPGA_BASE + 0x24)
+#define RESP4      REG16(FPGA_BASE + 0x26)
+#define HIRQ       REG16(FPGA_BASE + 0x28)  /* write: set bits */
+#define HIRQ_CLR   REG16(FPGA_BASE + 0x2c)  /* write: clear bits */
+
+/* ST_CTRL / ST_STAT */
+#define STIRQ_CDC     0x0001
+#define STIRQ_CMD     0x0002
+#define STIRQ_DAT     0x0004
+#define FIFO_RESET    0x0100
+#define FIFO_PUT      0x0200   /* Saturn writes, MCU reads */
+#define STAT_IN_CMD   0x1000   /* Saturn wrote CR4 and has not read the response */
+
+#define SS_CTRL_EN    0x8000   /* FPGA answers the CD-block registers */
+
+/* Saturn cartridge SDRAM as the MCU sees it (Saturn: 0x22000000) */
+#define SDRAM_BASE    0x61000000
+#define FIRM_ADDR     (SDRAM_BASE + 0x000000)  /* ssfirm.bin, CS0 boot header */
+#define LIST_ADDR     (SDRAM_BASE + 0x080000)  /* game list for the menu */
+#define MSG_ADDR      (SDRAM_BASE + 0x0a0000)  /* Saturn -> MCU text */
+#define INFO_ADDR     (SDRAM_BASE + 0x0a1000)  /* MCU -> Saturn info block */
+#define PATH_ADDR     (SDRAM_BASE + 0x0c0000)  /* MCU-private image paths */
+#define CLOG_ADDR     (SDRAM_BASE + 0x0b0000)  /* CD-block command log since the last boot */
+#define CLOG_MAX      2300                     /* 28-byte entries after a 16-byte head */
+#define CLOG_KEEP     500                      /* the first entries stay; the rest is a ring */
+#define CLOG_ESIZE    28
+#define TRANS_ADDR    (SDRAM_BASE + 0x800000) /* Saturn CS0 0x02800000 */
+
+/******************************************************************************/
+/* Menu <-> MCU commands (SS_CMD) */
+
+#define MC_PRINT      0x0101
+#define MC_HELLO      0x0102
+#define MC_LIST       0x0103
+#define MC_MOUNT      0x0104
+#define MC_BOOT       0x0105
+
+#define BOOT_REAL_DISC 0x0001
+#define MOUNT_FAST     0x8000   /* MC_MOUNT: force fast timing */
+
+#define LIST_MAX      512
+#define LIST_NAME     128    /* bytes per entry in LIST_ADDR, NUL terminated */
+#define PATH_LEN      256
+
+/******************************************************************************/
+/* CD-block status codes and HIRQ bits */
+
+#define ST_BUSY      0x00
+#define ST_PAUSE     0x01
+#define ST_STANDBY   0x02
+#define ST_PLAY      0x03
+#define ST_SEEK      0x04
+#define ST_SCAN      0x05
+#define ST_OPEN      0x06
+#define ST_NODISC    0x07
+#define ST_PERI      0x20
+#define ST_TRNS      0x40
+#define ST_WAIT      0x80
+#define ST_REJECT    0xff
+
+#define HIRQ_CMOK    0x0001
+#define HIRQ_DRDY    0x0002
+#define HIRQ_CSCT    0x0004
+#define HIRQ_BFUL    0x0008
+#define HIRQ_PEND    0x0010
+#define HIRQ_DCHG    0x0020
+#define HIRQ_ESEL    0x0040
+#define HIRQ_EHST    0x0080
+#define HIRQ_ECPY    0x0100
+#define HIRQ_EFLS    0x0200
+#define HIRQ_SCDQ    0x0400
+#define HIRQ_MPED    0x0800
+
+/******************************************************************************/
+/* disc.c: the mounted image */
+
+#define MAX_TRACKS   99
+
+typedef struct {
+	u32 fad;          /* INDEX 01 */
+	u32 fad_pre;      /* first FAD that belongs to the track (pregap) */
+	u32 store0;       /* first FAD stored in the file */
+	u32 store_end;    /* FAD after the last stored sector */
+	u32 foff;         /* byte offset of store0 in the file */
+	u16 secsize;      /* 2048, 2336 or 2352 bytes per stored sector */
+	u8  ctl;          /* 0x41 data, 0x01 audio */
+	u8  audio;
+	u8  file;         /* index into disc.files */
+} TRACK;
+
+typedef struct {
+	int ntracks;
+	u32 leadout;
+	TRACK tr[MAX_TRACKS];
+	int nfiles;
+	char files[MAX_TRACKS][PATH_LEN];
+	char id[17];      /* product ID from the IP header */
+} DISC;
+
+extern DISC disc;
+extern int disc_ready;
+
+int  disc_open(const char *path);
+void disc_close(void);
+int  disc_track_of(u32 fad);            /* 0-based, or -1 past the leadout */
+int  disc_read(u32 fad, u8 *raw);       /* fills a 2352-byte raw sector, returns 0 */
+void disc_build_toc(u8 *toc);           /* 408 bytes, big-endian words */
+
+/* Translation packs. A failed load leaves the disc path untouched. */
+void trans_reset(void);
+int  trans_load(const char *image_path);
+int  trans_load_file(const char *pack_path);
+void trans_patch_sector(u32 fad, u8 *raw);
+void trans_cue_play(u32 fad);
+
+/******************************************************************************/
+/* cdb.c: buffers, selectors, commands, data transfer */
+
+#define MAX_BLOCKS     200
+#define MAX_SELECTORS  24
+#define MAX_FILES      256
+
+typedef struct BLOCK_T {
+	struct BLOCK_T *next;
+	u8  *data;        /* 2352 raw bytes */
+	u32 fad;
+	short size;        /* bytes the Saturn gets for this sector; -1 = free */
+	u16 off;          /* where those bytes start in data */
+	u8  fn, cn, sm, ci;
+} BLOCK;
+
+int  cdb_filter_sector(u32 fad, u8 *raw, int audio);  /* 0 stored, 1 dropped, 2 full */
+int  cdb_free_blocks(void);
+void cdb_init(void);
+void cdb_command(void);
+void cdb_trans_irq(void);
+int  cdb_dat_on(void);
+void cdb_power_on(void);
+void cdb_dir_done(void);
+void cdb_auth_done(void);
+void cdb_periodic(void);
+void cdb_report_disc_change(void);
+void cdb_log_reset(void);
+void cdb_log_save(const char *path);
+void cdb_event(int code, int a, int b, int c);
+void cdb_log_state(void);
+
+/******************************************************************************/
+/* drive.c: the timed drive model */
+
+#define PLAY_SECTOR  1
+#define PLAY_FILE    2
+#define PLAY_DIR     3
+
+typedef struct {
+	volatile u8 status;
+	volatile u32 fad;          /* reported position */
+	u8  repcnt;
+	u8  flags;                 /* reported "CD-ROM" flag nibble */
+	u8  speed;                 /* 1 or 2 */
+	u8  fast;                  /* no seek or sector timing */
+	u8  auth;                  /* authenticating: position reads ffff */
+	u8  stopped;               /* disc stopped (seek to 0): position reads ffff */
+} DRIVE_REPORT;
+
+extern DRIVE_REPORT drv;
+
+void drive_init(void);
+void drive_play(u32 start, u32 end, int max_repeat, int kind, int move);
+void drive_seek(u32 fad);
+void drive_pause(void);
+void drive_stop_all(void);
+void drive_halt(void);
+int  drive_kind(void);
+int  drive_dstate(void);
+int  drive_status(void);
+void drive_wake(void);
+void drive_set_fast(int fast);
+void drive_set_speed(int speed);
+void drive_disc_changed(void);
+void drive_scan(int dir);
+void drive_auth(void);
+
+/******************************************************************************/
+/* audio.c: CDDA out of I2S, with the position that is actually playing */
+
+void audio_init(void (*notify)(void));
+int  audio_push(u8 *data, u32 fad);    /* -1 when the ring is full */
+void audio_end_marker(void);
+void audio_stop(void);
+int  audio_queued(void);
+int  audio_playing(u32 *fad);          /* 1 while a real sector is playing */
+int  audio_drained(void);
+
+/******************************************************************************/
+/* main.c */
+
+u32  now_us(void);
+void sleep_us(u32 us);
+void fs_lock(void);
+void fs_unlock(void);
+void header_restore_hint(u32 fad);
+extern int cfg_fast;
+extern int log_level;
+
+#define LOG(lvl, ...)  do{ if(log_level>=(lvl)) printk(__VA_ARGS__); }while(0)
+
+#endif

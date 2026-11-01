@@ -1,0 +1,654 @@
+/*
+ * Custom SAROO MCU firmware: start-up, the menu service and boot handover.
+ *
+ * Booting a game does not touch Saturn memory. The menu asks for an image,
+ * the MCU mounts it as the CD and hides the cartridge's boot header, and the
+ * Saturn resets. The stock BIOS then finds no bootable cartridge and boots
+ * the "disc" through its normal path, authentication included. The header
+ * comes back once the BIOS has moved on to the game's files, so the reset
+ * button returns to the menu.
+ */
+#include "fw.h"
+#include "rtx_os.h"
+
+int cfg_fast;
+int log_level = 1;
+int do_firm_update;
+
+static osSemaphoreId_t sem_irq, sem_svc;
+static osMutexId_t fs_mtx;
+static FATFS sdfs;
+
+/******************************************************************************/
+/* Pieces SAROO's drivers expect from its main.c */
+
+void led_event(int ev)
+{
+	(void)ev;
+}
+
+void memcpy32(void *dst, void *src, int len)
+{
+	u32 *d = dst, *s = src;
+	while(len>0){
+		*d++ = *s++;
+		len -= 4;
+	}
+}
+
+void *osRtxMemoryAlloc(void *mem, uint32_t size, uint32_t type);
+uint32_t osRtxMemoryFree(void *mem, void *block);
+
+void *malloc(size_t size)
+{
+	return osRtxMemoryAlloc(osRtxInfo.mem.common, size, 0);
+}
+
+void free(void *p)
+{
+	osRtxMemoryFree(osRtxInfo.mem.common, p);
+}
+
+void do_hardfault(u32 *sp, u32 *esp)
+{
+	char buf[96];
+	_puts("\r\nHardFault!\r\n");
+	sprintk(buf, "HFSR=%08x CFSR=%08x BFAR=%08x PC=%08x LR=%08x\n",
+		SCB->HFSR, SCB->CFSR, SCB->BFAR, esp[6], esp[5]);
+	_puts(buf);
+	while(1);
+}
+
+/******************************************************************************/
+/* Time: TIM2 free-running at 1 MHz */
+
+static void tim2_init(void)
+{
+	RCC->APB1LENR |= RCC_APB1LENR_TIM2EN;
+	TIM2->CR1 = 0;
+	TIM2->PSC = 200-1;
+	TIM2->ARR = 0xffffffff;
+	TIM2->EGR = 1;
+	TIM2->CR1 = 1;
+}
+
+u32 now_us(void)
+{
+	return TIM2->CNT;
+}
+
+void sleep_us(u32 us)
+{
+	osDelay((us+9999)/10000);
+}
+
+void fs_lock(void)
+{
+	osMutexAcquire(fs_mtx, osWaitForever);
+}
+
+void fs_unlock(void)
+{
+	osMutexRelease(fs_mtx);
+}
+
+/******************************************************************************/
+/* saroocfg.txt: "[global]" and "[<product id> ...]" sections, key = value */
+
+static char cfg_text[8192];
+
+static int lower(int c)
+{
+	return (c>='A' && c<='Z')? c+32 : c;
+}
+
+static void cfg_load(void)
+{
+	FIL fp;
+	UINT rd = 0;
+	cfg_text[0] = 0;
+	if(f_open(&fp, "/SAROO/saroocfg.txt", FA_READ)==FR_OK){
+		f_read(&fp, cfg_text, sizeof(cfg_text)-1, &rd);
+		f_close(&fp);
+	}
+	cfg_text[rd] = 0;
+}
+
+/* Copies the value of key in the first section whose name starts with sect. */
+static int cfg_get(const char *sect, const char *key, char *out, int outlen)
+{
+	char *p = cfg_text;
+	int in = 0;
+	int sl = strlen(sect), kl = strlen(key);
+
+	while(*p){
+		char *e = p;
+		while(*e && *e!='\n' && *e!='\r') e++;
+		while(*p==' ' || *p=='\t') p++;
+
+		if(*p=='['){
+			int i;
+			for(i=0; i<sl; i++)
+				if(lower(p[1+i])!=lower(sect[i])) break;
+			in = (i==sl && (p[1+sl]==']' || p[1+sl]==' '));
+		}else if(in && *p!='#' && *p!=';'){
+			int i;
+			for(i=0; i<kl; i++)
+				if(lower(p[i])!=lower(key[i])) break;
+			if(i==kl){
+				char *v = p+kl;
+				while(*v==' ' || *v=='\t') v++;
+				if(*v=='='){
+					v++;
+					while(*v==' ' || *v=='\t') v++;
+					int n = 0;
+					while(v<e && n<outlen-1)
+						out[n++] = *v++;
+					while(n>0 && (out[n-1]==' ' || out[n-1]=='\t')) n--;
+					out[n] = 0;
+					return 1;
+				}
+			}
+		}
+		p = e;
+		while(*p=='\n' || *p=='\r') p++;
+	}
+	return 0;
+}
+
+/******************************************************************************/
+/* The cartridge boot header at CS0 */
+
+static u8 saved_hdr[16];
+static volatile int hdr_hidden;
+static volatile int hdr_wait_fad;
+static volatile u32 hdr_deadline;
+
+static void header_hide(u32 timeout_ms)
+{
+	volatile u8 *h = (volatile u8 *)FIRM_ADDR;
+	if(!hdr_hidden){
+		for(int i=0; i<16; i++)
+			saved_hdr[i] = h[i];
+	}
+	for(int i=0; i<16; i++)
+		h[i] = 0;
+	hdr_hidden = 1;
+	hdr_deadline = now_us() + timeout_ms*1000;
+}
+
+static void header_restore(void)
+{
+	if(!hdr_hidden)
+		return;
+	volatile u8 *h = (volatile u8 *)FIRM_ADDR;
+	for(int i=0; i<16; i++)
+		h[i] = saved_hdr[i];
+	hdr_hidden = 0;
+	hdr_wait_fad = 0;
+	LOG(1, "boot: cartridge header restored\n");
+}
+
+/* Drive thread: the BIOS has read past the IP area, so it is booting the disc. */
+void header_restore_hint(u32 fad)
+{
+	if(hdr_wait_fad && fad>=150+16)
+		header_restore();
+}
+
+/******************************************************************************/
+/* Game list */
+
+static int ngames;
+static char rom_path[PATH_LEN];
+static char image_path[PATH_LEN];
+
+static char *game_path(int i)
+{
+	return (char *)(PATH_ADDR + i*PATH_LEN);
+}
+
+static char *game_name(int i)
+{
+	return (char *)(LIST_ADDR + 0x10 + i*LIST_NAME);
+}
+
+static int is_image(const char *n)
+{
+	int l = strlen(n);
+	if(l<4 || n[l-4]!='.')
+		return 0;
+	char e[4] = { lower(n[l-3]), lower(n[l-2]), lower(n[l-1]), 0 };
+	return strcmp(e, "cue")==0 || strcmp(e, "iso")==0;
+}
+
+static void copy_name(char *dst, const char *cat, const char *src, int strip_ext)
+{
+	int n = 0;
+	if(cat){
+		while(*cat && n<LIST_NAME-4)
+			dst[n++] = *cat++;
+		dst[n++] = ' '; dst[n++] = '/'; dst[n++] = ' ';
+	}
+	int s0 = n;
+	while(*src && n<LIST_NAME-1)
+		dst[n++] = *src++;
+	dst[n] = 0;
+	if(strip_ext && n-s0>4 && dst[n-4]=='.')
+		dst[n-4] = 0;
+	/* Don't leave half a UTF-8 character at a cut. */
+	if(*src){
+		while(n>0 && (dst[n-1]&0xc0)==0x80) n--;
+		if(n>0 && (dst[n-1]&0x80)) n--;
+		dst[n] = 0;
+	}
+}
+
+static void add_game(const char *path, const char *cat, const char *name, int strip_ext)
+{
+	if(ngames>=LIST_MAX || strlen(path)>=PATH_LEN)
+		return;
+	strcpy(game_path(ngames), path);
+	copy_name(game_name(ngames), cat, name, strip_ext);
+	ngames++;
+}
+
+static int is_cue(const char *n)
+{
+	int l = strlen(n);
+	return lower(n[l-3])=='c';
+}
+
+/* A game folder: its .cue files, or its .iso files if it has no .cue. One
+   image is listed under the folder's name; several (multi-disc, patched
+   copies) each under their own file name. */
+static int add_game_dir(const char *dir, const char *cat, const char *folder)
+{
+	DIR d;
+	FILINFO fno;
+	char path[PATH_LEN];
+	int ncue = 0, niso = 0;
+
+	if(f_opendir(&d, dir)!=FR_OK)
+		return 0;
+	while(f_readdir(&d, &fno)==FR_OK && fno.fname[0]){
+		if((fno.fattrib&AM_DIR) || fno.fname[0]=='.' || !is_image(fno.fname))
+			continue;
+		if(is_cue(fno.fname)) ncue++; else niso++;
+	}
+	f_closedir(&d);
+
+	int want_cue = ncue>0;
+	int total = want_cue? ncue : niso;
+	if(total==0)
+		return 0;
+
+	if(f_opendir(&d, dir)!=FR_OK)
+		return 0;
+	while(f_readdir(&d, &fno)==FR_OK && fno.fname[0]){
+		if((fno.fattrib&AM_DIR) || fno.fname[0]=='.' || !is_image(fno.fname))
+			continue;
+		if(is_cue(fno.fname)!=want_cue)
+			continue;
+		if(strlen(dir)+1+strlen(fno.fname)>=PATH_LEN)
+			continue;
+		strcpy(path, dir);
+		strcat(path, "/");
+		strcat(path, fno.fname);
+		if(total==1)
+			add_game(path, cat, folder, 0);
+		else
+			add_game(path, cat, fno.fname, 1);
+	}
+	f_closedir(&d);
+	return total;
+}
+
+static void swap_games(int a, int b)
+{
+	char t[PATH_LEN];
+	strcpy(t, game_path(a)); strcpy(game_path(a), game_path(b)); strcpy(game_path(b), t);
+	strcpy(t, game_name(a)); strcpy(game_name(a), game_name(b)); strcpy(game_name(b), t);
+}
+
+static int name_cmp(const char *a, const char *b)
+{
+	while(*a && lower(*a)==lower(*b)){
+		a++; b++;
+	}
+	return lower(*(u8 *)a) - lower(*(u8 *)b);
+}
+
+static int join(char *out, const char *a, const char *b)
+{
+	if(strlen(a)+1+strlen(b)>=PATH_LEN)
+		return 0;
+	strcpy(out, a);
+	strcat(out, "/");
+	strcat(out, b);
+	return 1;
+}
+
+/* A category folder (SAROO's layout): one level of game folders or images. */
+static void scan_category(const char *dir, const char *cat)
+{
+	DIR d;
+	FILINFO fno;
+	char path[PATH_LEN];
+
+	if(f_opendir(&d, dir)!=FR_OK)
+		return;
+	while(f_readdir(&d, &fno)==FR_OK && fno.fname[0]){
+		if(fno.fname[0]=='.' || !join(path, dir, fno.fname))
+			continue;
+		if(fno.fattrib&AM_DIR)
+			add_game_dir(path, cat, fno.fname);
+		else if(is_image(fno.fname))
+			add_game(path, cat, fno.fname, 1);
+	}
+	f_closedir(&d);
+}
+
+/* /SAROO/ISO/<game>/x.cue, /SAROO/ISO/x.iso and /SAROO/ISO/<category>/<game>/x.cue */
+static int scan_games(void)
+{
+	DIR d;
+	FILINFO fno;
+	char path[PATH_LEN];
+
+	ngames = 0;
+	fs_lock();
+	if(f_opendir(&d, "/SAROO/ISO")==FR_OK){
+		while(f_readdir(&d, &fno)==FR_OK && fno.fname[0]){
+			if(fno.fname[0]=='.' || !join(path, "/SAROO/ISO", fno.fname))
+				continue;
+			if(fno.fattrib&AM_DIR){
+				if(!add_game_dir(path, NULL, fno.fname))
+					scan_category(path, fno.fname);
+			}else if(is_image(fno.fname)){
+				add_game(path, NULL, fno.fname, 1);
+			}
+		}
+		f_closedir(&d);
+	}
+	fs_unlock();
+
+	/* Insertion sort by name. */
+	for(int i=1; i<ngames; i++){
+		for(int j=i; j>0 && name_cmp(game_name(j-1), game_name(j))>0; j--)
+			swap_games(j-1, j);
+	}
+
+	volatile u8 *c = (volatile u8 *)LIST_ADDR;
+	c[0] = ngames; c[1] = ngames>>8; c[2] = 0; c[3] = 0;
+	printk("menu: %d games\n", ngames);
+	return ngames;
+}
+
+/******************************************************************************/
+/* Menu commands (SS_CMD from the Saturn) */
+
+#define CART_NONE  0x0000
+#define CART_ROM   0x1000
+#define CART_1M    0x2000
+#define CART_4M    0x3000
+
+static int mount_game(int arg)
+{
+	char val[PATH_LEN];
+	int idx = arg & 0x7fff;
+
+	if(idx<0 || idx>=ngames)
+		return -1;
+
+	drive_stop_all();
+	trans_reset();
+	if(disc_open(game_path(idx))<0)
+		return -1;
+	strcpy(image_path, game_path(idx));
+
+	int fast = cfg_fast;
+	int cart = CART_4M;
+	rom_path[0] = 0;
+
+	if(disc.id[0]){
+		if(cfg_get(disc.id, "timing", val, sizeof(val)))
+			fast = (lower(val[0])=='f');
+		if(cfg_get(disc.id, "cart", val, sizeof(val))){
+			if(lower(val[0])=='n') cart = CART_NONE;
+			else if(val[0]=='1') cart = CART_1M;
+			else if(val[0]=='4') cart = CART_4M;
+			else if(lower(val[0])=='r' && val[3]==':'){
+				cart = CART_ROM;
+				strcpy(rom_path, val+4);
+			}
+		}
+	}
+	if(arg & MOUNT_FAST)
+		fast = 1;
+	drive_set_fast(fast);
+	cdb_init();
+	drive_disc_changed();
+	cdb_report_disc_change();
+	printk("menu: mounted %s (%s, cart %04x)\n", game_path(idx), fast? "fast" : "real timing", cart);
+	return cart;
+}
+
+static int load_rom(void)
+{
+	FIL fp;
+	UINT rd = 0;
+	int retv = -1;
+	fs_lock();
+	if(f_open(&fp, rom_path, FA_READ)==FR_OK){
+		u32 size = f_size(&fp);
+		if(size>0x400000) size = 0x400000;
+		if(f_read(&fp, (void *)FIRM_ADDR, size, &rd)==FR_OK && rd==size)
+			retv = 0;
+		f_close(&fp);
+	}
+	fs_unlock();
+	printk("menu: rom %s %s\n", rom_path, retv? "failed" : "loaded");
+	return retv;
+}
+
+static int boot(int flags)
+{
+	if(flags&BOOT_REAL_DISC){
+		drive_stop_all();
+		trans_reset();
+		disc_close();
+		header_hide(20000);
+	}else if(rom_path[0]){
+		/* The ROM replaces the menu at CS0 until the next power cycle. */
+		if(load_rom())
+			return -1;
+		hdr_hidden = 0;
+	}else{
+		/* Loading is all-or-nothing; an absent or invalid pack is inert. */
+		trans_load(image_path);
+		header_hide(30000);
+		hdr_wait_fad = 1;
+	}
+	cdb_log_reset();
+	cdb_power_on();
+	printk("menu: boot %s\n", (flags&BOOT_REAL_DISC)? "real disc" : "image");
+	return 0;
+}
+
+static void svc_thread(void *arg)
+{
+	while(1){
+		osSemaphoreAcquire(sem_svc, osWaitForever);
+
+		int cmd = SS_CMD;
+		int a = SS_ARG;
+		int r = 0;
+
+		switch(cmd){
+		case MC_PRINT:
+			printk("ss: %s", (char *)MSG_ADDR);
+			break;
+		case MC_HELLO:
+			/* The menu is up again: keep the previous boot's log on the card. */
+			cdb_log_state();
+			cdb_log_save("/SAROO/fw_bootlog.txt");
+			header_restore();
+			drive_stop_all();
+			trans_reset();
+			disc_close();
+			cdb_init();
+			drive_disc_changed();
+			{
+				volatile u8 *info = (volatile u8 *)INFO_ADDR;
+				u32 d = get_build_date();
+				for(int i=0; i<4; i++) info[i] = d>>(i*8);
+			}
+			r = 0x0100;
+			break;
+		case MC_LIST:
+			r = scan_games();
+			break;
+		case MC_MOUNT:
+			r = mount_game(a);
+			break;
+		case MC_BOOT:
+			r = boot(a);
+			break;
+		default:
+			if(cmd)
+				LOG(1, "ss: unknown cmd %04x\n", cmd);
+			r = -1;
+			break;
+		}
+
+		SS_ARG = r;
+		SS_CMD = 0;
+	}
+}
+
+/******************************************************************************/
+/* FPGA interrupt: CD-block command, FIFO, or menu command */
+
+static void irq_thread(void *arg)
+{
+	while(1){
+		u16 stat = ST_STAT;
+		ST_STAT = stat;
+
+		if((stat&7)==0){
+			ST_CTRL |= STIRQ_CDC | STIRQ_CMD | (cdb_dat_on()? STIRQ_DAT : 0);
+			osSemaphoreAcquire(sem_irq, osWaitForever);
+			continue;
+		}
+		if(stat&STIRQ_DAT)
+			cdb_trans_irq();
+		if(stat&STIRQ_CDC)
+			cdb_command();
+		if(stat&STIRQ_CMD)
+			osSemaphoreRelease(sem_svc);
+	}
+}
+
+void EXTI1_IRQHandler(void)
+{
+	EXTI->PR1 = 0x0002;
+	ST_CTRL &= ~7;
+	osSemaphoreRelease(sem_irq);
+}
+
+static void fpga_init(void)
+{
+	/* EXTI1 <- PB1, rising edge */
+	SYSCFG->EXTICR[0] = (SYSCFG->EXTICR[0] & 0xffffff0f) | 0x00000010;
+	EXTI->RTSR1 |= 0x00000002;
+	EXTI->FTSR1 &= ~0x00000002;
+	EXTI->IMR1  |= 0x00000002;
+	EXTI->PR1    = 0x00000002;
+
+	cdb_init();
+	cdb_power_on();
+	ST_CTRL = STIRQ_CDC | STIRQ_CMD;
+	NVIC_EnableIRQ(EXTI1_IRQn);
+}
+
+/******************************************************************************/
+
+static int load_firmware(void)
+{
+	FIL fp;
+	UINT rd = 0;
+	if(f_open(&fp, "/SAROO/ssfirm.bin", FA_READ)!=FR_OK){
+		printk("No /SAROO/ssfirm.bin\n");
+		return -1;
+	}
+	f_read(&fp, (void *)FIRM_ADDR, f_size(&fp), &rd);
+	f_close(&fp);
+	printk("ssfirm.bin: %d bytes\n", rd);
+	return 0;
+}
+
+static void main_task(void *arg)
+{
+	char val[16];
+
+	uart4_init();
+	printk("\n\nsaroo-fw MCU %08x\n", get_build_date());
+
+	tim2_init();
+	fs_mtx = osMutexNew(NULL);
+	sem_irq = osSemaphoreNew(1, 0, NULL);
+	sem_svc = osSemaphoreNew(1, 0, NULL);
+
+	sdio_init();
+	int retv = f_mount(&sdfs, "0:", 1);
+	if(retv)
+		printk("Mount SD: %d\n", retv);
+
+	cfg_load();
+	if(cfg_get("global", "timing", val, sizeof(val)))
+		cfg_fast = (lower(val[0])=='f');
+	if(cfg_get("global", "log", val, sizeof(val)))
+		log_level = val[0]-'0';
+
+	load_firmware();
+
+	drive_init();
+	fpga_init();
+
+	osThreadAttr_t attr;
+	memset(&attr, 0, sizeof(attr));
+	attr.name = "irq";
+	attr.priority = osPriorityHigh;
+	attr.stack_size = 2048;
+	osThreadNew(irq_thread, NULL, &attr);
+
+	memset(&attr, 0, sizeof(attr));
+	attr.name = "svc";
+	attr.priority = osPriorityNormal;
+	attr.stack_size = 4096;
+	osThreadNew(svc_thread, NULL, &attr);
+
+	printk("fw: ready (%s timing)\n", cfg_fast? "fast" : "real");
+
+	while(1){
+		osDelay(10);
+		if(hdr_hidden && (s32)(now_us()-hdr_deadline)>0)
+			header_restore();
+	}
+}
+
+int main(void)
+{
+	osKernelInitialize();
+
+	osThreadAttr_t attr;
+	memset(&attr, 0, sizeof(attr));
+	attr.name = "main";
+	attr.priority = osPriorityLow;
+	attr.stack_size = 4096;
+	osThreadNew(main_task, NULL, &attr);
+
+	osKernelStart();
+	return 0;
+}
