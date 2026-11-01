@@ -39,7 +39,15 @@ def rewrite_regs(src):
     return src
 
 # Firmware constants a run may override: name -> host variable.
-TUNABLES = {'BUSY_US': 'host_busy_us'}
+TUNABLES = {'BUSY_US': 'host_busy_us', 'AUTH_CSCT_US': 'host_auth_csct_us',
+            'AUTH_DONE_US': 'host_auth_done_us'}
+
+# A host hook at the top of drive.c's seek_time(): with MDFN_SS_CDB_SEEK=mednafen
+# it returns Mednafen's seek time instead (a test of how much of a difference
+# from Mednafen's CD block is drive timing).
+SEEK_HOOK = ('static u32 seek_time(u32 from, u32 to)\n{\n',
+             'static u32 seek_time(u32 from, u32 to)\n{\n'
+             '\tif(host_seek_mednafen && !drv.fast) return host_seek_time(from, to);\n')
 
 def rewrite_tunables(src):
     for name, var in TUNABLES.items():
@@ -67,6 +75,7 @@ def hostify(name, src, origin):
         part = rewrite_regs(part)
         part = rewrite_addrs(part)
         part = rewrite_tunables(part)
+        part = part.replace(*SEEK_HOOK)
         if name == 'audio.c':
             part = part.replace('(u32)', '(uintptr_t)')
         out.append(part)

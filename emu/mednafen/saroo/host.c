@@ -48,6 +48,20 @@ DMAMUX_Channel_TypeDef host_dmamux1_c1;
 int cfg_fast;
 int log_level = 1;
 int host_busy_us = -1;    /* MDFN_SS_CDB_BUSY_US */
+int host_auth_csct_us = -1, host_auth_done_us = -1;
+int host_seek_mednafen = 0;  /* MDFN_SS_CDB_SEEK=mednafen */
+
+/* Mednafen's seek (cdb.cpp DRIVEPHASE_SEEK_START3), in microseconds of its
+   11.2896 MHz drive clock: 12 sector times, 26 (out) or 28 (back) clocks per
+   sector, and one more sector time for a back or long seek. */
+unsigned host_seek_time(unsigned from, unsigned to)
+{
+	const double clk = 44100.0 * 256;
+	int d = (int)to - (int)from;
+	double c = 12 * clk / 150 + (double)(d < 0 ? -d : d) * (d < 0 ? 28 : 26)
+		+ ((d < 0 || d >= 150) ? clk / 150 : 0);
+	return (unsigned)(c / clk * 1e6);
+}
 
 void TIM6_DAC_IRQHandler(void);
 void DMA1_Stream1_IRQHandler(void);
@@ -658,6 +672,16 @@ int saroo_init(const SarooConfig *c)
 	if(busy && *busy){
 		host_busy_us = atoi(busy);
 		printk("saroo: BUSY_US overridden to %d\n", host_busy_us);
+	}
+	const char *seek = getenv("MDFN_SS_CDB_SEEK");
+	if(seek && !strcmp(seek, "mednafen")){
+		/* Mednafen's CD block timing: 256,000-clock seek start (22.7 ms
+		   BUSY), its seek formula, and authentication done in ~0.13 s. */
+		host_seek_mednafen = 1;
+		host_busy_us = 22700;
+		host_auth_csct_us = 60000;
+		host_auth_done_us = 130000;
+		printk("saroo: Mednafen drive timing\n");
 	}
 	drive_init();
 	cdb_init();

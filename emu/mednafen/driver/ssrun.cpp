@@ -149,7 +149,7 @@ static void usage(void)
 	"usage: ssrun --cue game.cue --out DIR [--backend saroo|stock] [--seconds N]\n"
 	"             [--shot t1,t2,...] [--shot-every S [--shot-from T]] [--bios-jp F] [--bios-us F] [--fast]\n"
 	"             [--press t:button[:dur]]... [--cart auto|none|ram4] [--latency-ns N]\n"
-	"             [--eng pack.eng] [--fwlog N] [--busy-us N] [-v]\n");
+	"             [--eng pack.eng] [--fwlog N] [--busy-us N] [--mednafen-timing] [-v]\n");
  exit(2);
 }
 
@@ -197,6 +197,7 @@ int main(int argc, char** argv)
   else if(a == "--latency-ns") latency = argv[++i];
   else if(a == "--fwlog") fwlog = argv[++i];
   else if(a == "--busy-us") busy_us = argv[++i];
+  else if(a == "--mednafen-timing") setenv("MDFN_SS_CDB_SEEK", "mednafen", 1);
   else if(a == "--press")
   {
    std::string p = next();

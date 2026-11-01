@@ -41,6 +41,9 @@ extern u8 host_ahb[0x20000];     /* 0x30000000 AHB SRAM */
 /* Firmware constants a run can override (hostify.py TUNABLES); -1 keeps
    the firmware's value. */
 extern int host_busy_us;
+extern int host_auth_csct_us, host_auth_done_us;
+extern int host_seek_mednafen;
+unsigned host_seek_time(unsigned from, unsigned to);
 
 /* FPGA registers, MCU side. */
 u16  fpga_rd(u32 off);
