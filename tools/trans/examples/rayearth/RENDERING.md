@@ -83,14 +83,25 @@ glyph recognition errors. On 2026-10-31, the same SD image and pack
 rendered subtitles on a physical Saturn.
 
 That Saturn test also found a repeated audio stutter of roughly half a
-second every couple of seconds. Its cause is **not yet established**.
-The renderer writes VDP2 registers during active VBlanks and changes
-bitmap pixels when a subtitle changes; the MCU also serves the CPK data.
-Comparing the same image with the `.eng` file temporarily renamed will
-separate pack-related behavior from the baseline image/drive behavior.
-If the stutter occurs only with the pack, a pack with the overlay disabled
-can then separate entry/cue overhead from drawing overhead. The physical
-disc boot path is separate and remains disabled.
+second every couple of seconds. With the `.eng` file renamed, the same
+firmware and SD image play without that stutter. The cause within the
+pack is **not yet established**. The renderer writes VDP2 registers on
+active VBlanks and clears/draws bitmap pixels when the selected line
+changes; the MCU also serves the CPK data. The next controlled test is
+an otherwise identical pack with `overlay_test = false`, which retains
+the entry/VBlank hook and movie cue but disables the VDP2 drawing. A
+30-second emulator run confirmed that this diagnostic pack boots, arms
+cue 1, counts VBlanks, and shows no subtitles. On a physical Saturn the
+audio still stuttered with this variant, so pixel drawing alone does not
+explain it. A hook-only pack without CUES also stuttered; a pack that kept
+the entry patch and CUES but skipped VBlank installation played cleanly.
+The VBlank path is therefore implicated. A wrapper whose tick immediately
+returns played with clean audio, narrowing the stutter to the tick's work.
+The per-VBlank debug counter, VDP2 BGON read, and status/seen writes have
+been removed, but a cue-only pack and a read-only cue pack still stuttered
+on a fixed MCU build. See [AUDIO_STUTTER_HANDOFF.md](AUDIO_STUTTER_HANDOFF.md)
+for the controlled result matrix and next test. The physical-disc boot
+path is separate and remains disabled.
 
 Implementation: `tools/trans/trans`, `firmware/mcu/trans.c`,
 `tools/trans/runtime/entry.S`, and `tools/trans/runtime/vblank.c`.

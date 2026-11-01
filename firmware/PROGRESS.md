@@ -71,10 +71,57 @@ emulator analysis; physical-disc behavior still requires a Saturn test.
   physical-disc boot path.
 - Physical Saturn test on 2026-10-31: the SD-image pack rendered subtitles
   over the Japanese opening movie. Audio repeated about half a second every
-  couple of seconds during the test. Cause unknown; compare the same image
-  with and without `.eng`, then with drawing disabled if needed. The
+  couple of seconds during the test. On 2026-11-01, the same firmware and
+  SD image played without stutter when `.eng` was renamed. The pack is
+  implicated; its exact mechanism is unknown. An overlay-disabled pack
+  (same entry hook and movie cues) built and passed `trans check`; a 30 s
+  emulator run showed cue 1 and VBlank activity but no subtitles. It is
+  ready for the next physical Saturn comparison. The
   rendering path is documented in
   `tools/trans/examples/rayearth/RENDERING.md`.
+- The card was remounted with a newer MCU app (49,276 bytes, matching the
+  current local build; the earlier test used 48,412 bytes). The next Saturn
+  run uses the overlay-disabled pack, but a clean result must be followed
+  by reproducing the full pack on this same MCU build before attributing
+  the stutter to drawing.
+- Physical Saturn test with `overlay_test = false`: the stutter persisted
+  despite no subtitle drawing. The MCU cue and VBlank frame tick still ran.
+  A second pack removed CUES and subtitle rows while retaining the
+  entry/VBlank hook; stutter persisted and was possibly worse. These runs
+  used the newer 49,276-byte MCU app, so the next necessary control is a
+  no-pack run on that same MCU build. Only if that baseline is clean can
+  a no-VBlank pack usefully isolate the interrupt hook.
+- The no-pack run on the same 49,276-byte MCU app was clean. This confirms
+  the current pack-dependent stutter. The next hardware pack keeps the
+  entry patch and MCU movie cues but omits `vblank_install()`; it built,
+  passed `trans check`, and booted the FMV in Mednafen.
+- Physical Saturn test with that no-VBlank-install pack had clean audio.
+  This isolates the stutter to the installed VBlank path. A pack with the
+  VBlank wrapper and original-handler chain intact, but a two-instruction
+  no-op tick, is now staged for hardware. It boots the FMV in Mednafen;
+  the hard-coded host debug offsets shifted in this diagnostic build, so
+  its end-of-run counter values are not meaningful.
+- The no-op-tick wrapper also played with clean audio on the physical
+  Saturn. The stutter therefore requires work inside `vblank_tick()`, not
+  merely replacing the vector or chaining the game's handler. Removed
+  per-VBlank diagnostics (counter, VDP2 BGON read, status/seen stores)
+  while preserving cue-frame advancement and rendering. The revised full
+  pack passed `trans check`, showed captions at 20, 45, 75 and 105 s in
+  Mednafen, and is staged on the SD card for hardware audio validation.
+- The revised full pack still stuttered in the next Saturn report, but the
+  MCU app on the card had been intentionally updated from 49,276 to
+  51,448 bytes during the test series. Comparisons across those builds
+  cannot isolate the pack operation. The 51,448-byte build is now held
+  fixed; the pack was temporarily disabled for a new no-pack baseline,
+  followed by cue-only and full-pack comparisons.
+- On the fixed 51,448-byte MCU build, the no-pack baseline was clean but a
+  cleaned cue-only pack (overlay disabled; VBlank reads cue ID/frame and
+  writes the incremented frame through cache-through CS0) still stuttered.
+  A read-only cue diagnostic pack performed the same cue reads without
+  the per-frame write; audio still stuttered. The write is therefore not
+  necessary for the fault. A detailed test matrix, build hashes, card
+  state, and next discriminator are in
+  `tools/trans/examples/rayearth/AUDIO_STUTTER_HANDOFF.md`.
 
 ## Phase 3 — first text game
 
@@ -119,8 +166,10 @@ emulator analysis; physical-disc behavior still requires a Saturn test.
 
 ## Phase 4 — real discs
 
-- **Not enabled.** The current menu uses `BOOT_REAL_DISC` plus SYSRES and
-  stock BIOS boot. A translation path needs a separate menu option and
+- **Not enabled.** The menu's "Boot the CD in the drive" entry
+  (`saturn/cdboot.c`, see `firmware/README.md`) boots the disc through the
+  BIOS's own loader, with no translation pack in that path. A translation
+  path needs a separate menu option and
   must keep the physical CD block active while the MCU loads a product and
   version matched pack from `/SAROO/TRANS/`.
 - **Blocker:** the development setup still lacks a Saturn hardware session
