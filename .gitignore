@@ -34,6 +34,8 @@ __pycache__/
 
 # Object files and test-ROM build output
 *.o
+/firmware/saturn/test/cdboot_test.bin
+/firmware/saturn/test/cdboot_test.elf
 /tests/cdtiming/cdtiming.bin
 /tests/cdtiming/cdtiming.elf
 /tests/cdtiming/cdtiming.lst

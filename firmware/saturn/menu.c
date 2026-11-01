@@ -15,11 +15,27 @@
 #define MC_MOUNT   0x0104
 #define MC_BOOT    0x0105
 #define MC_FAVORITE 0x0106
+#define MC_AREA    0x0107
+#define MC_TRACE   0x0110
+#define MC_FPGA_CHECK  0x0108
+#define MC_FPGA_UPDATE 0x0109
+#define MC_LEDS 0x010a
+#define HELLO_LEDS_OFF 0x0004
 #define BOOT_REAL_DISC 1
+#define BOOT_LOADER 2
+#define BOOT_CART 4
+#define HELLO_COLD 1
+#define HELLO_GAME 2
 #define MOUNT_FAST 0x8000
+#define MOUNT_CARTBOOT 0x4000
 
 #define LIST_ADDR  0x22080000
 #define INFO_ADDR  0x220a1000
+/* Offsets in the MCU's info block (mcu/fw.h). */
+#define INFO_FPGA_ID   0x04
+#define INFO_FPGA_VER  0x06
+#define INFO_STAGED    0x08
+#define INFO_MCU_VER   0x10
 #define LIST_NAME  128
 #define LIST_MAX   512
 #define META_ADDR  0x22091000
@@ -34,7 +50,7 @@
 extern char boot_stub[], boot_stub_end[];
 void pad_init(void);
 
-static int ngames, npages, page;
+static int ngames, npages, page, console_area, need_redraw;
 static int show_log, log_page, log_pages, saved_page, saved_current;
 static int view, category_open, category_selected, view_count;
 static int view_indices[LIST_MAX+2], entry_map[MENU_ITEMS];
@@ -48,6 +64,29 @@ static int ss_call(int cmd, int arg)
 	SS_CMD = cmd;
 	while(SS_CMD);
 	return (short)SS_ARG;
+}
+
+/* The cart's LEDs, both off or both on. leds_on mirrors the MCU's state and
+ * sets SAROO_LED in SS_CTRL, which the FPGA shows on LED1; every SS_CTRL write
+ * that carries the cart's mode also carries led_bits(). */
+static int leds_on = 1;
+
+u16 led_bits(void)
+{
+	return leds_on? 0 : SAROO_LEDS;
+}
+
+static void leds_sync(int hello)
+{
+	leds_on = !(hello & HELLO_LEDS_OFF);
+	SS_CTRL = (SS_CTRL & ~SAROO_LEDS) | led_bits();
+}
+
+static void leds_toggle(void)
+{
+	leds_on = !leds_on;
+	ss_call(MC_LEDS, leds_on);
+	SS_CTRL = (SS_CTRL & ~SAROO_LEDS) | led_bits();
 }
 
 static char *game_name(int i)
@@ -293,7 +332,133 @@ static void handover(int flags, int ctrl)
 	video_blank();
 	void (*stub)(int, int) = (void *)STUB_ADDR;
 	memcpy((void *)STUB_ADDR, boot_stub, boot_stub_end-boot_stub);
-	stub(flags, ctrl);
+	stub(flags, ctrl | led_bits());
+}
+
+/* Waits for the drive to settle; returns its status. */
+/* A step of the disc boot for the MCU's boot log (event 21): the step in the
+ * top 4 bits, the value in the low 12. */
+static void trace(int step, int v)
+{
+	ss_call(MC_TRACE, (step<<12) | (v&0xfff));
+}
+
+static int drive_wait(int ms, int cancel)
+{
+	int s;
+	reset_timer();
+	while(1){
+		s = cdboot_drive_status();
+		if(s==STATUS_PAUSE || s==STATUS_STANDBY || s==STATUS_PLAY || s>=STATUS_OPEN)
+			return s;
+		if(cancel && pad_read()>0)
+			return -1;
+		if(TICK2MS(get_timer())>ms)
+			return s;
+	}
+}
+
+/*
+ * The disc in the Saturn's own drive. A Saturn disc for this console's area
+ * goes through the stock BIOS after SYSRES, as if there were no cartridge;
+ * an audio CD the same way, to the BIOS's CD player. A foreign disc or a
+ * CD-R is booted by cdboot.c from here, without a reset. Returns only on
+ * error, with the message; the drive is left on.
+ */
+static char *drive_boot(int cancel)
+{
+	int s = drive_wait(15000, cancel);
+	trace(1, s);
+	if(s<0)
+		return "";
+	if(s==STATUS_OPEN || s==STATUS_NODISC)
+		return "No disc in the drive";
+	if(s!=STATUS_PAUSE && s!=STATUS_STANDBY && s!=STATUS_PLAY)
+		return "The drive isn't ready";
+
+	int auth = cdboot_auth();
+	trace(2, auth);
+	if(auth==1){
+		trace(5, 1);
+		handover(BOOT_REAL_DISC, CS0_RAM4M);
+	}
+	if(auth!=2 && auth!=4)
+		return "Not a Saturn disc";
+	int r = cdboot_read_ip();
+	trace(3, r);
+	if(r)
+		return "Not a Saturn disc, or can't read it";
+	int ok = cdboot_area_ok(CDBOOT_IP, console_area);
+	trace(4, ok);
+	if(auth==4 && ok!=0){
+		trace(5, 2);
+		handover(BOOT_REAL_DISC, CS0_RAM4M);
+	}
+
+	trace(5, 3);
+	ss_call(MC_BOOT, BOOT_REAL_DISC | BOOT_LOADER);
+	video_blank();
+	r = cdboot_boot(console_area);
+	static char err[48];
+	snprintf(err, sizeof(err), "The BIOS refused the disc (%d)", r);
+	/* The screen was blanked for the boot: say why, then redraw the menu. */
+	conio_init();
+	conio_message(err);
+	msleep(2000);
+	need_redraw = 1;
+	return err;
+}
+
+/*
+ * A game booted through the cartridge (BOOT_CART): the BIOS has started
+ * ssfirm again after the reset, and the MCU has the game mounted. Boot the
+ * emulated disc the way cdboot.c boots a foreign one, without the drive: the
+ * BIOS's own loadcd_boot checks the IP and starts the game. The MCU already
+ * rewrote the area in the IP it serves (MC_AREA), so none is passed here.
+ * Returns only on error, with the message.
+ */
+static char *game_boot(int cart)
+{
+	/* The real drive is off; the FPGA answers the CD-block registers. */
+	smpc_cmd(CDOFF);
+	SS_CTRL = SAROO_EN | cart | led_bits();
+
+	int s = drive_wait(15000, 0);
+	if(s!=STATUS_PAUSE && s!=STATUS_STANDBY && s!=STATUS_PLAY)
+		return "The emulated drive isn't ready";
+	int auth = cdboot_auth();
+	if(auth!=4)
+		return "The game wasn't accepted as a Saturn disc";
+	int r = cdboot_read_ip();
+	if(r){
+		static char err[48];
+		snprintf(err, sizeof(err), "Can't read the game's IP (%d)", r);
+		return err;
+	}
+	r = cdboot_boot(0);
+	static char err[48];
+	snprintf(err, sizeof(err), "The BIOS refused the game (%d)", r);
+	return err;
+}
+
+static int redraw(void)
+{
+	int r = need_redraw;
+	need_redraw = 0;
+	return r;
+}
+
+/* Power-on with a disc in the drive: boot it, as a Saturn without the
+ * cartridge would. Holding a button keeps the menu. */
+static void autoboot(void)
+{
+	conio_message("Checking the CD drive (hold a button for the menu)");
+	cdboot_drive_on();
+	char *err = drive_boot(1);
+	if(err[0]){
+		conio_message(err);
+		msleep(1500);
+	}
 }
 
 static void boot_index(int idx, int fast)
@@ -312,9 +477,11 @@ static void boot_index(int idx, int fast)
 	}
 	if(idx>=ngames){
 		menu_status(&menu, "Booting the CD in the drive ...");
-		smpc_cmd(CDON);
-		/* FPGA lets the real CD block answer; keep the 4 MB RAM cart. */
-		handover(BOOT_REAL_DISC, CS0_RAM4M);
+		/* The real CD block answers from here; keep the 4 MB RAM cart. */
+		cdboot_drive_on();
+		char *err = drive_boot(0);
+		cdboot_drive_off();
+		menu_status(&menu, err);
 		return;
 	}
 
@@ -324,7 +491,13 @@ static void boot_index(int idx, int fast)
 		menu_status(&menu, "Can't open this image");
 		return;
 	}
-	handover(0, SAROO_EN | cart);
+	if(cart & MOUNT_CARTBOOT){
+		/* Through the cartridge: the BIOS runs ssfirm again, and _main boots
+		 * the game (game_boot). The BIOS sees the same RAM cartridge as at
+		 * power-on; the game's own mode is set there. */
+		handover(BOOT_CART, SAROO_EN | CS0_RAM4M);
+	}
+	handover(0, SAROO_EN | (cart & 0x3000));
 }
 
 static int handle_log(int ctrl)
@@ -348,6 +521,115 @@ static int handle_log(int ctrl)
 	}
 	menu_default(&menu, ctrl);
 	return 0;
+}
+
+/* Start: build information, and the FPGA update from /SAROO/update. */
+#define INFO_FLASH 4   /* the "Update FPGA" row */
+#define INFO_LEDS  5   /* the "Turn the cart LEDs off" row */
+
+static MENU_DESC info;
+static int info_staged, info_confirm;
+static char info_note[96];
+
+static void date_str(u32 bcd, char *out, int size)
+{
+	char s[9];
+
+	snprintf(s, sizeof(s), "%08x", bcd);
+	snprintf(out, size, "%.4s-%.2s-%.2s", s, s+4, s+6);
+}
+
+static void info_flash_label(void)
+{
+	if(info_confirm)
+		snprintf(info.items[INFO_FLASH], 96, "Press A again to flash the FPGA");
+	else if(info_staged)
+		snprintf(info.items[INFO_FLASH], 96, "Update FPGA from /SAROO/update");
+	else
+		snprintf(info.items[INFO_FLASH], 96, "Update FPGA (no file in /SAROO/update)");
+}
+
+static void info_led_label(void)
+{
+	snprintf(info.items[INFO_LEDS], 96, "Cart LED: %s", leds_on? "on" : "off");
+}
+
+static int info_handle(int ctrl)
+{
+	if(BUTTON_DOWN(ctrl, PAD_B) || BUTTON_DOWN(ctrl, PAD_START))
+		return MENU_EXIT;
+	if(BUTTON_DOWN(ctrl, PAD_A) && info.current==INFO_LEDS){
+		leds_toggle();
+		info_led_label();
+		return MENU_RESTART;
+	}
+	if(info_confirm && (BUTTON_DOWN(ctrl, PAD_UP) || BUTTON_DOWN(ctrl, PAD_DOWN))){
+		info_confirm = 0;
+		info_flash_label();
+		menu_default(&info, ctrl);
+		return MENU_RESTART;
+	}
+	if(BUTTON_DOWN(ctrl, PAD_A) && info.current==INFO_FLASH){
+		int r;
+
+		if(!info_staged)
+			return 0;
+		if(!info_confirm){
+			info_confirm = 1;
+			info_flash_label();
+			return MENU_RESTART;
+		}
+		info_confirm = 0;
+		r = ss_call(MC_FPGA_UPDATE, 0);
+		snprintf(info_note, sizeof(info_note), r==0?
+			"Written. Power-cycle the console to load it":
+			"No update written (file missing?)");
+		return MENU_RESTART;
+	}
+	return menu_default(&info, ctrl);
+}
+
+static void info_fill(void)
+{
+	char tmp[96], date[16];
+	int cur = info.current;
+	u16 fid = le16(INFO_ADDR+INFO_FPGA_ID);
+	u16 fver = le16(INFO_ADDR+INFO_FPGA_VER);
+	u32 staged = LE32((void *)(INFO_ADDR+INFO_STAGED));
+
+	memset(&info, 0, sizeof(info));
+	info.view = 6;
+	info.handle = info_handle;
+	info.version = version;
+	snprintf(info.title, sizeof(info.title), "Kangaroo v%s", KANGAROO_VERSION);
+	info.current = cur;
+
+	date_str(get_build_date(), date, sizeof(date));
+	snprintf(tmp, sizeof(tmp), "Saturn: ssfirm v%s, built %s", KANGAROO_VERSION, date);
+	add_menu_item(&info, tmp);
+
+	date_str(LE32((void *)INFO_ADDR), date, sizeof(date));
+	snprintf(tmp, sizeof(tmp), "MCU: mcuapp v%s, built %s",
+		(char *)(INFO_ADDR+INFO_MCU_VER), date);
+	add_menu_item(&info, tmp);
+
+	snprintf(tmp, sizeof(tmp), "FPGA: %c%c, HW%x.%x SW%x.%x (reg %04x)",
+		fid&0xff, fid>>8,
+		(fver>>12)&0xf, (fver>>8)&0xf, (fver>>4)&0xf, fver&0xf, fver);
+	add_menu_item(&info, tmp);
+
+	info_staged = staged!=0xffffffff;
+	if(info_note[0])
+		add_menu_item(&info, info_note);
+	else if(info_staged){
+		snprintf(tmp, sizeof(tmp), "FPGA update staged: %u bytes", staged);
+		add_menu_item(&info, tmp);
+	}else
+		add_menu_item(&info, "FPGA update: none staged");
+	add_menu_item(&info, "");   /* INFO_FLASH, set by info_flash_label() */
+	info_flash_label();
+	add_menu_item(&info, "");   /* INFO_LEDS, set by info_led_label() */
+	info_led_label();
 }
 
 static int handle(int ctrl)
@@ -382,7 +664,15 @@ static int handle(int ctrl)
 		return 0;
 	}
 
-	if(BUTTON_DOWN(ctrl, PAD_A) || BUTTON_DOWN(ctrl, PAD_START)){
+	if(BUTTON_DOWN(ctrl, PAD_START)){
+		/* Start opens the build information page; A still boots. */
+		ss_call(MC_FPGA_CHECK, 0);
+		info_note[0] = 0;
+		info_fill();
+		menu_run(&info);
+		return MENU_RESTART;
+	}
+	if(BUTTON_DOWN(ctrl, PAD_A)){
 		int idx = entry_map[menu.current];
 		if(idx<0) return 0;
 		if(view==3 && !category_open){
@@ -394,13 +684,13 @@ static int handle(int ctrl)
 			return MENU_RESTART;
 		}
 		boot_index(idx, 0);
-		return show_log? MENU_RESTART : 0;
+		return (show_log || redraw())? MENU_RESTART : 0;
 	}
 	if(BUTTON_DOWN(ctrl, PAD_C)){
 		int idx = entry_map[menu.current];
 		if(idx<0 || (view==3 && !category_open)) return 0;
 		boot_index(idx, 1);
-		return show_log? MENU_RESTART : 0;
+		return (show_log || redraw())? MENU_RESTART : 0;
 	}
 	if(BUTTON_DOWN(ctrl, PAD_RIGHT)){
 		if(page+1<npages){
@@ -441,15 +731,39 @@ int _main(void)
 	*(u8 *)(0x25b00237) = 0xc0;
 	*(u16 *)(0x25b00400) = 0x020f;
 
-	/* From here on the FPGA answers the CD-block registers. */
-	SS_CTRL = SAROO_EN | CS0_RAM4M;
-	smpc_cmd(CDOFF);
+	/* The Saturn's own CD block answers until the disc check is done. */
+	SS_CTRL = CS0_RAM4M;
+
+	/* A game booted through the cartridge comes first, before any screen
+	 * work: the BIOS's state is what the game's boot expects. */
+	char *game_err = NULL;
+	int hello = ss_call(MC_HELLO, 0);
+	leds_sync(hello);
+	if(hello & HELLO_GAME){
+		game_err = game_boot(hello & 0x3000);
+		SS_CTRL = CS0_RAM4M | led_bits();
+		hello = ss_call(MC_HELLO, 0);   /* the menu's own start, as after a Reset */
+		leds_sync(hello);
+	}
 
 	conio_init();
 	pad_init();
 	printk_putc = NULL;
 
-	ss_call(MC_HELLO, 0);
+	if(game_err){
+		conio_message(game_err);
+		msleep(3000);
+	}
+	console_area = smpc_area();
+	ss_call(MC_AREA, console_area);
+	trace(6, hello);
+	trace(7, console_area);
+	if(hello & HELLO_COLD)
+		autoboot();
+
+	/* From here on the FPGA answers the CD-block registers. */
+	SS_CTRL = SAROO_EN | CS0_RAM4M | led_bits();
+	smpc_cmd(CDOFF);
 	ngames = ss_call(MC_LIST, 0);
 	if(ngames<0)
 		ngames = 0;

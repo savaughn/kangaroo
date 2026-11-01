@@ -147,7 +147,7 @@ static void usage(void)
 {
  fprintf(stderr,
 	"usage: ssrun --cue game.cue --out DIR [--backend saroo|stock] [--seconds N]\n"
-	"             [--shot t1,t2,...] [--shot-every S [--shot-from T]] [--bios-jp F] [--bios-us F] [--fast]\n"
+	"             [--shot t1,t2,...] [--shot-every S [--shot-from T]] [--bios-jp F] [--bios-us F] [--region R] [--cart-rom F] [--fast]\n"
 	"             [--press t:button[:dur]]... [--cart auto|none|ram4] [--latency-ns N]\n"
 	"             [--eng pack.eng] [--fwlog N] [--busy-us N] [--mednafen-timing] [-v]\n");
  exit(2);
@@ -158,6 +158,8 @@ int main(int argc, char** argv)
  std::string cue, out, eng, backend = "saroo", cart = "auto";
  std::string bios_jp = "/Users/user/Documents/bios/sega_101.bin";
  std::string bios_us = "/Users/user/Documents/bios/mpr-17933.bin";
+ std::string cart_rom;	// ROM for --cart ar4mp, e.g. firmware/saturn/test/cdboot_test.bin
+ std::string region;	// ss.region (jp, na, eu, kr, tw, as, br, la); empty: from the disc
  double seconds = 30, shot_every = 0, shot_from = 0;
  std::vector<double> shots;
  std::vector<Press> presses;
@@ -191,6 +193,8 @@ int main(int argc, char** argv)
   else if(a == "--shot-every") shot_every = atof(next().c_str());
   else if(a == "--bios-jp") bios_jp = next();
   else if(a == "--bios-us") bios_us = next();
+  else if(a == "--region") region = next();
+  else if(a == "--cart-rom") cart_rom = next();
   else if(a == "--fast") fast = true;
   else if(a == "--cart") cart = next();
   else if(a == "--vdp2") dump_vdp2 = true;
@@ -241,6 +245,12 @@ int main(int argc, char** argv)
  if(latency) setenv("MDFN_SS_CDB_LATENCY_NS", latency, 1);
  if(fwlog) setenv("MDFN_SS_CDB_FWLOG", fwlog, 1);
  if(busy_us) setenv("MDFN_SS_CDB_BUSY_US", busy_us, 1);
+ // The console's SMPC area code, which the menu hands the MCU with MC_AREA.
+ static const struct { const char* name; const char* code; } areas[] =
+  { {"jp","1"}, {"tw","2"}, {"na","4"}, {"br","5"}, {"kr","6"}, {"as","10"}, {"eu","12"}, {"la","13"} };
+ for(auto const& ar : areas)
+  if(region == ar.name)
+   setenv("MDFN_SS_CDB_AREA", ar.code, 0);	// an AREA already set wins (0: no MC_AREA)
 
  if(!MDFNI_Init())
   return 1;
@@ -251,8 +261,15 @@ int main(int argc, char** argv)
  MDFNI_SetSetting("ss.bios_na_eu", bios_us);
  MDFNI_SetSetting("ss.bios_sanity", "0");
  MDFNI_SetSetting("ss.cd_sanity", "0");
- MDFNI_SetSetting("ss.region_autodetect", "1");
+ MDFNI_SetSetting("ss.region_autodetect", region.empty() ? "1" : "0");
+ if(!region.empty())
+  MDFNI_SetSetting("ss.region_default", region);
  MDFNI_SetSetting("ss.cart", cart);
+ if(!cart_rom.empty())
+ {
+  char rb[PATH_MAX];
+  MDFNI_SetSetting("ss.cart.satar4mp_path", realpath(cart_rom.c_str(), rb) ? rb : cart_rom.c_str());
+ }
  MDFNI_SetSetting("ss.cart.auto_default", "backup");
  MDFNI_SetSetting("cd.image_memcache", "0");
  MDFNI_SetSetting("filesys.untrusted_fip_check", "0");

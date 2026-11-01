@@ -39,6 +39,66 @@ about 80 entries). This firmware does neither:
 5. Once the BIOS reads past the IP area, the MCU puts the header back, so
    Reset returns to the menu.
 
+**Booting through the cartridge (opt-in, `cart_boot = 1`).** The steps above
+leave the Saturn's own CD drive powered and ticking for the whole game: the
+BIOS's init after SYSRES turns it on again, and nothing turns it off. With
+`cart_boot` the menu still mounts the game and resets, but the MCU keeps the
+cartridge header visible (`MC_BOOT` with `BOOT_CART`), so the stock BIOS does
+its full init and runs `ssfirm` again, as at power-on. The very first thing
+`_main` does is `MC_HELLO`: the reply has `HELLO_GAME` (0x0002) if a game is
+pending, with the game's cart mode in bits 12-13. The MCU reports it once (and
+only within 30 s of `MC_BOOT`), so a later Reset shows the menu. The menu then
+sends SMPC CDOFF, hands the CD-block registers to the FPGA, sets the game's
+cart mode, waits for the emulated drive, authenticates, reads the IP and calls
+the BIOS's `loadcd_boot` as for a foreign disc (above), but without the
+area patch (the MCU already rewrites the IP it serves) and without turning
+the real drive on. If that fails the menu starts normally and shows why.
+The BIOS is handed a RAM cartridge in the 4 MB mode for the reset, as at
+power-on, whatever the game's mode. Games with `cart = rom:...` (a ROM
+cartridge replaces `ssfirm` at CS0) always use the SYSRES path above.
+On hardware (2026-11-01), OutRun (Japan) boots this way and plays with CD
+audio; the drive spins only for the BIOS's disc check after the reset, then
+stays silent, and Reset returns to the menu. Other games are untested.
+
+**Region-free.** The menu reads the console's area code from the SMPC and
+passes it to the MCU (`MC_AREA`). If the disc's IP doesn't list that area,
+the MCU rewrites the first area letter (IP+0x40) and the first area-symbol
+entry (IP+0xe00) in the sectors it serves, so the stock BIOS accepts the
+disc. Games that check the region themselves, or don't run at the
+console's 50 or 60 Hz, aren't changed (Virtua Cop 2 (Japan) stays black on
+a European console in Mednafen, by either path).
+
+**Discs in the Saturn's own drive** (`saturn/cdboot.c`). At power-on (the
+MCU's first `MC_HELLO` reply has `HELLO_COLD`), the menu checks the drive
+first and boots a disc straight away; hold any button to get the menu
+instead. After Reset the menu comes up, and "Boot the CD in the drive"
+does the same thing.
+
+- A pressed Saturn disc for the console's area, or an audio CD, goes
+  through the stock BIOS after SYSRES, as before.
+- A foreign disc or a CD-R is booted from the menu without a reset. The
+  menu reads the IP (FAD 150, 16 sectors), rewrites the area as above, puts
+  the sectors back into the CD block (Put Sector Data) and calls the BIOS's
+  own `loadcd_boot` through its vector at 0x06000288. The BIOS then reads
+  the IP back, checks it and boots the disc normally. This is jhl's loader
+  from Pseudo Saturn (CyberWarriorX). It needs no BIOS code addresses, only
+  the "IP read" flag at 0x060003a0 (0x06000380 on BIOS 1.00; from SAROO).
+  `MC_BOOT` gets `BOOT_LOADER`, so the MCU leaves the cart header visible
+  and Reset returns to the menu.
+- CD-Rs fail the CD block's authentication. If the plain authentication
+  doesn't return 4, the menu runs the JHL auth hack (as SAROO's "run disc
+  game" does), which makes the CD block report a data disc that the BIOS
+  accepts.
+
+SAROO instead runs its own copy of the BIOS's IP loader, which skips the
+checks (`game_load.c`, "emulate 1A3C") and calls into BIOS code at fixed
+addresses. `saturn/test/` builds `cdboot.c` into a test cartridge that
+Mednafen runs as an Action Replay ROM against its own CD block (see
+`emu/mednafen/README.md`). Japanese discs boot to their title screens on
+US (BIOS 1.00a) and European consoles that way. The menu's handling
+around the loader (auto-boot, button hold, the SYSRES split) has not been
+run on hardware yet.
+
 Saves go to the console's own backup memory, as with a real disc. SAROO's
 SD-card save files are not used.
 
@@ -89,24 +149,30 @@ form matches too). Keys this firmware does not know, such as SAROO's
 [global]
 timing = real        ; real (default) or fast
 log = 1              ; MCU UART log level 0-3
+cart_boot = 0        ; 1: boot games through the cartridge so the CD drive stays off
 
 [T-3101G]
 cart = 1m            ; none, 1m, 4m (default), rom:/SAROO/ROM/file.bin
 timing = fast
+cart_boot = 1        ; overrides the global setting (0 or 1)
 ```
+
+`cart_boot` is read per game, falling back to `[global]`, and defaults to 0.
+It is ignored for `cart = rom:...`.
 
 ## Menu
 
 The 320×240 screen keeps the title 16 pixels below the top edge and the
 single row of controller hints 17 pixels above the bottom edge. Nine games
 fit between the collection tabs and the footer. The hint labels are short:
-**page**, **play/open**, **fast**, **favorite**, and **bk**. They change
-with the current screen, so the category picker shows **open** and the boot
-log shows **page** and **bk**.
+**page**, **play/open**, **fast**, **favorite**, **menu**, and **back**. They
+change with the current screen, so the category picker shows **open** and the
+boot log shows **page** and **back**.
 
 | Button | Action |
 |---|---|
-| A / Start | boot with the configured timing |
+| A | boot with the configured timing |
+| Start | open the build information page; press Start again, or B, to close it |
 | C | boot with fast loading (no seek or sector timing) |
 | X | add or remove the selected game from Favorites |
 | L / R | switch All, Favorites, Recent, Categories |

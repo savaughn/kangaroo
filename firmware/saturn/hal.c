@@ -94,6 +94,19 @@ int smpc_cmd(int cmd)
 	return SR;
 }
 
+/* INTBACK status only: OREG9 holds the console's area code. */
+int smpc_area(void)
+{
+	while(SF&0x01);
+	SF = 0x01;
+	IREG0 = 0x01;
+	IREG1 = 0x00;
+	IREG2 = 0xf0;
+	COMREG = INTBACK;
+	while(SF&0x01);
+	return OREG9&0x0f;
+}
+
 /**********************************************************/
 
 const int HZ = 208496;   /* FRT at /32, NTSC 320-line mode */

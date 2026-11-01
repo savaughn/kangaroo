@@ -7,6 +7,7 @@ GCCPORT := ../../mcu-gcc
 SAROO   := ../../SAROO/Firm_MCU
 DEPS    := $(GCCPORT)/deps
 BUILD   ?= build
+VERSION ?= 0.2
 
 CROSS   = arm-none-eabi-
 CC      = $(CROSS)gcc
@@ -19,6 +20,7 @@ FW_SRC = main.c cdb.c drive.c disc.c audio.c trans.c \
 	fatfs/ff.c fatfs/ffunicode.c fatfs/diskio.c
 
 DRV_SRC = $(SAROO)/Main/printk.c $(SAROO)/Main/uart4.c $(SAROO)/Main/sdio_h7.c \
+	$(SAROO)/Main/spi1_fpga.c \
 	$(SAROO)/Main/version.c $(SAROO)/Startup/system_init.c \
 	$(SAROO)/RTE/CMSIS/RTX_Config.c
 
@@ -40,6 +42,7 @@ INCLUDES = -I. -Ifatfs \
 
 CFLAGS = $(ARCH) -Os -std=gnu99 -g -ffunction-sections -fdata-sections \
 	-fno-strict-aliasing -fno-builtin-malloc -Wall -DSTM32H750xx \
+	-DKANGAROO_VERSION=\"$(VERSION)\" \
 	$(INCLUDES) $(EXTRA_CFLAGS)
 LDFLAGS = $(ARCH) -nostartfiles --specs=nano.specs -Wl,--gc-sections \
 	-T $(GCCPORT)/app.ld -Wl,-Map,$(BUILD)/mcuapp.map

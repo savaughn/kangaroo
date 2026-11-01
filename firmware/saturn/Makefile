@@ -2,7 +2,7 @@
 # Needs the sh-elf GCC 3.4.3 toolchain from ../../toolchain.
 
 TOOLCHAIN ?= ../../toolchain/sh-elf/bin
-VERSION   ?= 0.1
+VERSION   ?= 0.2
 CC      = $(TOOLCHAIN)/sh-elf-gcc
 AS      = $(TOOLCHAIN)/sh-elf-as
 OBJCOPY = $(TOOLCHAIN)/sh-elf-objcopy
@@ -13,7 +13,7 @@ LDFLAGS = -nostartfiles -T ldscript
 LIBS    = -lgcc
 
 OBJ = obj/crt0.o obj/menu.o obj/sysid.o obj/conio.o obj/hal.o \
-	obj/string.o obj/printk.o obj/version.o
+	obj/string.o obj/printk.o obj/version.o obj/cdboot.o
 
 all: ssfirm.bin
 

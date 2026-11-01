@@ -299,6 +299,85 @@ static u8 *scratch = (u8 *)0x24075000;   /* AXI SRAM, reachable by SD DMA */
 static char *cuetext = (char *)0x24079000;
 #define CUE_MAX 0x7000
 
+/******************************************************************************/
+/* Region-free boot
+ *
+ * The BIOS boots a disc only if the IP lists the console's area letter
+ * (IP+0x40) and carries its area symbol: 32-byte entries, each a bra over
+ * its text, right after the security code at IP+0xe00. SAROO skips these
+ * checks by running its own copy of the BIOS's IP loader; we boot through the
+ * stock BIOS, so when the console's area is missing the first letter and the
+ * first entry are rewritten in the sectors we serve. */
+
+int console_area;
+static u8 region_letter;
+
+static const struct { u8 code; char letter; const char *text; } areas[] = {
+	{0x1, 'J', "For JAPAN."},
+	{0x2, 'T', "For TAIWAN and PHILIPINES."},
+	{0x4, 'U', "For USA and CANADA."},
+	{0x5, 'B', "For BRAZIL."},
+	{0x6, 'K', "For KOREA."},
+	{0xa, 'A', "For ASIA PAL area."},
+	{0xc, 'E', "For EUROPE."},
+	{0xd, 'L', "For LATIN AMERICA."},
+};
+
+static int area_index(void)
+{
+	for(int i=0; i<(int)(sizeof(areas)/sizeof(areas[0])); i++)
+		if(areas[i].code==console_area)
+			return i;
+	return -1;
+}
+
+static void area_entry(u8 *p, int a)
+{
+	const char *t = areas[a].text;
+	p[0] = 0xa0; p[1] = 0x0e; p[2] = 0x00; p[3] = 0x09;  /* bra +32; nop */
+	for(int i=4; i<32; i++)
+		p[i] = *t? *t++ : ' ';
+}
+
+void disc_region_arm(void)
+{
+	static u8 sec[2352];
+	int a = area_index();
+
+	region_letter = 0;
+	if(a<0 || disc_track_of(150)!=0 || disc.tr[0].audio)
+		return;
+	if(disc_read(150, sec))
+		return;
+	u8 *ip = sec+(sec[15]==2?24:16);
+	if(memcmp(ip, "SEGA SEGASATURN ", 16))
+		return;
+	for(int i=0; i<16; i++)
+		if(ip[0x40+i]==areas[a].letter)
+			return;
+	char codes[17];
+	memcpy(codes, ip+0x40, 16);
+	codes[16] = 0;
+	if(disc_read(151, sec))
+		return;
+	ip = sec+(sec[15]==2?24:16)+0x600;   /* IP+0xe00 */
+	if(ip[0]!=0xa0 || ip[1]!=0x0e || memcmp(ip+4, "For ", 4)){
+		printk("region: area symbol not found; disc left as is\n");
+		return;
+	}
+	region_letter = areas[a].letter;
+	printk("region: disc areas \"%s\", console %c: patched\n", codes, region_letter);
+}
+
+static void region_patch(u32 fad, u8 *raw)
+{
+	u8 *data = raw+(raw[15]==2?24:16);
+	if(fad==150)
+		data[0x40] = region_letter;
+	else if(fad==151)
+		area_entry(data+0x600, area_index());
+}
+
 void disc_close(void)
 {
 	fs_lock();
@@ -306,6 +385,7 @@ void disc_close(void)
 	fs_unlock();
 	disc_ready = 0;
 	disc.ntracks = 0;
+	region_letter = 0;
 }
 
 int disc_open(const char *path)
@@ -437,8 +517,11 @@ int disc_read(u32 fad, u8 *raw)
 
 	if(retv)
 		printk("disc: read error at fad %d\n", fad);
-	else
+	else{
 		trans_patch_sector(fad, raw);
+		if(region_letter && (fad==150 || fad==151))
+			region_patch(fad, raw);
+	}
 	return retv;
 }
 

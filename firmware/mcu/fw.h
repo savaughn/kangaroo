@@ -64,12 +64,32 @@
 #define MC_BOOT       0x0105
 
 #define BOOT_REAL_DISC 0x0001
+#define BOOT_LOADER    0x0002   /* the menu boots the disc itself: no reset */
+#define BOOT_CART      0x0004   /* boot the image through the cartridge: SYSRES, the header stays */
+#define HELLO_COLD     0x0001   /* MC_HELLO reply: first since power-on */
+#define HELLO_GAME     0x0002   /* MC_HELLO reply: a game is pending (reported once); bits 12-13 are its cart mode */
 #define MOUNT_FAST     0x8000   /* MC_MOUNT: force fast timing */
+#define MOUNT_CARTBOOT 0x4000   /* MC_MOUNT reply: this game may boot through the cartridge */
 
 #define LIST_MAX      512
 #define LIST_NAME     128    /* bytes per entry in LIST_ADDR, NUL terminated */
 #define LIST_META_ADDR (LIST_ADDR + 0x11000) /* favorites, then recent indices */
 #define MC_FAVORITE   0x0106
+#define MC_AREA       0x0107   /* arg: the console's SMPC area code */
+#define MC_TRACE      0x0110   /* arg: a menu step, kept for the boot log */
+#define MC_FPGA_CHECK  0x0108  /* size of /SAROO/update/SSMaster.rbf, or -1 */
+#define MC_FPGA_UPDATE 0x0109  /* flash that file with SAROO's fpga_update() */
+#define MC_LEDS       0x010a   /* arg: 1 lights the cart LEDs, 0 turns them off */
+#define HELLO_LEDS_OFF 0x0004  /* MC_HELLO reply: the cart LEDs are off */
+
+/* MC_HELLO and MC_FPGA_* refresh this block at INFO_ADDR (little-endian). */
+#define INFO_DATE      0x00    /* u32 MCU build date */
+#define INFO_FPGA_ID   0x04    /* u16 FPGA ID register, "SR" */
+#define INFO_FPGA_VER  0x06    /* u16 FPGA version register */
+#define INFO_STAGED    0x08    /* u32 staged .rbf size, 0xffffffff if none */
+#define INFO_MCU_VER   0x10    /* 16 bytes, NUL terminated */
+#define INFO_MCU_VER_LEN 16
+#define FPGA_STAGED_PATH "/SAROO/update/SSMaster.rbf"
 #define RECENT_MAX    16
 #define PATH_LEN      256
 
@@ -136,6 +156,8 @@ void disc_close(void);
 int  disc_track_of(u32 fad);            /* 0-based, or -1 past the leadout */
 int  disc_read(u32 fad, u8 *raw);       /* fills a 2352-byte raw sector, returns 0 */
 void disc_build_toc(u8 *toc);           /* 408 bytes, big-endian words */
+extern int console_area;                /* SMPC area code, 0 if unknown */
+void disc_region_arm(void);             /* after trans_load: region-free IP */
 
 /* Translation packs. A failed load leaves the disc path untouched. */
 void trans_reset(void);

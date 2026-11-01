@@ -683,6 +683,9 @@ int saroo_init(const SarooConfig *c)
 		host_auth_done_us = 130000;
 		printk("saroo: Mednafen drive timing\n");
 	}
+	const char *area = getenv("MDFN_SS_CDB_AREA");
+	if(area && *area)
+		console_area = strtol(area, NULL, 0);   /* as the menu's MC_AREA */
 	drive_init();
 	cdb_init();
 	cdb_power_on();
@@ -704,6 +707,7 @@ void saroo_power_on(void)
 		trans_load_file(cfg.eng);
 	else
 		trans_load(cfg.image);
+	disc_region_arm();
 	/* SH7095's instruction fast map reads native 16-bit words. */
 	for(unsigned i=0; i<sizeof(host_pack); i+=2){
 		u8 t=host_pack[i]; host_pack[i]=host_pack[i+1]; host_pack[i+1]=t;

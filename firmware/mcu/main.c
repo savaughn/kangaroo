@@ -12,8 +12,11 @@
 #include "rtx_os.h"
 
 int cfg_fast;
+static int cfg_cart_boot;
 int log_level = 1;
 int do_firm_update;
+/* The cart's LEDs: the FPGA bit the menu mirrors, and DEBUG_LED on PC13. */
+static int leds_on = 1;
 
 static osSemaphoreId_t sem_irq, sem_svc;
 static osMutexId_t fs_mtx;
@@ -25,6 +28,18 @@ static FATFS sdfs;
 void led_event(int ev)
 {
 	(void)ev;
+}
+
+/* DEBUG_LED is PC13 (SAROO/Firm_MCU/pins.xlsx). The LED is active low:
+ * low lights it. Inferred from the cart's LED behaviour, not measured. */
+#define LED_PC13_ON 0
+
+static void leds_apply(void)
+{
+	int lit = leds_on? LED_PC13_ON : !LED_PC13_ON;
+	RCC->AHB4ENR |= RCC_AHB4ENR_GPIOCEN;
+	GPIOC->MODER = (GPIOC->MODER & ~(3u<<26)) | (1u<<26);
+	GPIOC->BSRR = lit? (1u<<13) : (1u<<(13+16));
 }
 
 void memcpy32(void *dst, void *src, int len)
@@ -163,6 +178,11 @@ static u8 saved_hdr[16];
 static volatile int hdr_hidden;
 static volatile int hdr_wait_fad;
 static volatile u32 hdr_deadline;
+
+/* A game booted through the cartridge (BOOT_CART): the menu asks for it with
+ * MC_HELLO once the BIOS has started it again, and gets it only once. */
+static volatile int game_pending;
+static u32 game_cart, game_deadline;
 
 static void header_hide(u32 timeout_ms)
 {
@@ -524,11 +544,14 @@ static int mount_game(int arg)
 
 	int fast = cfg_fast;
 	int cart = CART_4M;
+	int cart_boot = cfg_cart_boot;
 	rom_path[0] = 0;
 
 	if(disc.id[0]){
 		if(cfg_get(disc.id, "timing", val, sizeof(val)))
 			fast = (lower(val[0])=='f');
+		if(cfg_get(disc.id, "cart_boot", val, sizeof(val)))
+			cart_boot = (val[0]=='1');
 		if(cfg_get(disc.id, "cart", val, sizeof(val))){
 			if(lower(val[0])=='n') cart = CART_NONE;
 			else if(val[0]=='1') cart = CART_1M;
@@ -545,9 +568,12 @@ static int mount_game(int arg)
 	cdb_init();
 	drive_disc_changed();
 	cdb_report_disc_change();
-	printk("menu: mounted %s (%s, cart %04x)\n", game_path(idx), fast? "fast" : "real timing", cart);
+	printk("menu: mounted %s (%s, cart %04x%s)\n", game_path(idx), fast? "fast" : "real timing", cart,
+		cart_boot? ", cart boot" : "");
 	recent_add(idx);
-	return cart;
+	/* A ROM cartridge replaces ssfirm at CS0, so it can't boot this way. */
+	game_cart = cart;
+	return cart | ((cart_boot && cart!=CART_ROM)? MOUNT_CARTBOOT : 0);
 }
 
 static int load_rom(void)
@@ -568,28 +594,78 @@ static int load_rom(void)
 	return retv;
 }
 
+#define TRACE_MAX 16
+static u16 trace[TRACE_MAX];
+static int ntrace;
+
 static int boot(int flags)
 {
 	if(flags&BOOT_REAL_DISC){
 		drive_stop_all();
 		trans_reset();
 		disc_close();
-		header_hide(20000);
+		/* With BOOT_LOADER the Saturn isn't reset, so the header stays. */
+		if(!(flags&BOOT_LOADER))
+			header_hide(20000);
 	}else if(rom_path[0]){
 		/* The ROM replaces the menu at CS0 until the next power cycle. */
 		if(load_rom())
 			return -1;
 		hdr_hidden = 0;
+	}else if(flags&BOOT_CART){
+		/* The header stays: the BIOS runs ssfirm, which asks for the game with
+		 * MC_HELLO and boots it itself. Nothing else is touched until then. */
+		trans_load(image_path);
+		disc_region_arm();
+		hdr_hidden = 0;
+		hdr_wait_fad = 0;
+		game_pending = 1;
+		game_deadline = now_us() + 30000000;
 	}else{
 		/* Loading is all-or-nothing; an absent or invalid pack is inert. */
 		trans_load(image_path);
+		disc_region_arm();
 		header_hide(30000);
 		hdr_wait_fad = 1;
 	}
 	cdb_log_reset();
+	/* event 20: MC_BOOT flags, header hidden; event 21: the menu's steps */
+	cdb_event(0x20, flags, hdr_hidden, ntrace);
+	for(int i=0; i<ntrace; i+=3)
+		cdb_event(0x21, trace[i], i+1<ntrace? trace[i+1] : 0, i+2<ntrace? trace[i+2] : 0);
+	ntrace = 0;
 	cdb_power_on();
 	printk("menu: boot %s\n", (flags&BOOT_REAL_DISC)? "real disc" : "image");
 	return 0;
+}
+
+/* The info block the menu's Start page reads. Returns the staged .rbf size
+   (or -1), so MC_FPGA_CHECK can use it as its reply. */
+static int info_refresh(void)
+{
+	volatile u8 *info = (volatile u8 *)INFO_ADDR;
+	volatile u16 *fpga = (volatile u16 *)0x60000000;  /* FPGA registers over FSMC */
+	FILINFO fno;
+	u32 d = get_build_date();
+	u32 staged = 0xffffffff;
+	int r = -1;
+
+	for(int i=0; i<4; i++) info[INFO_DATE+i] = d>>(i*8);
+	info[INFO_FPGA_ID+0] = fpga[0]&0xff;
+	info[INFO_FPGA_ID+1] = fpga[0]>>8;
+	info[INFO_FPGA_VER+0] = fpga[1]&0xff;
+	info[INFO_FPGA_VER+1] = fpga[1]>>8;
+	if(f_stat(FPGA_STAGED_PATH, &fno)==FR_OK){
+		staged = fno.fsize;
+		r = fno.fsize;
+	}
+	for(int i=0; i<4; i++) info[INFO_STAGED+i] = staged>>(i*8);
+	for(int i=0; i<INFO_MCU_VER_LEN; i++){
+		info[INFO_MCU_VER+i] = KANGAROO_VERSION[i];
+		if(!KANGAROO_VERSION[i]) break;
+	}
+	info[INFO_MCU_VER+INFO_MCU_VER_LEN-1] = 0;
+	return r;
 }
 
 static void svc_thread(void *arg)
@@ -606,7 +682,24 @@ static void svc_thread(void *arg)
 			printk("ss: %s", (char *)MSG_ADDR);
 			break;
 		case MC_HELLO:
-			/* The menu is up again: keep the previous boot's log on the card. */
+			if(game_pending){
+				/* Back from the SYSRES of a BOOT_CART boot (not after 30 s: the
+				 * BIOS didn't get here, and this is a later Reset). Reported once,
+				 * so the next Reset shows the menu. The BIOS has talked to the
+				 * emulated CD block meanwhile: start it clean, with the disc in. */
+				game_pending = 0;
+				if((s32)(now_us()-game_deadline)<0){
+					cdb_event(0x22, 0, 1, 0);
+					drive_stop_all();
+					cdb_init();
+					drive_disc_changed();
+					r = 0x0100 | HELLO_GAME | (game_cart&0x3000) | (leds_on? 0 : HELLO_LEDS_OFF);
+					break;
+				}
+			}
+			/* The menu is up again: keep the previous boot's log on the card.
+			 * event 22: whether the header is still hidden. */
+			cdb_event(0x22, hdr_hidden, 0, 0);
 			cdb_log_state();
 			cdb_log_save("/SAROO/fw_bootlog.txt");
 			header_restore();
@@ -615,12 +708,11 @@ static void svc_thread(void *arg)
 			disc_close();
 			cdb_init();
 			drive_disc_changed();
+			info_refresh();
 			{
-				volatile u8 *info = (volatile u8 *)INFO_ADDR;
-				u32 d = get_build_date();
-				for(int i=0; i<4; i++) info[i] = d>>(i*8);
+				static int hellos;
+				r = 0x0100 | (hellos++? 0 : HELLO_COLD) | (leds_on? 0 : HELLO_LEDS_OFF);
 			}
-			r = 0x0100;
 			break;
 		case MC_LIST:
 			r = scan_games();
@@ -640,6 +732,26 @@ static void svc_thread(void *arg)
 			break;
 		case MC_BOOT:
 			r = boot(a);
+			break;
+		case MC_AREA:
+			console_area = a&0x0f;
+			break;
+		case MC_TRACE:
+			/* Menu steps before MC_BOOT; boot() puts them in the new log. */
+			if(ntrace<TRACE_MAX)
+				trace[ntrace++] = a;
+			break;
+		case MC_FPGA_CHECK:
+			r = info_refresh();
+			break;
+		case MC_FPGA_UPDATE:
+			r = fpga_update(0);
+			info_refresh();
+			break;
+		case MC_LEDS:
+			leds_on = a? 1 : 0;
+			leds_apply();
+			r = leds_on;
 			break;
 		default:
 			if(cmd)
@@ -722,6 +834,7 @@ static void main_task(void *arg)
 	printk("\n\nkangaroo MCU %08x\n", get_build_date());
 
 	tim2_init();
+	leds_apply();
 	fs_mtx = osMutexNew(NULL);
 	sem_irq = osSemaphoreNew(1, 0, NULL);
 	sem_svc = osSemaphoreNew(1, 0, NULL);
@@ -734,6 +847,8 @@ static void main_task(void *arg)
 	cfg_load();
 	if(cfg_get("global", "timing", val, sizeof(val)))
 		cfg_fast = (lower(val[0])=='f');
+	if(cfg_get("global", "cart_boot", val, sizeof(val)))
+		cfg_cart_boot = (val[0]=='1');
 	if(cfg_get("global", "log", val, sizeof(val)))
 		log_level = val[0]-'0';
 

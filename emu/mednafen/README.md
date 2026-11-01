@@ -50,8 +50,10 @@ patch -p1 -d mednafen-1.32.1 < patches/mednafen-1.32.1-saroo.patch
 | `--busy-us N` | Override the firmware's `BUSY_US` (test hook, see below) |
 | `--latency-ns N` | Delay from the FPGA IRQ to the MCU handler (default 2000) |
 | `--fwlog N` | Firmware `LOG()` level for its console (default 1) |
-| `--bios-jp F` / `--bios-us F` | BIOS images (defaults: `~/Documents/bios/sega_101.bin`, `mpr-17933.bin`). The region comes from the disc. |
+| `--bios-jp F` / `--bios-us F` | BIOS images (defaults: `~/Documents/bios/sega_101.bin`, `mpr-17933.bin`). The region comes from the disc unless `--region` is given. |
+| `--region R` | Console region (`jp`, `na`, `eu`, `kr`, `tw`, `as`, `br`, `la`); also hands the firmware that area code, as the menu's `MC_AREA` does, so the region-free IP patch runs. `MDFN_SS_CDB_AREA=0` turns the patch off (the BIOS then rejects foreign discs). |
 | `--cart auto\|none\|backup\|…` | Mednafen's `ss.cart` (default auto) |
+| `--cart-rom F` | ROM for `--cart ar4mp` (Mednafen's `ss.cart.satar4mp_path`), loaded at CS0 like a cartridge program |
 | `-v` | Mednafen's own messages |
 
 Output in `--out`:
@@ -210,3 +212,20 @@ GetStatus reads `0080` (BUSY) and the game carries on. With 0 it reads `0180`
 - CDDA goes through the I2S DMA model into the SCSP but hasn't been listened
   to or checked yet.
 - `ssrun` has no WAV output and no save states.
+
+## Real-drive disc loader (`firmware/saturn/cdboot.c`)
+
+The menu's loader for discs in the Saturn's own drive runs here as a test
+cartridge, against Mednafen's own CD block (`--backend stock`):
+
+```sh
+make -C ../../firmware/saturn/test
+./ssrun --backend stock --region na --cart ar4mp \
+	--cart-rom ../../firmware/saturn/test/cdboot_test.bin \
+	--cue "Game (Japan).cue" --out runs/cdboot --seconds 40 --shot 40
+```
+
+The cartridge authenticates the disc, reads the IP, rewrites its area for the
+console and calls the BIOS's `loadcd_boot`. If that fails it sends a Get
+Status command with CR2-CR4 = auth status, IP-read result and loadcd_boot's
+return code, so the last line of `cdb.log` gives the failure.

@@ -548,8 +548,8 @@ u32 conio_getc(void)
 		}else{
 			if(get_timer()>=pdat_wait){
 				pdat_wait  = get_timer() + MS2TICK(PAD_REPEAT_RATE);
-				/* The shoulder buttons act once per press, so they never repeat. */
-				return last_value & ~(SHOULDER_BITS<<16);
+				/* The shoulder buttons and Start act once per press, so they never repeat. */
+				return last_value & ~((SHOULDER_BITS|PAD_START)<<16);
 			}
 		}
 		break;
@@ -609,13 +609,16 @@ static void draw_footer(MENU_DESC *menu)
 	put_hline(206, 0, 319, UI_ACCENT);
 
 	if(menu->view!=4)
-		x = draw_hint(0, x, MENU_HINT_Y, menu->view==3? "open" : "play");
-	if(menu->view!=3 && menu->view!=4)
+		x = draw_hint(0, x, MENU_HINT_Y,
+			menu->view==3? "open" : menu->view==6? "select" : "play");
+	if(menu->view!=3 && menu->view!=4 && menu->view!=6)
 		x = draw_hint(2, x, MENU_HINT_Y, "fast");
-	if(menu->view!=3 && menu->view!=4)
+	if(menu->view!=3 && menu->view!=4 && menu->view!=6)
 		x = draw_hint(3, x, MENU_HINT_Y, "favorite");
-	if(menu->view==4 || menu->view==5)
-		draw_hint(1, x, MENU_HINT_Y, "bk");
+	if(menu->view!=4 && menu->view!=6)
+		x = draw_hint(9, x, MENU_HINT_Y, "menu");
+	if(menu->view==4 || menu->view==5 || menu->view==6)
+		draw_hint(1, x, MENU_HINT_Y, "back");
 	if(menu->pages[0]){
 		px = 312 - menu_string_width(menu->pages) - 20;
 		draw_icon(7, px, MENU_HINT_Y);
@@ -836,8 +839,9 @@ void draw_menu_frame(MENU_DESC *menu)
 	menu_draw_string(8, 16, STYLE(UI_TEXT,UI_PANEL), menu->title, 8, 311);
 	x = 312 - menu_string_width(menu->tab);
 	menu_draw_string(x, 16, STYLE(UI_TEXT,UI_PANEL), menu->tab, x, 311);
-	if(menu->view==4){
-		menu_draw_string(8, 36, STYLE(UI_TEXT,UI_BG), "LAST BOOT LOG", 8, 310);
+	if(menu->view==4 || menu->view==6){
+		menu_draw_string(8, 36, STYLE(UI_TEXT,UI_BG),
+			menu->view==4? "LAST BOOT LOG" : "BUILD INFORMATION", 8, 310);
 	}else{
 		/* Center the tab names, with the shoulder buttons on their outer ends. */
 		int span = -TAB_GAP;
@@ -869,6 +873,14 @@ void menu_status(MENU_DESC *menu, char *string)
 		put_box(0, MENU_HINT_Y, 319, MENU_HINT_Y+15, UI_BG);
 		menu_draw_string(mx, my, STYLE(UI_TEXT,UI_BG), string, 0, fbw-1);
 	}
+}
+
+
+/* One line in the middle of the screen, before the menu is up. */
+void conio_message(char *string)
+{
+	put_box(0, 104, 319, 119, UI_BG);
+	menu_draw_string(8, 104, STYLE(UI_TEXT,UI_BG), string, 0, fbw-1);
 }
 
 

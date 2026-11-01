@@ -118,7 +118,9 @@ f.r[0x14] = 0x8000 | 0x3000                # the menu sets SAROO_EN + 4 MB cart
 
 print("menu")
 ok, v = ss(MC_HELLO)
-check(ok and v == 0x100, "hello -> %#x" % v)
+check(ok and v == 0x101, "first hello -> %#x (cold boot)" % v)
+ok, v = ss(MC_HELLO)
+check(ok and v == 0x100, "second hello -> %#x (not cold)" % v)
 ok, n = ss(MC_LIST)
 names = [sdram(0x80010 + i * 128, 128).split(b"\0")[0].decode() for i in range(max(n, 0))]
 check(ok and names == ["Alpha", "Test Game"], "list sorted: %s" % names)
@@ -159,8 +161,9 @@ r = cdc("get_auth_status", [0xE100, 0, 0, 0])
 check(r[1] == 4, "auth status 4 (Saturn disc)")
 nlog = struct.unpack_from("<I", sdram(0xB0000, 4))[0]
 logged = [struct.unpack_from("<14H", sdram(0xB0010 + i * 28, 28)) for i in range(nlog)]
-check(any(e[0] == 0xE000 for e in logged) and logged[0][0] >> 8 == 0x00 and logged[0][9] > 1,
-      "boot log: %d entries, status polls folded (%d), auth logged" % (nlog, logged[0][9] if logged else 0))
+cmds = [e for e in logged if e[0] >> 8 != 0xFF]    # MCU events (ffxx) aside
+check(any(e[0] == 0xE000 for e in cmds) and cmds[0][0] >> 8 == 0x00 and cmds[0][9] > 1,
+      "boot log: %d entries, status polls folded (%d), auth logged" % (nlog, cmds[0][9] if cmds else 0))
 
 cdc("reset_selector", [0x48FC, 0, 0, 0])
 cdc("set_cdev", [0x3000, 0, 0, 0])

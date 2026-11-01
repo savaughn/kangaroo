@@ -32,7 +32,9 @@ typedef unsigned long long u64;
 #define CS0_DATA       0x1000
 #define CS0_RAM1M      0x2000
 #define CS0_RAM4M      0x3000
-#define SAROO_LED      0x0100
+#define SAROO_LED      0x0100   /* FPGA LED1: set = off (active low) */
+#define SAROO_LED0     0x0200   /* FPGA LED0: set = off (active low) */
+#define SAROO_LEDS     (SAROO_LED|SAROO_LED0)
 
 // SS_CMD
 #define SSCMD_PRINTF   0x0001
@@ -250,12 +252,25 @@ void scu_dmemcpy(void *dst, void *src, int size, int ch);
 int pad_read(void);
 
 int smpc_cmd(int cmd);
+int smpc_area(void);
+
+/* cdboot.c: the disc in the Saturn's own drive */
+void cdboot_drive_on(void);
+void cdboot_drive_off(void);
+int  cdboot_drive_status(void);
+int  cdboot_auth(void);
+int  cdboot_read_ip(void);
+int  cdboot_area_ok(u8 *ip, int area);
+int  cdboot_boot(int area);
+u16  led_bits(void);   /* SS_CTRL bits for the cart LEDs (menu.c) */
+#define CDBOOT_IP ((u8 *)0x06002000)
 
 /*****************************************************************************/
 
 
 void conio_init(void);
 int conio_put_char(int x, int y, int color, int ch);
+void conio_message(char *string);
 void conio_putc(int ch);
 u32 conio_getc(void);
 
@@ -403,7 +418,7 @@ typedef struct menu_desc_t {
 	char pages[16];
 	char items[MENU_ITEMS][96];
 	u8 marks[MENU_ITEMS];
-	int view; /* All, Favorites, Recent, Categories, or boot log. */
+	int view; /* All, Favorites, Recent, Categories, boot log, or build info. */
 	char *version;
 	int (*handle)(int index);
 }MENU_DESC;
