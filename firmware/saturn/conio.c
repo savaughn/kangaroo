@@ -23,6 +23,7 @@ static const unsigned int vga_pal[16] = {
 
 
 #include "font_latin.h"
+#include "button_icons.h"
 static const u8 *font_cjk = (u8*)0x02020000;
 
 static int pos_x, pos_y;
@@ -128,8 +129,10 @@ void vdp_init(void)
 	memset((void*)VDP2_VRAM, 0, 0x80000);
 
 	/* Set CRAM */
-	for (i = 0; i < 256; i++)
+	for (i = 0; i < 16; i++)
 		vdp2_cram[i] = vga_pal[i];
+	for (i = 1; i < 16; i++)
+		vdp2_cram[16+i] = icon_palette[i];
 
 	// Enable NBG0
 	BGON = 0x0001;
@@ -264,6 +267,7 @@ int fb_draw_font_buf(u8 *bmp, int x, int color, u8 *font_data, int lb, int rb)
 	int r, c, bx;
 	u8 fg = (color >> 4) & 0x0F;
 	u8 bg = (color >> 0) & 0x0F;
+	if(color&0x10000){ fg = (color>>8)&0xff; bg = color&0xff; }
 
 	int ft_adv = font_data[0];
 	int ft_bw = font_data[1]>>4;
@@ -549,6 +553,48 @@ u32 conio_getc(void)
 
 #define MENU_LB  8
 #define MENU_RB  311
+#define MENU_TEXT_RB 284
+#define STYLE(fg,bg) (0x10000 | ((fg)<<8) | (bg))
+#define UI_BG 17
+#define UI_PANEL 18
+#define UI_ROW 19
+#define UI_SELECT 20
+#define UI_TEXT 24
+#define UI_ACCENT 27
+#define MENU_ROW_Y 60
+#define MENU_HINT_Y 207
+int menu_draw_string(int x, int y, int color, char *str, int lb, int rb);
+
+static void draw_icon(int kind, int x, int y)
+{
+	for(int row=0; row<16; row++){
+		u8 *dst = fbptr + (y+row)*llen + x;
+		const u8 *src = button_icons[kind] + row*16;
+		for(int col=0; col<16; col++)
+			if(src[col]) dst[col] = 16+src[col];
+	}
+}
+
+static void draw_hint(int icon, int x, int y, char *label)
+{
+	draw_icon(icon, x, y);
+	menu_draw_string(x+17, y, STYLE(UI_TEXT,UI_BG), label, x+17, MENU_RB);
+}
+
+static void draw_footer(MENU_DESC *menu)
+{
+	put_box(0, 206, 319, 239, UI_BG);
+	put_hline(206, 0, 319, UI_ACCENT);
+	draw_icon(4, 8, MENU_HINT_Y);
+	draw_icon(5, 23, MENU_HINT_Y);
+	menu_draw_string(40, MENU_HINT_Y, STYLE(UI_TEXT,UI_BG),
+		menu->view==4? "page" : "tabs", 40, 73);
+	draw_hint(6, 78, MENU_HINT_Y, "nav");
+	if(menu->view!=4) draw_hint(0, 124, MENU_HINT_Y, menu->view==3? "open" : "play");
+	if(menu->view!=3 && menu->view!=4) draw_hint(2, 178, MENU_HINT_Y, "fast");
+	if(menu->view!=3 && menu->view!=4) draw_hint(3, 232, MENU_HINT_Y, "fav");
+	if(menu->view==4 || menu->view==5) draw_hint(1, 278, MENU_HINT_Y, "bk");
+}
 
 static int sel_oob;
 static int sel_state;
@@ -573,39 +619,35 @@ int menu_draw_string(int x, int y, int color, char *str, int lb, int rb)
 }
 
 
-static void draw_menu_item(int index, char *item, int select)
+static void draw_menu_item(int index, char *item, int select, int mark)
 {
-	int y = 24+index*16;
-	int color = text_color;
-
-	if(select){
-		color = 0x8f;
-	}
-	put_box(MENU_LB, y, MENU_RB, y+16-1, (color&0x0f));
-	menu_draw_string(MENU_LB, y, color, item, MENU_LB, MENU_RB);
+	int y = MENU_ROW_Y+index*16;
+	int bg = select? UI_SELECT : (index&1? UI_PANEL : UI_ROW);
+	put_box(MENU_LB, y, MENU_RB, y+15, bg);
+	if(select) put_box(MENU_LB, y, MENU_LB+2, y+15, UI_ACCENT);
+	menu_draw_string(MENU_LB+8, y, STYLE(UI_TEXT,bg), item, MENU_LB+8, MENU_TEXT_RB);
+	if(mark) menu_draw_string(293, y, STYLE(UI_ACCENT,bg), "*", 293, 310);
 }
 
 
 static int draw_menu_item_select(int index, char *item)
 {
 	int x;
-	int color = 0x8f;
+	int color = STYLE(UI_TEXT,UI_SELECT);
 	int i, adv;
 
-	//int y = 24+index*16;
-	//put_box(MENU_LB, y, MENU_RB, y+16-1, (color&0x0f));
-	memset(sel_pbuf, (color&0x0f), llen*16);
+	memset(sel_pbuf, UI_SELECT, llen*16);
 
-	x = MENU_LB-sel_offset;
+	x = MENU_LB+8-sel_offset;
 	i = 0;
 	while(sel_fdat[i]){
 		adv = (sel_fdat[i])[0];
-		if(x+adv>=MENU_LB){
-			fb_draw_font_buf(sel_pbuf, x, color, sel_fdat[i], MENU_LB, MENU_RB);
+		if(x+adv>=MENU_LB+8){
+			fb_draw_font_buf(sel_pbuf, x, color, sel_fdat[i], MENU_LB+8, MENU_TEXT_RB);
 		}
 		i += 1;
 		x += adv;
-		if(x>MENU_RB){
+		if(x>MENU_TEXT_RB){
 			return 1;
 		}
 	}
@@ -614,9 +656,9 @@ static int draw_menu_item_select(int index, char *item)
 }
 
 
-static void put_select_item(int index)
+static void put_select_item(MENU_DESC *menu)
 {
-	int i, y = 24+index*16;
+	int i, y = MENU_ROW_Y+menu->current*16;
 	u8 *dst = fbptr + y*llen + MENU_LB;
 	u8 *src = sel_pbuf+MENU_LB;
 
@@ -630,6 +672,9 @@ static void put_select_item(int index)
 		dst += llen;
 		src += llen;
 	}
+	put_box(MENU_LB, y, MENU_LB+2, y+15, UI_ACCENT);
+	if(menu->marks[menu->current])
+		menu_draw_string(293, y, STYLE(UI_ACCENT,UI_SELECT), "*", 293, 310);
 }
 
 
@@ -661,7 +706,7 @@ void menu_timer(MENU_DESC *menu)
 	}else if(sel_state==3){
 		if((TVSTAT&0x0008)==0)
 			return;
-		put_select_item(menu->current);
+		put_select_item(menu);
 		if(scroll_oob==0){
 			sel_state = 4;
 			int now = get_timer();
@@ -682,7 +727,7 @@ void menu_timer(MENU_DESC *menu)
 	}else if(sel_state==6){
 		if((TVSTAT&0x0008)==0)
 			return;
-		put_select_item(menu->current);
+		put_select_item(menu);
 		if(sel_offset==0){
 			sel_state = 0;
 		}else{
@@ -707,7 +752,7 @@ static void sel_init(MENU_DESC *menu)
 	}
 	sel_fdat[n] = NULL;
 
-	sel_oob = (w>(MENU_RB+1-MENU_LB))? 1: 0;
+	sel_oob = (w>(MENU_TEXT_RB+1-MENU_LB-8))? 1: 0;
 	sel_state = 0;
 	sel_cnt = 0;
 	sel_offset = 0;
@@ -721,16 +766,16 @@ void menu_update(MENU_DESC *menu, int new)
 	if(new>=0){
 		int old = menu->current;
 		menu->current = new;
-		draw_menu_item(old, menu->items[old], 0);
-		draw_menu_item(new, menu->items[new], 1);
+		draw_menu_item(old, menu->items[old], 0, menu->marks[old]);
+		draw_menu_item(new, menu->items[new], 1, menu->marks[new]);
 	}else{
 		for(i=0; i<menu->num; i++){
 			select = (i==menu->current)? 1: 0;
-			draw_menu_item(i, menu->items[i], select);
+			draw_menu_item(i, menu->items[i], select, menu->marks[i]);
 		}
 	}
 
-	menu_status(menu, NULL);
+	draw_footer(menu);
 
 	sel_init(menu);
 }
@@ -738,27 +783,32 @@ void menu_update(MENU_DESC *menu, int new)
 
 void draw_menu_frame(MENU_DESC *menu)
 {
-	memset(fbptr, 0, fbh*llen);
-	menu_draw_string(16, 6, text_color, menu->title, 0, fbw-1);
-
-	put_hline( 22, 0, fbw-1, 0x0f);
-	put_hline(217, 0, fbw-1, 0x0f);
+	static char *tabs[4] = { "ALL", "FAV", "RECENT", "CATEGORIES" };
+	static int tx[4] = { 8, 58, 111, 186 };
+	memset(fbptr, UI_BG, fbh*llen);
+	put_box(0, 12, 319, 32, UI_PANEL);
+	menu_draw_string(8, 16, STYLE(UI_TEXT,UI_PANEL), menu->title, 8, 311);
+	for(int i=0; i<4 && menu->view!=4; i++){
+		int active = menu->view==i || (menu->view==5 && i==3);
+		menu_draw_string(tx[i], 36, STYLE(active? UI_TEXT : 22,UI_BG), tabs[i], tx[i], 310);
+		if(active) put_hline(54, tx[i], tx[i]+(i==3? 78 : i==2? 52 : 34), UI_ACCENT);
+	}
+	if(menu->view==4)
+		menu_draw_string(8, 36, STYLE(UI_TEXT,UI_BG), "LAST BOOT LOG", 8, 310);
+	put_hline(57, 0, 319, UI_PANEL);
 
 	menu_update(menu, -1);
-	if(menu->version){
-		menu_status(menu, menu->version);
-	}
 }
 
 
 void menu_status(MENU_DESC *menu, char *string)
 {
-	int mx = 16;
-	int my = 240-16-5;
-
-	put_box(mx, my, mx+36*8-1, my+16-1, 0);
+	int mx = 8;
+	int my = MENU_HINT_Y;
+	draw_footer(menu);
 	if(string){
-		menu_draw_string(mx, my, text_color, string, 0, fbw-1);
+		put_box(0, MENU_HINT_Y, 319, MENU_HINT_Y+15, UI_BG);
+		menu_draw_string(mx, my, STYLE(UI_TEXT,UI_BG), string, 0, fbw-1);
 	}
 }
 

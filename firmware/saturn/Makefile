@@ -31,6 +31,8 @@ ssfirm.bin: ssfirm.elf font_cjk.bin
 obj/%.o: %.c main.h
 	$(CC) -c $< -o $@ $(CFLAGS)
 
+obj/conio.o: button_icons.h
+
 obj/%.o: %.S
 	$(CC) -c $< -o $@
 

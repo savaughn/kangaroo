@@ -69,9 +69,10 @@ SD-card save files are not used.
 
 The menu reads `/SAROO/ISO` in SAROO's layouts: `<Game>/x.cue`, a loose
 `x.iso` or `x.cue`, and `<Category>/<Game>/x.cue`. Entries are shown as
-"Category / Game" and sorted A–Z. A folder with several images (one per
-disc, or patched copies) lists each under its file name. `.cue` is preferred
-over `.iso` when a folder has both.
+"Category / Game" in All and sorted A–Z. The Categories tab uses the folder
+names under `/SAROO/ISO`; games without a category folder appear as Unfiled.
+A folder with several images (one per disc, or patched copies) lists each
+under its file name. `.cue` is preferred over `.iso` when a folder has both.
 
 Folder names that end in a dot (`NiGHTS into Dreams...`) can't be opened:
 FatFS drops trailing dots from paths. Rename those two folders.
@@ -94,13 +95,32 @@ timing = fast
 
 ## Menu
 
+The 320×240 screen keeps the title 16 pixels below the top edge and the
+single row of controller hints 17 pixels above the bottom edge. Nine games
+fit between the collection tabs and the footer. The hint labels are short:
+**tabs/page**, **nav**, **play/open**, **fast**, **fav**, and **bk**. They change
+with the current screen, so the category picker shows **open** and the boot
+log shows **page** and **bk**.
+
 | Button | Action |
 |---|---|
 | A / Start | boot with the configured timing |
 | C | boot with fast loading (no seek or sector timing) |
-| Left / Right, L / R | page |
+| X | add or remove the selected game from Favorites |
+| L / R | switch All, Favorites, Recent, Categories |
+| Left / Right | page within the current list |
+| Up / Down | move through the list |
+| B | return from a category or the boot log |
 
-The last two entries are **Boot the CD in the drive** (the FPGA hands the
+Favorites and the last 16 launched games persist in
+`/SAROO/menu_collections.dat`, keyed by image path so adding a game does not
+move existing favorites. Categories follow the SD card's category folders;
+there is no automatic genre classification. The menu uses 16×16 controller
+icons from ElvGames' *Controller Buttons 16x16 Pixelart* pack. Its missing C
+button and Saturn L/R labels were drawn to match the supplied sprites.
+Credit: ElvGames.
+
+The last two entries in All are **Boot the CD in the drive** (the FPGA hands the
 bus back to the real CD block, then the console resets) and **Last boot
 log**. The log lists the CD-block commands since the last boot (CR1–CR4,
 then the response, and the HIRQ bits raised), with repeated status polls

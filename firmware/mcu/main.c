@@ -202,6 +202,103 @@ void header_restore_hint(u32 fad)
 static int ngames;
 static char rom_path[PATH_LEN];
 static char image_path[PATH_LEN];
+static char *game_path(int i);
+static u8 *menu_meta = (u8 *)LIST_META_ADDR;
+
+static int recent_at(int n)
+{
+	return menu_meta[513+n*2] | (menu_meta[514+n*2]<<8);
+}
+
+static void recent_set(int n, int idx)
+{
+	menu_meta[513+n*2] = idx;
+	menu_meta[514+n*2] = idx>>8;
+}
+
+static int game_by_path(const char *path)
+{
+	for(int i=0; i<ngames; i++)
+		if(strcmp(game_path(i), path)==0) return i;
+	return -1;
+}
+
+/* Fixed-size path records keep parsing independent of FatFS string options. */
+static int collections_save(void)
+{
+	FIL fp;
+	UINT n;
+	u8 head[8] = { 'S', 'M', '0', '1', 0, 0, 0, 0 };
+	char path[PATH_LEN];
+	int favorites = 0;
+	for(int i=0; i<ngames; i++) if(menu_meta[i]) favorites++;
+	head[4] = favorites; head[5] = favorites>>8;
+	head[6] = menu_meta[512];
+	fs_lock();
+	if(f_open(&fp, "/SAROO/menu_collections.dat", FA_WRITE|FA_CREATE_ALWAYS)!=FR_OK){
+		fs_unlock();
+		return -1;
+	}
+	int ok = f_write(&fp, head, sizeof(head), &n)==FR_OK && n==sizeof(head);
+	for(int i=0; ok && i<ngames; i++) if(menu_meta[i]){
+		memset(path, 0, sizeof(path));
+		strcpy(path, game_path(i));
+		ok = f_write(&fp, path, sizeof(path), &n)==FR_OK && n==sizeof(path);
+	}
+	for(int i=0; ok && i<menu_meta[512]; i++){
+		memset(path, 0, sizeof(path));
+		strcpy(path, game_path(recent_at(i)));
+		ok = f_write(&fp, path, sizeof(path), &n)==FR_OK && n==sizeof(path);
+	}
+	if(f_close(&fp)!=FR_OK) ok = 0;
+	fs_unlock();
+	return ok? 0 : -1;
+}
+
+static void collections_load(void)
+{
+	FIL fp;
+	UINT n;
+	u8 head[8];
+	char path[PATH_LEN];
+	memset(menu_meta, 0, 513+RECENT_MAX*2);
+	fs_lock();
+	if(f_open(&fp, "/SAROO/menu_collections.dat", FA_READ)==FR_OK){
+		if(f_read(&fp, head, sizeof(head), &n)==FR_OK && n==sizeof(head) &&
+		   head[0]=='S' && head[1]=='M' && head[2]=='0' && head[3]=='1'){
+			int nf = head[4] | (head[5]<<8);
+			int nr = head[6];
+			if(nf<=LIST_MAX && nr<=RECENT_MAX){
+				for(int i=0; i<nf; i++){
+					if(f_read(&fp, path, sizeof(path), &n)!=FR_OK || n!=sizeof(path)) break;
+					path[PATH_LEN-1] = 0;
+					int idx = game_by_path(path);
+					if(idx>=0) menu_meta[idx] = 1;
+				}
+				for(int i=0; i<nr; i++){
+					if(f_read(&fp, path, sizeof(path), &n)!=FR_OK || n!=sizeof(path)) break;
+					path[PATH_LEN-1] = 0;
+					int idx = game_by_path(path);
+					if(idx>=0) recent_set(menu_meta[512]++, idx);
+				}
+			}
+		}
+		f_close(&fp);
+	}
+	fs_unlock();
+}
+
+static void recent_add(int idx)
+{
+	int n = menu_meta[512];
+	int old = -1;
+	for(int i=0; i<n; i++) if(recent_at(i)==idx){ old = i; break; }
+	if(old<0 && n<RECENT_MAX) n++;
+	for(int i=(old<0? n-1 : old); i>0; i--) recent_set(i, recent_at(i-1));
+	recent_set(0, idx);
+	menu_meta[512] = n;
+	collections_save();
+}
 
 static char *game_path(int i)
 {
@@ -378,6 +475,7 @@ static int scan_games(void)
 		for(int j=i; j>0 && name_cmp(game_name(j-1), game_name(j))>0; j--)
 			swap_games(j-1, j);
 	}
+	collections_load();
 
 	volatile u8 *c = (volatile u8 *)LIST_ADDR;
 	c[0] = ngames; c[1] = ngames>>8; c[2] = 0; c[3] = 0;
@@ -431,6 +529,7 @@ static int mount_game(int arg)
 	drive_disc_changed();
 	cdb_report_disc_change();
 	printk("menu: mounted %s (%s, cart %04x)\n", game_path(idx), fast? "fast" : "real timing", cart);
+	recent_add(idx);
 	return cart;
 }
 
@@ -511,6 +610,16 @@ static void svc_thread(void *arg)
 			break;
 		case MC_MOUNT:
 			r = mount_game(a);
+			break;
+		case MC_FAVORITE:
+			if(a<0 || a>=ngames) r = -1;
+			else {
+				menu_meta[a] ^= 1;
+				if(collections_save()<0){
+					menu_meta[a] ^= 1;
+					r = -1;
+				}else r = menu_meta[a];
+			}
 			break;
 		case MC_BOOT:
 			r = boot(a);

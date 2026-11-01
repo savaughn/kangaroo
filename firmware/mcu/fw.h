@@ -68,6 +68,9 @@
 
 #define LIST_MAX      512
 #define LIST_NAME     128    /* bytes per entry in LIST_ADDR, NUL terminated */
+#define LIST_META_ADDR (LIST_ADDR + 0x11000) /* favorites, then recent indices */
+#define MC_FAVORITE   0x0106
+#define RECENT_MAX    16
 #define PATH_LEN      256
 
 /******************************************************************************/
