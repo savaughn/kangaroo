@@ -1,0 +1,39 @@
+diff --git a/Firm_MCU/Main/main.c b/Firm_MCU/Main/main.c
+index 7d8446a..56ca944 100644
+--- a/Firm_MCU/Main/main.c
++++ b/Firm_MCU/Main/main.c
+@@ -137,7 +137,7 @@ void    *osRtxMemoryAlloc(void *mem, uint32_t size, uint32_t type);
+ uint32_t osRtxMemoryFree (void *mem, void *block);
+ 
+ 
+-void *malloc(uint32_t size)
++void *malloc(size_t size)
+ {
+ 	void *p = osRtxMemoryAlloc(osRtxInfo.mem.common, size, 0);
+ 	//printk("malloc: %08x  %d\n", p, size);
+diff --git a/Firm_MCU/inc/main.h b/Firm_MCU/inc/main.h
+index d6a397f..013b8cb 100644
+--- a/Firm_MCU/inc/main.h
++++ b/Firm_MCU/inc/main.h
+@@ -18,7 +18,12 @@ typedef long long s64;
+ 
+ 
+ #define in_isr()        __get_IPSR()
++#if defined(__CC_ARM)
+ #define disable_irq()   __disable_irq()
++#else
++/* armcc's __disable_irq() returns the previous PRIMASK; CMSIS-GCC's does not. */
++#define disable_irq()   ({ uint32_t _pm = __get_PRIMASK(); __disable_irq(); _pm; })
++#endif
+ #define restore_irq(pm) __set_PRIMASK(pm)
+ 
+ #define NOTHING()    __asm volatile("")
+@@ -29,7 +34,7 @@ extern int do_firm_update;
+ 
+ u32 get_build_date(void);
+ 
+-void *malloc(uint32_t size);
++void *malloc(size_t size);
+ void free(void *p);
+ void memcpy32(void *dst, void *src, int len);
+ int mem_test(u32 addr, int size);
