@@ -2,6 +2,8 @@
 
 Now that I have fully embraced the era of AI slop-fest, I present to you, reader, a patch-free firmware for the [SAROO](https://github.com/tpunix/SAROO) Saturn flash cartridge. Kangaroo works by making the cartridge's emulated CD block behave like a real Saturn drive — true seek times, BUSY windows, sector-rate streaming, 4.45 s authentication — so games boot through the stock BIOS with no patches.
 
+<img width="960" height="720" alt="image-1793516716156" src="https://github.com/user-attachments/assets/267310d9-5e61-4f94-bbd6-0cc1a80a7a33" />
+
 ## What's in here
 
 | Path | What it is |
