@@ -525,7 +525,7 @@ module SSMaster(
 	always @(negedge NRESET or posedge mclk)
 	begin
 		if(NRESET==0)
-			ss_reg_ctrl <= 16'h0100;
+			ss_reg_ctrl <= 16'h0300;   /* both LEDs off until the firmware sets them */
 		else if(ss_wr_start==1 && ss_reg_cs==1 && SS_ADDR[5:2]==4'b00_01)
 			ss_reg_ctrl <= SS_DATA;
 	end

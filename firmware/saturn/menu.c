@@ -752,8 +752,10 @@ int _main(void)
 	*(u8 *)(0x25b00237) = 0xc0;
 	*(u16 *)(0x25b00400) = 0x020f;
 
-	/* The Saturn's own CD block answers until the disc check is done. */
-	SS_CTRL = CS0_RAM4M;
+	/* The Saturn's own CD block answers until the disc check is done. The
+	 * LED bits are kept as they are: leds_sync() sets them once the MCU's
+	 * state is known, so this write does not flash them on. */
+	SS_CTRL = CS0_RAM4M | (SS_CTRL & SAROO_LEDS);
 
 	/* A game booted through the cartridge comes first, before any screen
 	 * work: the BIOS's state is what the game's boot expects. */
