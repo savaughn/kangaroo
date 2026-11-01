@@ -48,7 +48,7 @@ def main():
     hooks = (
         (0x0602d1a0, 0x060ac8d4, '_movie_open'),
         (0x0602d2d8, 0x060ac0d6, '_movie_start'),
-        (0x0602d2e8, 0x060ac498, '_movie_complete'),
+        (0x0602d2f0, 0x060ac3ea, '_movie_status'),
         (0x0602d2fc, 0x060abb84, '_movie_destroy'),
     )
     manifest = '\n'.join([

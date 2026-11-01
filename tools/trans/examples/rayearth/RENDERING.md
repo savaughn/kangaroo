@@ -67,6 +67,18 @@ uses a separate VDP2 NBG0 **256-color bitmap** in VRAM B1 at
 and index 2 is the black shadow. The text starts at screen position
 `(56, 190)`; a second line starts 16 pixels lower.
 
+The palette format changes between playbacks: the initial opening uses
+RAMCTL color mode 2 (RGB888, two words per color), while title-screen
+replays use mode 0 (RGB555, one word per color). The drawer reads RAMCTL
+and writes white and black in the current format each time a subtitle is
+displayed, without changing the game's global color mode. Writing RGB888
+values during an RGB555 replay caused black text with a red shadow.
+`python3 tests/translation/test_overlay.py` checks mode changes across
+replays, including mode 1's RGB555 format, and same-line palette recovery.
+The mode selection is documented in Sega's
+[VDP2 manual](https://www.infochunk.com/saturn/segahtml_en/hard/vdp2/hon/p15_20.htm).
+The user confirmed the replay color fix on a physical Saturn on 2026-11-01.
+
 The runtime sets NBG0 priority to 7 and VDP1 sprite priorities to 6, so
 VDP2 composites the letters in front of the movie. Rayearth leaves VRAM B
 unsplit (`RAMCTL=0x2000`), so its B0 cycle table controls access to the B1

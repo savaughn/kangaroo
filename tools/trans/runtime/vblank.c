@@ -81,9 +81,6 @@ void overlay_prepare(void)
 	if(initialized || !overlay_enable) return;
 	volatile unsigned char *vram=(volatile unsigned char *)0x25e60000u;
 	for(unsigned i=0; i<0x20000; i++) vram[i]=0;
-	volatile unsigned short *cram=(volatile unsigned short *)0x25f00000u;
-	cram[2]=0x80ff; cram[3]=0xffff;
-	cram[4]=0x8000; cram[5]=0x0000;
 	initialized=1;
 }
 
@@ -105,6 +102,20 @@ void overlay_frame(u32 id, u32 frame)
 	/* Prototype: NBG0 256-color bitmap in VRAM B1, with index zero
 	 * transparent. The pack enables this only for Rayearth's movie cue. */
 	overlay_prepare();
+	/* CRAM is shared with the game. Rayearth's first opening uses mode 2
+	 * (two words per RGB888 color), but title-screen replays use mode 0
+	 * (one RGB555 word). RAMCTL is readable; follow its current format
+	 * without changing the game's global palette mode. Restore the colors
+	 * even when the subtitle is unchanged. */
+	volatile unsigned short *cram=(volatile unsigned short *)0x25f00000u;
+	if((*reg(0x0e) & 0x3000)==0x2000){
+		cram[2]=0x80ff; cram[3]=0xffff;
+		cram[4]=0x8000; cram[5]=0x0000;
+	}else{
+		/* Modes 0 and 1 both use RGB555 palette entries. */
+		cram[1]=0xffff;
+		cram[2]=0x8000;
+	}
 	if(line!=last){
 		volatile unsigned char *vram=(volatile unsigned char *)0x25e60000u;
 		for(unsigned y=188; y<232; y++)

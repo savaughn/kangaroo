@@ -8,6 +8,7 @@ extern void overlay_frame(u32 id, u32 frame);
 static int opening;
 static int playing;
 static u32 start_frame;
+static u32 last_draw_frame;
 
 /* Incremented by the game's existing CPK_VblIn, in Saturn work RAM. */
 static u32 movie_clock(void)
@@ -34,13 +35,21 @@ void movie_start(void *handle)
 {
 	((void (*)(void *))0x060ac0d6u)(handle);
 	start_frame=movie_clock();
+	last_draw_frame=~0u;
 	playing=opening;
 }
 
-void movie_complete(void *handle)
+u32 movie_status(void *handle)
 {
-	((void (*)(void *))0x060ac498u)(handle);
-	if(playing) overlay_frame(1, movie_clock()-start_frame);
+	u32 status=((u32 (*)(void *))0x060ac3eau)(handle);
+	if(playing){
+		u32 frame=movie_clock()-start_frame;
+		if(frame!=last_draw_frame){
+			last_draw_frame=frame;
+			overlay_frame(1, frame);
+		}
+	}
+	return status;
 }
 
 void movie_destroy(void *handle)

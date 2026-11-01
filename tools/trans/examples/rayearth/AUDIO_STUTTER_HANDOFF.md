@@ -299,5 +299,72 @@ the control SHA. The MCU app was verified unchanged.
   implicated even without cue target reads. Relocation/cache/bus behavior
   deserves priority; a cue mailbox protocol alone is not the fix.
 
-Await the physical Saturn result before selecting between those changes.
-Full subtitles with clean hardware audio remain the completion criterion.
+The user reported that this matched read-control **also stutters**. Target
+cue reads are therefore unnecessary for the failure. The C tick/code-fetch
+or pointer-variable path is still implicated.
+
+## Full movie-loop pack, pending hardware audio result
+
+`movie-runtime/build.py` now builds a full subtitle pack without an added
+VBlank handler or MCU CUES polling. It patches four verified call-target
+literals in the JP `GS-9018 V1.007` first read: movie name lookup, start,
+status check, and destroy. `GAME_00.CPK` selects cue 1, and the game's own
+`CPK_VblIn` counter at `0x060bc9f8` supplies frame time. Other movie IDs
+still call the original routines. The pack calls the original routine at
+each hooked point and draws from the game's main movie loop.
+
+The first implementation drew immediately after `CPK_CompleteDisp`; that
+stalled the movie in the frame-ready wait. Moving the draw to the status
+check after that wait fixed the emulator stall. The current pack at
+`/tmp/saroo-rayearth/movie-runtime/rayearth-movie.eng` has SHA-256
+`ea7121e3eff03496e1eb654f4b859777735f0994168f4a7fe60f83644520de82`.
+It passed `trans check`, applied all four checked patches in Mednafen,
+displayed English lines over advancing video at 20, 45, 75 and 105 s,
+and reached the title screen by 120 s. The final build draws at most once
+per game VBlank frame. Its 120-second repeat with realistic timing also
+showed captions over advancing video at all four sampled points and reached
+the title screen. The emulator does not prove clean audio on Saturn hardware.
+
+On the next SD mount, the active pack had changed back to the older
+`rayearth-clean-tick.eng` (SHA prefix `393354973d61`), and `mcuapp.bin`
+had changed to a 52,240-byte build (SHA prefix `5458797837a4`). The
+installation assertion stopped before writing anything. The user then
+approved installing the movie-loop pack with this newer firmware. The active
+`.eng` was installed and read back at SHA prefix `ea7121e3eff0`; the previous
+active pack was preserved beside it as `.eng.before-movie-loop`. The MCU app
+was rechecked unchanged at SHA prefix `5458797837a4`.
+
+**Physical Saturn result:** The user tested the installed movie-loop pack
+and reported that it is working, in response to the explicit request to
+verify both rendered subtitles and audio without stutter. This confirms the
+objective for this JP SD-image revision on the 52,240-byte MCU build. The
+subtitle script wording and timings remain draft editorial content.
+
+## Replay subtitle color correction
+
+Hardware testing found that title-screen replays changed white subtitles
+to black with gray shadows. Restoring the original RGB888 palette words
+on every draw was insufficient: the next hardware result was black text
+with a red shadow. The 180-second emulator replay reproduced this with
+`movie-palette-fix/rayearth-movie.eng`; RAMCTL was `0000` during replay,
+instead of the first opening's `2000`. The renderer was writing two-word
+RGB888 colors into a one-word RGB555 palette.
+
+The renderer now reads RAMCTL and writes entries 1 and 2 using the active
+color format, preserving the game's global mode. The regression test at
+`tests/translation/test_overlay.py` fails against the previous code and
+passes with mode-aware writes, including repeated playback and palette
+replacement while the same line remains visible. The rebuilt pack is
+`/tmp/saroo-rayearth/movie-palette-mode-fix/rayearth-movie.eng`, SHA-256
+`58d6ed2b5a2a54451f87571c2b99dde87b237ce1c823ad3e3963cb36fa3e67b8`.
+It passes `trans check`. A 290-second emulator run with realistic timing
+shows white text and black shadows on the first, second, and third opening
+playbacks (screenshots at 25, 175, and 285 seconds in
+`/tmp/saroo-rayearth/replay-palette-after/`). The second-playback screenshot
+matches the scene that reproduced the old failure.
+
+The corrected pack was installed on the SD card and read back with the SHA-256
+above. The previous pack was preserved as
+`.eng.before-palette-mode-fix-a456e9bb7229`; MCU firmware was unchanged,
+and the card was safely ejected. On 2026-11-01, the user confirmed the
+replay subtitle color bug is fixed on the physical Saturn.
