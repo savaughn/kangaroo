@@ -88,7 +88,7 @@ python3 batch.py sample50.txt --out runs/sample50 --short-logs [--only NAME]
 
 Runs every game in the list (Redump zip names, `#` comments, extra ssrun
 options after ` :: `, where `press+S` moves the Start presses S s later on
-both sides) on both backends for 90 s, with Start pressed at
+both sides and `every=S` takes screenshots every S s instead of 3) on both backends for 90 s, with Start pressed at
 20/35/50/65/80 s. It unzips each into `~/saturn-scratch`, and deletes the
 copy afterwards if it made it. Writes `runs/sample50/<game>/` (screenshots,
 `shots.png`, trimmed logs, `diff.txt`), `results.json` and `summary.md`.

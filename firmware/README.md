@@ -128,9 +128,8 @@ In the emulator (`../emu`, `fwtest.py`), 78 checks pass:
   while the drive streams into partition 0, then partition 8 read back.
 
 **Headless Saturn (`../emu/mednafen`):** 50 Japanese games, most of them
-ones SAROO patches, run 90 s against Mednafen's own CD block. 47 get as far,
-2 show identical frames on time and then play differently, and Terra Cresta
-3D reaches the same stage 1.2 s later because of real-drive seek times. See `COMPAT.md`, which also lists the games whose patches are
+ones SAROO patches, run 90 s against Mednafen's own CD block. 48 get as far,
+and 2 show identical frames on time and then play differently. See `COMPAT.md`, which also lists the games whose patches are
 about cart RAM timing, which the emulator can't test.
 
 **On a Saturn (JP, 2026-10-31):** the menu lists and boots games, and

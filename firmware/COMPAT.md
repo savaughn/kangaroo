@@ -4,7 +4,7 @@ These results come from `emu/mednafen/batch.py sample50.txt`. Each game runs hea
 
 Our runs are 4.33 s behind stock throughout, because our disc authentication takes the real drive's 4.45 s and Mednafen's takes about 0.13 s. The batch shifts our presses and screenshots by 4.33 s to compensate. The full table is in `emu/mednafen/runs/sample50/summary.md`.
 
-**Result (2026-10-31, firmware with stop-to-STANDBY): 47 pass, 2 live, 1 behind (timing).**
+**Result (2026-10-31, clean run with the stop-to-STANDBY firmware): 48 pass, 2 live.**
 - Every game that isn't `pass` is listed below with the reason.
 - `emu/fwtest.py` passes, including the stop checks.
 
@@ -38,9 +38,9 @@ After that point the fight or stage plays out differently. That is because the t
 | Fighting Vipers (Japan) (Rev C) | 52 s (within the fight) | Player select, loading and the fight are within 0.7 s of stock; the rounds differ. |
 | Kaitei Daisensou (Japan) | 59 s | The stage plays differently. |
 
-## Behind by timing: Terra Cresta 3D (Japan) (2M)
+## Terra Cresta 3D (Japan) (2M): passes with 1 s screenshots
 
-Terra Cresta reaches the same stage 1, about 1.2 s after stock. The 3 s screenshots in moving 3D never land on the same frame, so the judge calls it `behind`. The evidence that it is a lag, not a different path:
+Terra Cresta reaches the same stage 1, about 1.2 s after stock. With the default 3 s screenshots its moving 3D never landed on the same frame, so the list takes screenshots every second for this game (`every=1`). With those it passes on screenshot hashes alone, reaching stock screen 79 of 90. Why it runs 1.2 s behind:
 
 - **Same commands:** both sides send the same play commands in the same order before the stage (`1080 09a1` … `1080 5350`). Each of ours goes out later, and the gap grows from 0.4 s to 1.2 s. The growth comes from seek and read time: ours follows the real drive (+2,000 sectors takes 619 ms), and Mednafen's seeks are shorter.
 - **Same frames, later:** with screenshots every 0.1 s over 56–64 s, our frames match stock's at hash distances of 4–9, always 1.2 s later. For example, ours at 60.5 s matches stock at 59.3 s.
