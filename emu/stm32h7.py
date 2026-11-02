@@ -62,6 +62,10 @@ class Machine:
         self.image = open(app_image, "rb").read()
         uc.mem_write(0, self.image)
         self.sd = bytearray(open(sd_image, "rb").read())
+        # Power-cut model: sectors written so far; with sd_cut = N the Nth sector write and
+        # every later one are dropped (the card keeps what it had after N-1 sectors).
+        self.sd_nwr = 0
+        self.sd_cut = None
 
         self.trace = [] if trace else None
         self.console = bytearray()
@@ -690,7 +694,12 @@ class Machine:
             n = self.regs.get(0x52007028, 512)
             src = self.regs.get(0x52007058, 0)
             off = arg * 512
-            self.sd[off:off + n] = self.uc.mem_read(src, n)
+            data = bytes(self.uc.mem_read(src, n))
+            for i in range(0, n, 512):
+                self.sd_nwr += 1
+                if self.sd_cut is not None and self.sd_nwr >= self.sd_cut:
+                    break
+                self.sd[off + i:off + i + 512] = data[i:i + 512]
             self._t("SDWR", arg, n, src)
             resp[0] = 0x900
         else:
@@ -743,6 +752,13 @@ class Fpga:
         self.fifo = []          # FIFO words, in either direction
         self.fifo_rcnt = 0      # Saturn reads since the MCU last reset it
         self.overflow = 0
+        # Backup cart registers (SSMaster.v): 0x30 bit 0 is set by every stored Saturn write to
+        # the CS1 window and cleared by an MCU write with bit 0 = 1; 0x32 counts those writes.
+        # MCU writes to the card don't set either. The stock bitstream reads 0xffff there.
+        self.bk_present = True
+        self.bk_dirty = False
+        self.bk_cnt = 0
+        self.bk_writes = 0      # MCU writes to 0x30
 
     @property
     def put_mode(self):
@@ -780,6 +796,12 @@ class Fpga:
             return self.hirq
         if off == 0x2A:
             return self.hmsk
+        if off in (0x30, 0x32) and not self.bk_present:
+            return 0xFFFF
+        if off == 0x30:
+            return int(self.bk_dirty)
+        if off == 0x32:
+            return self.bk_cnt
         return self.r.get(off, 0)
 
     def write(self, off, size, v):
@@ -810,6 +832,12 @@ class Fpga:
             self.hmsk = v
         elif off == 0x2C:
             self.hirq &= ~v
+        elif off == 0x30:
+            self.bk_writes += 1
+            if v & 1:
+                self.bk_dirty = False
+        elif off == 0x32:
+            pass
         else:
             self.r[off] = v
         self.update_irq()
@@ -865,6 +893,12 @@ class Fpga:
             if before == 1023:
                 self.stat |= 4
                 self.update_irq()
+
+    def saturn_bk_write(self, k, byte):
+        """The Saturn stores a byte in the backup window: card byte k is SDRAM 0x100000 + 2k + 1."""
+        self.m.uc.mem_write(0x61100000 + 2 * k + 1, bytes([byte]))
+        self.bk_dirty = True
+        self.bk_cnt = (self.bk_cnt + 1) & 0xFFFF
 
     def saturn_ss_cmd(self, cmd, arg=0):
         self.ss_arg = arg

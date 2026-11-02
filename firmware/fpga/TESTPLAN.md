@@ -155,16 +155,49 @@ The stale-cache bug fixed in `cacheblk.v` (DESIGN.md section 1) is the
 suspected cause. Pass: zero failures. For comparison, a run on stock
 should show the reported failures.
 
-### 6. Backup RAM cart (SAVES.md step 2; needs the MCU step 3 and a menu that sets `SS_CTRL` bit 14)
+### 6. Backup RAM cart (SAVES.md steps 2 and 3)
 
-Not runnable until the MCU/menu enable the window (the FPGA timing and
-late-read issues in SAVES.md are fixed in simulation and Quartus). CS1
-timing on the real A-bus is unmeasured. Then:
+The window, the MCU's load and flush, and the menu bit are written; none of it
+has run on a console. CS1 timing on the real A-bus is unmeasured. Needs the new
+bitstream, the new `mcuapp.bin` and `ssfirm.bin`, and `backup = cart` for the
+test game in `/SAROO/saroocfg.txt` (use a game with no `cart =` line). Read
+the UART log (`log = 1`) for the lines quoted below.
 
-- Saturn Memory Manager (BIOS, no game) lists Cartridge Memory.
-- A blank card (SDRAM region zero) shows "Cartridge RAM backup not prepared".
-- Clear (Format) in Cartridge Memory succeeds and leaves "Memory available"
-  at about 8071 blocks.
-- Copy a save to the cart, press Reset: the save is still listed.
-- Read FPGA `0x30`/`0x32`: bit 0 set and the counter moved after the copy.
-- A game with `cart = 1m`/`4m` shows no Cartridge Memory (exclusive modes).
+Detection and the mode switch:
+
+- `backup = cart` on the **stock** bitstream: UART says "backup: off (old FPGA)"
+  and the game gets the 4 MB cart as before.
+- With the new bitstream, the game's mount says "backup: /SAROO/BACKUP/<id>:
+  0 saves" and the game gets no 4 MB cart. Boot it by the usual path and with
+  `cart_boot = 1`: the menu must set `SS_CTRL` bit 14 in both.
+- A game with `cart = 1m`/`4m` and `backup = cart` shows no Cartridge Memory
+  and logs "backup: off (cart mode set)"; one with neither setting is unchanged.
+
+The card as the BIOS sees it (Memory Manager, from the CD player screen):
+
+- Cartridge Memory is listed, formatted, "Memory available" 8071 (the BIOS counts
+  the largest save that would still fit, list overhead included: SAVES.md).
+- The saves in `/SAROO/BACKUP/<id>/` are listed with their names and sizes. Put
+  `.BUP` files there from a PC tool, and from an earlier session's flush.
+- Copy an internal save to the cartridge; wait one second without a game
+  running: UART "backup: wrote NAME", and `NAME.BUP` is on the SD card.
+- Remove a save from the cartridge, then press Reset: `NAME.bak` exists,
+  `NAME.BUP` does not.
+- Read FPGA `0x30`/`0x32`: bit 0 set and the counter moved after a copy.
+
+A game that saves:
+
+- Save, press Reset (not power off): the save is on the SD card, the next boot
+  of the game finds it. Then power off at once after a save (a few hundred ms)
+  and see whether the save is lost: expected, documented.
+- Save while the game streams data (FMV, a level load): the flush waits until
+  the stream ends; no disc read errors, no audio glitch around the flush.
+- A `.BUP` copied from the SD card to a PC save tool reads and matches the
+  Memory Manager's name, comment and size.
+
+Power loss during a flush (the part the emulator can only model by sector):
+
+- Pull the card or the power with the UART showing "backup: wrote" in progress
+  several times; each remount must show either the old or the new save, never
+  neither. A leftover `FLUSH.JNL` is cleared by the next mount ("backup:
+  recovered NAME").

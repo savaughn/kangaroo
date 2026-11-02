@@ -37,6 +37,8 @@
 #define MOUNT_FAST 0x8000
 #define MOUNT_CARTBOOT 0x4000
 #define MOUNT_PACK 0x0800
+#define MOUNT_BACKUP 0x0400
+#define HELLO_BACKUP 0x0010
 
 #define LIST_ADDR  0x22080000
 #define MSG_ADDR   0x220a0000
@@ -590,7 +592,7 @@ static void boot_index(int idx, int fast)
 		 * power-on; the game's own mode is set there. */
 		handover(BOOT_CART, SAROO_EN | CS0_RAM4M);
 	}
-	handover(0, SAROO_EN | (cart & 0x3000));
+	handover(0, SAROO_EN | (cart & 0x3000) | ((cart & MOUNT_BACKUP)? CS0_BACKUP : 0));
 }
 
 static int handle_log(int ctrl)
@@ -1407,7 +1409,7 @@ int _main(void)
 	int hello = ss_call(MC_HELLO, 0);
 	leds_sync(hello);
 	if(hello & HELLO_GAME){
-		game_err = game_boot(hello & 0x3000);
+		game_err = game_boot((hello & 0x3000) | ((hello & HELLO_BACKUP)? CS0_BACKUP : 0));
 		SS_CTRL = CS0_RAM4M | led_bits();
 		hello = ss_call(MC_HELLO, 0);   /* the menu's own start, as after a Reset */
 		leds_sync(hello);

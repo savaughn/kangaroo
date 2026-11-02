@@ -127,8 +127,9 @@ US (BIOS 1.00a) and European consoles that way. The menu's handling
 around the loader (auto-boot, button hold, the SYSRES split) has not been
 run on hardware yet.
 
-Saves go to the console's own backup memory, as with a real disc. SAROO's
-SD-card save files are not used.
+Saves go to the console's own backup memory, as with a real disc, unless the
+game has `backup = cart` (see `saroocfg.txt` and "Saves on the SD card" below).
+SAROO's SD-card save files are not used.
 
 ## What is different from SAROO's MCU firmware
 
@@ -179,15 +180,61 @@ timing = real        ; real (default) or fast
 log = 1              ; MCU UART log level 0-3
 cart_boot = 0        ; 1: boot games through the cartridge so the CD drive stays off
 autostart = off      ; last: at power-on, boot the last game played (see below)
+backup = off         ; cart: give games an emulated backup cartridge saved to the SD card
 
 [T-3101G]
 cart = 1m            ; none, 1m, 4m (default), rom:/SAROO/ROM/file.bin
 timing = fast
 cart_boot = 1        ; overrides the global setting (0 or 1)
+
+[T-18506G]
+backup = cart        ; per-game override of the global setting (cart or off)
 ```
 
 `cart_boot` is read per game, falling back to `[global]`, and defaults to 0.
 It is ignored for `cart = rom:...`.
+
+`backup` is read the same way and defaults to `off`, so nothing changes for a
+card without it: a game that doesn't ask for the card gets the 4 MB RAM
+cartridge as before. With `backup = cart` and no `cart =` line the game gets
+the backup cartridge instead (cart mode 00 plus `SS_CTRL` bit 14). An explicit
+`cart = 1m`, `4m` or `rom:` wins, the game has no card, and the log says
+"backup: off (cart mode set)"; `cart = none` and `backup = cart` go together.
+It needs the FPGA bitstream with the backup window: on the stock one (register
+`0x30` reads `0xffff`) the setting is ignored, the game keeps its cart, and the
+log says "backup: off (old FPGA)".
+
+## Saves on the SD card
+
+Written and tested in the emulator only, with a bitstream that has not run on a
+console (`fpga/SAVES.md`). A game with `backup = cart` finds a 512 KB backup
+cartridge, which the stock BIOS's Memory Manager and `BUP_*` library use as
+they would a real one. The MCU builds it when the game is mounted from
+`/SAROO/BACKUP/<product id>/`: one `NAME.BUP` per save (the 64-byte header
+PC tools use, then the data), the folder named by the game's product ID with
+anything FAT dislikes turned into `_`. A game sees only its own folder. A
+save's file name is its 11-character name; a `.BUP` whose name differs, that
+duplicates a name, or that doesn't parse is left alone and not loaded
+(UART log: "backup: X left alone").
+
+When the Saturn writes the card the MCU notices, waits for 0.3 s without a
+write (and for data sectors to stop streaming, since the SD card is also the
+disc), and writes what changed: each new or changed save to `NAME.tmp`, then
+`NAME.BUP` becomes `NAME.bak` and the `.tmp` becomes `NAME.BUP`. A save that
+disappears from the card keeps its file as `NAME.bak`. `FLUSH.JNL` names the
+save while its files are being swapped; a start-up or a mount that finds it
+finishes or undoes that swap. The card is flushed at once on the menu return
+(a Reset) and before the next game is mounted. **Saves written since the last
+flush are lost if the console is powered off**: a game that saves and is then
+switched off within about 0.3 s, or while a data stream defers the flush, can
+lose that save; a Reset does not.
+
+Safeguards: a folder that cannot be read at mount is read only for that session
+(the game still has the card, nothing is written or removed); a card without
+the format signature, or a save whose block chain doesn't make sense, is never
+written or deleted over. The card holds at most 96 saves, and a save too large
+for the free blocks is skipped. A raw card image export for emulators is not
+written.
 
 `autostart = last` boots the first game in Recent when the console is switched
 on, in place of the drive check (a disc in the drive is not booted). The menu
@@ -329,8 +376,9 @@ not been on hardware yet.
   [RIP_TO_SD.md](RIP_TO_SD.md); only the measuring step (Start page, Drive
   diagnostics) is written, and nothing in it is tested on
   hardware. The rest is on hold.
-- Saves on the SD card. Saves still go to console memory. The emulated backup
-  cart ([fpga/SAVES.md](fpga/SAVES.md)) is the main route and is being built:
-  its device contract is checked in the emulator, and the MCU side is not
-  written. The BIOS hook route ([SD_SAVES.md](SD_SAVES.md)) follows it, for
+- Saves on the SD card. Saves go to console memory unless a game has
+  `backup = cart`. The emulated backup cart ([fpga/SAVES.md](fpga/SAVES.md)) is
+  the main route: the FPGA window is simulated and the MCU side passes the
+  emulator test, but none of it has run on a console, and it needs the new
+  bitstream. The BIOS hook route ([SD_SAVES.md](SD_SAVES.md)) follows it, for
   games in `1m`, `4m` or `rom:` cart mode.

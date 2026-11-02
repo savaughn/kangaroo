@@ -47,7 +47,7 @@ static const u32 crc_tab[16] = {
 	0x4db26158, 0x5005713c, 0xedb88320, 0xf00f9344, 0xd6d6a3e8, 0xcb61b38c,
 	0x9b64c2b0, 0x86d3d2d4, 0xa00ae278, 0xbdbdf21c };
 
-static u32 crc32(u32 c, const u8 *p, int n)
+u32 fw_crc32(u32 c, const u8 *p, int n)
 {
 	while(n--){
 		c ^= *p++;
@@ -162,7 +162,7 @@ static int copy_verify(const char *src, const char *dst, u32 size)
 			r = FW_ERR_READ;
 			goto fail;
 		}
-		c = crc32(c, buf, n);
+		c = fw_crc32(c, buf, n);
 		if(f_write(&out, buf, n, &w)!=FR_OK || w!=n){
 			r = FW_ERR_WRITE;
 			goto fail;
@@ -184,7 +184,7 @@ static int copy_verify(const char *src, const char *dst, u32 size)
 			r = FW_ERR_VERIFY;
 			break;
 		}
-		c2 = crc32(c2, buf, n);
+		c2 = fw_crc32(c2, buf, n);
 	}
 	f_close(&out);
 	if(r==FW_OK && c!=c2)

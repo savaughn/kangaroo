@@ -13,6 +13,7 @@
 
 int cfg_fast;
 static int cfg_cart_boot;
+static int cfg_backup;
 static int cfg_autostart;
 int log_level = 1;
 int do_firm_update;
@@ -587,6 +588,7 @@ static int mount_game(int arg)
 	trans_reset();
 	pack_done = 0;
 	pack_us = 0;
+	bk_off();
 	if(disc_open(game_path(idx))<0)
 		return -1;
 	strcpy(image_path, game_path(idx));
@@ -594,6 +596,7 @@ static int mount_game(int arg)
 	int fast = cfg_fast;
 	int cart = CART_4M;
 	int cart_boot = cfg_cart_boot;
+	int backup = cfg_backup, cart_set = 0;
 	rom_path[0] = 0;
 
 	if(disc.id[0]){
@@ -601,15 +604,30 @@ static int mount_game(int arg)
 			fast = (lower(val[0])=='f');
 		if(cfg_get(disc.id, "cart_boot", val, sizeof(val)))
 			cart_boot = (val[0]=='1');
+		if(cfg_get(disc.id, "backup", val, sizeof(val)))
+			backup = (lower(val[0])=='c');
 		if(cfg_get(disc.id, "cart", val, sizeof(val))){
+			cart_set = 1;
 			if(lower(val[0])=='n') cart = CART_NONE;
 			else if(val[0]=='1') cart = CART_1M;
 			else if(val[0]=='4') cart = CART_4M;
 			else if(lower(val[0])=='r' && val[3]==':'){
 				cart = CART_ROM;
 				strcpy(rom_path, val+4);
-			}
+			}else
+				cart_set = 0;
 		}
+	}
+	/* The backup cart shares CS1 with the RAM and ROM carts: it needs cart mode
+	 * 00, so a game that names one of those keeps it and has no card. */
+	if(backup){
+		char *why = "cart mode set";
+		if(cart_set && cart!=CART_NONE);
+		else if(!bk_supported()) why = "old FPGA";
+		else if(bk_mount(disc.id)==0) why = NULL;
+		else why = "no product id";
+		if(why) printk("backup: off (%s)\n", why);
+		else cart = CART_NONE;
 	}
 	if(arg & MOUNT_FAST)
 		fast = 1;
@@ -622,7 +640,7 @@ static int mount_game(int arg)
 	recent_add(idx);
 	/* A ROM cartridge replaces ssfirm at CS0, so it can't boot this way. */
 	game_cart = cart;
-	return cart | ((cart_boot && cart!=CART_ROM)? MOUNT_CARTBOOT : 0) |
+	return cart | (bk_on? MOUNT_BACKUP : 0) | ((cart_boot && cart!=CART_ROM)? MOUNT_CARTBOOT : 0) |
 		((cart!=CART_ROM && trans_pack_exists(image_path))? MOUNT_PACK : 0);
 }
 
@@ -904,7 +922,7 @@ static void svc_thread(void *arg)
 					drive_stop_all();
 					cdb_init();
 					drive_disc_changed();
-					r = 0x0100 | HELLO_GAME | (game_cart&0x3000) | (leds_on? 0 : HELLO_LEDS_OFF);
+					r = 0x0100 | HELLO_GAME | (game_cart&0x3000) | (bk_on? HELLO_BACKUP : 0) | (leds_on? 0 : HELLO_LEDS_OFF);
 					break;
 				}
 			}
@@ -915,6 +933,7 @@ static void svc_thread(void *arg)
 			cdb_log_save(BOOTLOG_PATH);
 			header_restore();
 			drive_stop_all();
+			bk_off();
 			trans_reset();
 			pack_done = 0;
 			pack_us = 0;
@@ -1088,6 +1107,8 @@ static void main_task(void *arg)
 		cfg_fast = (lower(val[0])=='f');
 	if(cfg_get("global", "cart_boot", val, sizeof(val)))
 		cfg_cart_boot = (val[0]=='1');
+	if(cfg_get("global", "backup", val, sizeof(val)))
+		cfg_backup = (lower(val[0])=='c');
 	if(cfg_get("global", "autostart", val, sizeof(val)))
 		cfg_autostart = (lower(val[0])=='l');
 	if(cfg_get("global", "log", val, sizeof(val)))
@@ -1117,6 +1138,7 @@ static void main_task(void *arg)
 
 	while(1){
 		osDelay(10);
+		bk_poll();
 		if(hdr_hidden && (s32)(now_us()-hdr_deadline)>0)
 			header_restore();
 		if(auto_clear){

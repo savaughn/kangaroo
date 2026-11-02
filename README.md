@@ -52,8 +52,10 @@ Now that I have fully embraced the era of AI slop-fest, I present to you, reader
   ([`firmware/RIP_TO_SD.md`](firmware/RIP_TO_SD.md)). Only its measuring step,
   **Drive diagnostics** on the Start page, is written; it has not run on
   hardware.
-- Saves on the SD card are in progress. Saves still go to console memory
-  ([`firmware/fpga/SAVES.md`](firmware/fpga/SAVES.md)).
+- Saves on the SD card are written for the emulated backup cartridge
+  (`backup = cart` in `saroocfg.txt`, needs the new FPGA bitstream) and pass the
+  emulator test, but have not run on a console. Without that setting saves go
+  to console memory ([`firmware/fpga/SAVES.md`](firmware/fpga/SAVES.md)).
 - MCU app and ssfirm updates from the Start page are written and pass the
   emulator test, but have not run on hardware
   ([`firmware/FIRMWARE_UPDATE.md`](firmware/FIRMWARE_UPDATE.md)). `install.sh`
@@ -97,8 +99,9 @@ and it inherits a lot from it:
 - **The SD-card and config conventions.** The `/SAROO/ISO` folder layout,
   `.cue`/`.iso` handling, and the `saroocfg.txt` format (including SAROO's
   `[<product ID>]` sections) are SAROO's, so an existing SAROO SD card works
-  as-is — though saves don't carry over, since Kangaroo writes to the
-  console's own backup memory rather than SAROO's SD-card save files.
+  as-is — though saves don't carry over: Kangaroo writes to the console's own
+  backup memory unless a game has `backup = cart`, and then uses its own
+  `/SAROO/BACKUP/<product id>/NAME.BUP` files, not SAROO's.
 - **The build target.** The `sh-elf` toolchain versions (GNUSH v0501) are the
   ones tpunix builds with, so the Saturn side matches a known-good setup.
 

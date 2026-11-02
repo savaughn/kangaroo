@@ -803,12 +803,14 @@ class Fat:
         c = self.root
         for d in parts[:-1]:
             e = self.find(c, d)
+            if e is None:
+                return None, parts[-1]
             c = (struct.unpack_from("<H", self.img, e + 20)[0] << 16) | struct.unpack_from("<H", self.img, e + 26)[0]
         return c, parts[-1]
 
     def get(self, path):
         c, n = self.walk(path)
-        e = self.find(c, n)
+        e = None if c is None else self.find(c, n)
         if e is None:
             return None
         first = (struct.unpack_from("<H", self.img, e + 20)[0] << 16) | struct.unpack_from("<H", self.img, e + 26)[0]
@@ -817,7 +819,7 @@ class Fat:
 
     def delete(self, path):
         c, n = self.walk(path)
-        e = self.find(c, n)
+        e = None if c is None else self.find(c, n)
         if e is None:
             return
         first = (struct.unpack_from("<H", self.img, e + 20)[0] << 16) | struct.unpack_from("<H", self.img, e + 26)[0]
@@ -881,6 +883,27 @@ def fw_info():
 
 def card_file(p):
     return Fat(bytearray(m.sd)).get(p)
+
+
+def ls(path, img=None):
+    """Name -> contents of the files of a folder of the card (short names), or None if it isn't there."""
+    fat = Fat(bytearray(m.sd if img is None else img))
+    c, n = fat.walk(path + "/x")
+    if c is None:
+        return None
+    out = {}
+    for cl in fat.chain(c):
+        for o in range(0, fat.cs, 32):
+            e = fat.off(cl) + o
+            if fat.img[e] == 0:
+                return out
+            if fat.img[e] == 0xE5 or fat.img[e + 11] == 0x0F or fat.img[e + 11] & 0x18:
+                continue
+            nm = bytes(fat.img[e:e + 8]).decode().strip() + "." + bytes(fat.img[e + 8:e + 11]).decode().strip()
+            first = (struct.unpack_from("<H", fat.img, e + 20)[0] << 16) | struct.unpack_from("<H", fat.img, e + 26)[0]
+            size = struct.unpack_from("<I", fat.img, e + 28)[0]
+            out[nm] = b"".join(bytes(fat.img[fat.off(x):fat.off(x) + fat.cs]) for x in fat.chain(first))[:size] if first else b""
+    return out
 
 
 APP, SSF = open(sys.argv[1], "rb").read(), Fat(bytearray(base)).get("SAROO/ssfirm.bin")
@@ -990,6 +1013,406 @@ check(card_file("SAROO/ssfirm.bin") == SSF, "ssfirm.bin missing with only a .bak
 power_on(fw_card(dict(base_files, **{"SAROO/ssfirm.new": ss_new})))
 run_for(100)
 check(card_file("SAROO/ssfirm.bin") == SSF and card_file("SAROO/ssfirm.new") == ss_new, "a leftover .new beside a present ssfirm.bin is left alone")
+
+
+# -- backup cart (firmware/fpga/SAVES.md, firmware/mcu/backup.c) --------------------------------
+# The card image is read back from cart SDRAM (card byte k at 0x100000 + 2k + 1) and compared with
+# bkmodel.py, a second implementation of the layout, and with what the BIOS wrote and read in
+# Mednafen (SAVES.md, "Chain format"). The Saturn's writes are the fake FPGA's saturn_bk_write.
+print("backup cart")
+import bkmodel as K
+
+BK_CTRL = 0x4000
+BK_FOLDER = "SAROO/BACKUP/T-22222"
+d_sonic, d_ring, d_big = pattern(100, 3), pattern(3000, 4), pattern(140000, 5)
+FIX = [("SONIC001", "sonic", 1, 0x11223344, d_sonic), ("RING0002", "ring", 2, 0x11223345, d_ring),
+       ("BIGDATA3", "big", 0, 0x11223346, d_big)]
+
+
+def card_img():
+    return sdram(0x100000, 0x100000)[1::2]
+
+
+def bup_file(name, ext="BUP", folder=BK_FOLDER):
+    return card_file("%s/%s.%s" % (folder, name, ext))
+
+
+def fixture_files(saves=FIX):
+    return {"%s/%s.BUP" % (BK_FOLDER, n): K.bup(n, c, lang, date, d) for n, c, lang, date, d in saves}
+
+
+def model_card(saves):
+    c = K.new_card(512, 1024)
+    for n, cm, lang, date, d in saves:
+        K.put_save(c, 512, n, cm, lang, date, d)
+    return bytes(c)
+
+
+def card_cfg(sd, *enable):
+    """The card's saroocfg.txt lines mkfwdisc.py left commented, switched on."""
+    sd = bytearray(sd)
+    for line in enable:
+        at = sd.find((";" + line).encode())
+        assert at > 0, line
+        sd[at] = ord(" ")
+    return sd
+
+
+def bk_on(sd, idx=2, old_fpga=False):
+    """Power on from card image sd, menu up, mount game idx (Alpha 0, Test Game 1, Zeta 2)."""
+    power_on(sd)
+    f.bk_present = not old_fpga
+    ss(MC_HELLO)
+    ss(MC_LIST)
+    ok, v = ss(MC_MOUNT, idx)
+    run_for(50)
+    return v
+
+
+def saturn_set_card(new):
+    """The Saturn stores whatever differs between the card now and new (bytes of the card image)."""
+    cur = card_img()
+    for k in range(len(new)):
+        if cur[k] != new[k]:
+            f.saturn_bk_write(k, new[k])
+
+
+def loaded_saves():
+    return {v[0]: v[4] for v in K.walk(bytearray(card_img()), 512).values()}
+
+
+def console_count(text):
+    run_for(20)
+    return m.console.count(text)
+
+
+zero1m = bytes(0x100000)
+cfg_only = lambda *a: card_cfg(base, *a)
+
+# backup = off is the default and changes nothing: no card, the old cart modes, FPGA registers untouched.
+v = bk_on(base, 1)
+check(v == 0x3000 | MOUNT_PACK, "no backup setting: Test Game mounts as before (%#x)" % v)
+check(sdram(0x100000, 0x1000) == bytes(0x1000) and b"backup:" not in m.console and f.bk_writes == 0,
+      "no backup setting: the card region is untouched, nothing logged, register 0x30 not written")
+ok, v = ss(MC_MOUNT, 0)
+run_for(50)
+check(v == 0x2000 and b"backup: off (cart mode set)" in m.console and sdram(0x100000, 0x1000) == bytes(0x1000),
+      "backup = cart with cart = 1m: the RAM cart wins, no card (%#x)" % v)
+ss(MC_HELLO)
+check(f.bk_writes == 0, "... and the menu return doesn't touch register 0x30")
+
+# An old bitstream: 0x30 reads 0xffff. Saves stay off, with a log line, and nothing is flushed.
+v = bk_on(base, 2, old_fpga=True)
+check(v == 0x3000 | MOUNT_PACK and b"backup: off (old FPGA)" in m.console and sdram(0x100000, 0x1000) == bytes(0x1000),
+      "old bitstream: Zeta keeps the 4 MB cart, no card, logged (%#x)" % v)
+f.saturn_bk_write(0, 1)
+ss(MC_HELLO)
+check(f.bk_writes == 0 and f.bk_present is False and b"backup: wrote" not in m.console,
+      "old bitstream: the menu return writes nothing to 0x30 and flushes nothing")
+
+# Mount: an empty folder (a formatted card), mode 00 plus the backup bit for the menu to set.
+v = bk_on(base, 2)
+check(v == 0x0400 | MOUNT_PACK, "backup = cart: MC_MOUNT answers cart mode 00 + MOUNT_BACKUP (and MOUNT_PACK for Zeta's .eng) (%#x)" % v)
+check(card_img() == bytes(model_card([])) and b"T-22222: 0 saves" in m.console,
+      "empty folder: the card is the formatted image (32 signatures, rest zero)")
+check(not f.bk_dirty, "mount leaves the written flag clear")
+ok, v = ss(MC_BOOT, BOOT_CART_F)
+ok, v = ss(MC_HELLO)
+check(ok and v == 0x0100 | 0x0002 | 0x0010, "the cart-boot hello after the mount: HELLO_GAME | HELLO_BACKUP, cart bits 0 (%#x)" % v)
+ok, v = ss(MC_HELLO)
+check(ok and v == 0x100, "and the next hello is the menu's (%#x)" % v)
+
+# One save, then several including one whose block list spills into a second block (140000 bytes).
+files1 = fixture_files(FIX[:1])
+v = bk_on(fw_card(files1), 2)
+check(card_img() == model_card(FIX[:1]), "one save: the card is bkmodel's image of it (block 2)")
+w = K.walk(bytearray(card_img()), 512)
+check(len(w) == 1 and w[2][4] == d_sonic and w[2][3] == 0x11223344 and w[2][2] == 1 and w[2][1] == "sonic",
+      "one save: name, comment, language, date and data come out of the walk")
+sd_fix = fw_card(fixture_files())
+v = bk_on(sd_fix, 2)
+img = card_img()
+check(img == model_card(FIX), "three saves (1, 6 and 277 blocks, the last with a spilled block list): the card is bkmodel's image")
+w = K.walk(bytearray(img), 512)
+check(sorted(len(x[5]) for x in w.values()) == [1, 6, K.blocks_needed(512, 140000)] and K.blocks_needed(512, 140000) > 240,
+      "...chains of %s blocks" % sorted(len(x[5]) for x in w.values()))
+check(b"T-22222: 3 saves" in m.console and b"READ ONLY" not in m.console, "mount logged: 3 saves, not read only")
+before = bytes(m.sd)
+
+# Detect and flush: a save changed by the Saturn is written after the card has been quiet.
+d_ring2 = d_ring[:200] + pattern(40, 9) + d_ring[240:]
+sav2 = [FIX[0], ("RING0002", "ring", 2, 0x11223345, d_ring2), FIX[2]]
+saturn_set_card(model_card(sav2))
+check(f.bk_dirty and f.bk_cnt == 40, "(fake FPGA) a Saturn store sets the sticky flag and counts (%d stores)" % f.bk_cnt)
+run_for(150)
+check(bup_file("RING0002") == fixture_files()[BK_FOLDER + "/RING0002.BUP"] and bytes(m.sd) == before,
+      "150 ms after the last store: not flushed yet")
+f.saturn_bk_write(0x3FF00, 0)                 # a store to a free block's byte (value unchanged: still zero)
+run_for(200)
+check(bytes(m.sd) == before, "a further store restarts the quiet time (200 ms later: still not flushed)")
+t0 = ms()
+check(run_until(lambda: b"backup: wrote RING0002" in m.console, 2000), "flushed %.0f ms after the last store" % (ms() - t0))
+run_for(50)
+check(bup_file("RING0002") == K.bup("RING0002", "ring", 2, 0x11223345, d_ring2), "RING0002.BUP is the new save")
+check(bup_file("RING0002", "bak") == K.bup("RING0002", "ring", 2, 0x11223345, d_ring), "RING0002.bak is the previous one")
+check(bup_file("SONIC001") == fixture_files()[BK_FOLDER + "/SONIC001.BUP"] and bup_file("SONIC001", "bak") is None and
+      bup_file("BIGDATA3", "bak") is None, "the unchanged saves are not touched, no .bak for them")
+check(bup_file("RING0002", "tmp") is None and bup_file("FLUSH", "JNL") is None and not f.bk_dirty,
+      "no .tmp and no journal left, written flag cleared")
+n_wrote = console_count(b"backup: wrote")
+run_for(1000)
+check(console_count(b"backup: wrote") == n_wrote, "nothing more to write: no second flush")
+
+# A new save (long name, written through LFN), and one removed: kept as .bak.
+d_new = pattern(1200, 8)
+sav3 = [FIX[0], sav2[1], FIX[2], ("NEWSAVE_123", "fresh", 3, 0x22334455, d_new)]
+card3 = bytearray(card_img())
+K.put_save(card3, 512, "NEWSAVE_123", "fresh", 3, 0x22334455, d_new)
+saturn_set_card(bytes(card3))
+ss(MC_HELLO)                                   # the menu return flushes without waiting
+check(bup_file("NEWSAVE_123") == K.bup("NEWSAVE_123", "fresh", 3, 0x22334455, d_new), "a new save is written at the menu return")
+card4 = bytearray(card3)
+card4[2 * 512:2 * 512 + 4] = bytes(4)         # the BIOS removes a save by zeroing its first word
+v = bk_on(bytes(m.sd), 2)
+check(loaded_saves() == {n: d for n, _, _, _, d in sav3}, "(setup) the next mount loads all four saves")
+saturn_set_card(bytes(card4))
+ss(MC_HELLO)
+check(bup_file("SONIC001") is None and bup_file("SONIC001", "bak") == K.bup("SONIC001", "sonic", 1, 0x11223344, d_sonic),
+      "a save removed on the card: its file is kept as SONIC001.bak, not deleted")
+check(bup_file("RING0002") is not None and bup_file("BIGDATA3") is not None, "the other saves stay")
+card_before_clear = bytes(m.sd)
+
+# Menu return after the game is gone: nothing more is flushed, the card is off.
+v = bk_on(bytes(m.sd), 2)
+ss(MC_HELLO)
+n_wrote = console_count(b"backup: wrote")
+f.saturn_bk_write(0x4000, 0x55)
+run_for(1000)
+ss(MC_HELLO)
+check(console_count(b"backup: wrote") == n_wrote, "with no game mounted (after the menu return) Saturn stores aren't flushed")
+
+# Things the walker doesn't understand are left alone, never deleted or overwritten.
+v = bk_on(fw_card(fixture_files()), 2)
+cur = bytearray(card_img())
+# RING0002's block list: point its second entry outside the card
+first = [b for b, x in K.walk(bytearray(cur), 512).items() if x[0] == "RING0002"][0]
+cur[first * 512 + 0x24] = 0xFF
+cur[first * 512 + 0x25] = 0xFF
+saturn_set_card(bytes(cur))
+sd_now = bytes(m.sd)
+ss(MC_HELLO)
+check(bup_file("RING0002") == fixture_files()[BK_FOLDER + "/RING0002.BUP"] and bup_file("RING0002", "bak") is None,
+      "a save whose chain is broken (entry past the card): its file is left alone, not flushed, not removed")
+check(b"RING0002 unreadable, left alone" in m.console, "... and the log says so")
+# Formatting the card by the BIOS (zeros and the signature) removes every save: all kept as .bak.
+v = bk_on(fw_card(fixture_files(FIX[:2])), 2)
+saturn_set_card(model_card([]))
+ss(MC_HELLO)
+check(bup_file("SONIC001") is None and bup_file("RING0002") is None and
+      bup_file("SONIC001", "bak") is not None and bup_file("RING0002", "bak") is not None,
+      "the card formatted by the BIOS: every save kept as .bak")
+# A card that lost its signature (not a BIOS format) must never delete anything.
+v = bk_on(fw_card(fixture_files(FIX[:2])), 2)
+for k in range(0, 512):
+    f.saturn_bk_write(k, 0)
+sd_now = ls(BK_FOLDER)
+ss(MC_HELLO)
+check(ls(BK_FOLDER) == sd_now and len(sd_now) == 2 and console_count(b"backup: not flushed (card not formatted)") == 1,
+      "no format signature on the card: nothing flushed, the save folder is byte for byte unchanged")
+
+# A file that isn't a save of its own name, a duplicate and a bad header are left alone at mount.
+junk = dict(fixture_files(FIX[:1]))
+junk[BK_FOLDER + "/OTHER.BUP"] = K.bup("SONIC001", "dup", 0, 0, b"dup")           # same save name as SONIC001
+junk[BK_FOLDER + "/BADMAGIC.BUP"] = b"Xmem" + bytes(60) + b"abc"
+junk[BK_FOLDER + "/WRONGNM.BUP"] = K.bup("SOMETHING", "x", 0, 0, b"abc")          # name differs from its file's
+junk[BK_FOLDER + "/NOTES.TXT"] = b"not a save"
+sdj = fw_card(junk)
+v = bk_on(sdj, 2)
+check(loaded_saves() == {"SONIC001": d_sonic} and b"READ ONLY" not in m.console,
+      "duplicate, bad-magic and misnamed files are not loaded (and the folder is not read only)")
+saturn_set_card(model_card([("SONIC001", "sonic", 1, 0x11223344, d_sonic[:50] + pattern(50, 1))]))
+ss(MC_HELLO)
+fat = Fat(bytearray(m.sd))
+check(fat.get(BK_FOLDER + "/OTHER.BUP") == junk[BK_FOLDER + "/OTHER.BUP"] and
+      fat.get(BK_FOLDER + "/BADMAGIC.BUP") == junk[BK_FOLDER + "/BADMAGIC.BUP"] and
+      fat.get(BK_FOLDER + "/WRONGNM.BUP") == junk[BK_FOLDER + "/WRONGNM.BUP"] and
+      fat.get(BK_FOLDER + "/NOTES.TXT") == b"not a save",
+      "...and a flush leaves them byte for byte as they were")
+
+# Read only: a folder that fails to load (a save with a cut cluster chain) is never flushed.
+bad_sav = K.bup("BADCHAIN", "bad", 0, 0, pattern(20000, 2))
+fatb = Fat(bytearray(fw_card(fixture_files(FIX[:2]))))
+fatb.put(BK_FOLDER + "/BADCHAIN.BUP", bad_sav)
+c0, nm = fatb.walk(BK_FOLDER + "/BADCHAIN.BUP")
+e = fatb.find(c0, nm)
+fc = (struct.unpack_from("<H", fatb.img, e + 20)[0] << 16) | struct.unpack_from("<H", fatb.img, e + 26)[0]
+assert len(list(fatb.chain(fc))) > 2
+fatb.setnxt(fc, 0x0FFFFFFF)                    # the chain ends after one cluster, the size says more
+v = bk_on(fatb.img, 2)
+check(b"READ ONLY" in m.console and v == 0x0400 | MOUNT_PACK, "a file that won't read: the folder is read only, the game still gets the card (%#x)" % v)
+saturn_set_card(model_card([("SONIC001", "sonic", 1, 0x99, d_sonic)]))    # the game changes one save, deletes the rest
+f.saturn_bk_write(0x5000, 1)
+run_for(1000)
+sd_now = ls(BK_FOLDER)
+check(len(sd_now) == 3 and b"backup: wrote" not in m.console, "read only: the idle flush writes nothing")
+ss(MC_HELLO)
+check(ls(BK_FOLDER) == sd_now and console_count(b"backup: not flushed (read only)") == 1,
+      "read only: the menu return flushes nothing, the save folder is byte for byte unchanged")
+
+# A folder that doesn't open (its directory cluster out of range) is read only too.
+fatf = Fat(bytearray(fw_card(fixture_files(FIX[:1]))))
+cb, nb = fatf.walk(BK_FOLDER)
+eb = fatf.find(cb, nb)
+struct.pack_into("<HH", fatf.img, eb + 20, 0x0FFF, 0xFFF0)
+v = bk_on(fatf.img, 2)
+check(b"READ ONLY" in m.console and v == 0x0400 | MOUNT_PACK, "a folder that fails to open: read only (%#x)" % v)
+saturn_set_card(model_card([]))
+ss(MC_HELLO)
+check(console_count(b"backup: not flushed (read only)") == 1 and b"backup: wrote" not in m.console and b"removed" not in m.console,
+      "... nothing flushed, nothing removed")
+
+# Global switch: backup = cart under [global] is on for a game with no setting, and a game's own off wins.
+v = bk_on(cfg_only("backup = cart"), 1)
+check(v == 0x0400 | 0x0800, "[global] backup = cart: Test Game gets the card (%#x)" % v)
+ok, v = ss(MC_MOUNT, 0)
+check(v == 0x2000, "... except Alpha, whose explicit cart = 1m wins (%#x)" % v)
+v = bk_on(cfg_only("backup = cart", "backup = off"), 1)
+check(v == 0x3000 | MOUNT_PACK, "[global] on, [T-99999] backup = off: the game's own setting wins (%#x)" % v)
+# the first flush creates the game's folder
+v = bk_on(cfg_only("backup = cart"), 1)
+saturn_set_card(model_card([FIX[0]]))
+ss(MC_HELLO)
+check(card_file("SAROO/BACKUP/T-99999/SONIC001.BUP") == K.bup("SONIC001", "sonic", 1, 0x11223344, d_sonic),
+      "the folder of a game that had none is created by the first flush")
+
+# Streaming: no flush while data sectors are being read (the SD card is the disc), then it follows.
+v = bk_on(card_cfg(base, "backup = cart"), 1)
+ok, v = ss(MC_BOOT, 0)
+run_for(300)
+f.saturn_clear_hirq(0xFFFF)
+while status()[0] == 0:
+    run_for(10)
+cdc("init", [0x0401, 0, 0, 0x040F], quiet=True)
+cdc("reset_selector", [0x48FC, 0, 0, 0], quiet=True)
+cdc("set_cdev", [0x3000, 0, 0, 0], quiet=True)
+cdc("play data", play_fad(150, 440), quiet=True)
+run_for(100)
+saturn_set_card(model_card([FIX[0]]))
+run_for(1500)
+check(card_file("SAROO/BACKUP/T-99999/SONIC001.BUP") is None and not wait_hirq(0x10000, 1) and f.bk_dirty,
+      "data sectors streaming: the idle flush waits (nothing on the SD card after 1.5 s)")
+cdc("pause", [0x11FF, 0xFFFF, 0, 0], quiet=True)
+run_for(1500)
+check(card_file("SAROO/BACKUP/T-99999/SONIC001.BUP") == K.bup("SONIC001", "sonic", 1, 0x11223344, d_sonic),
+      "the drive paused: the flush runs after the quiet time")
+
+# A save the stock BIOS wrote itself (Mednafen, Memory Manager "Copy Item to Cartridge" of an internal 3000-byte
+# save; blocks 0-7 of the cartridge, kept in bios_copy_chain.bin: only the save's synthetic bytes, no BIOS code).
+bios_card = open(os.path.join(HERE, "bios_copy_chain.bin"), "rb").read()
+v = bk_on(base, 2)
+saturn_set_card(bios_card + bytes(0x80000 - len(bios_card)))
+ss(MC_HELLO)
+check(bup_file("BIGSAVE0001") == K.bup("BIGSAVE0001", "big one", 2, 0x12345678, pattern(3000, 1)),
+      "a chain the BIOS wrote (6 blocks, 3000 bytes): the flush exports it as the same data in a .BUP")
+v = bk_on(bytes(m.sd), 2)
+check(loaded_saves() == {"BIGSAVE0001": pattern(3000, 1)} and card_img()[:8 * 512] == bios_card,
+      "...and loading that .BUP back builds the BIOS's own block layout byte for byte")
+
+# Power cuts: every sector write of a flush is a possible cut. After each, the card must mount, and the save
+# must be whole, old or new.
+print("backup cart: power cuts")
+SAV_A = FIX[:2]
+sd_a = fw_card(fixture_files(SAV_A))
+
+
+def cut_run(sd, mutate, cut):
+    bk_on(sd, 2)
+    mutate()
+    m.sd_nwr = 0
+    m.sd_cut = cut
+    ss(MC_HELLO, timeout=20000)
+    run_for(30)
+    return bytes(m.sd), m.sd_nwr
+
+
+def sweep(name, sd, new_card, ok_states, extra=None):
+    """Cut the flush at every sector write; check each remount against the allowed sets of saves."""
+    _, total = cut_run(sd, lambda: saturn_set_card(new_card), None)
+    bad, jnl = [], 0
+    for k in range(1, total + 2):
+        img, _ = cut_run(sd, lambda: saturn_set_card(new_card), k)
+        bk_on(img, 2)
+        got = loaded_saves()
+        okk = any(got == st for st in ok_states) and b"READ ONLY" not in m.console
+        if extra:
+            okk = okk and extra(img, got)
+        if not okk:
+            bad.append((k, sorted((n, len(d)) for n, d in got.items())))
+        jnl += bup_file("FLUSH", "JNL") is not None
+    check(not bad, "%s: %d cut points, every remount has old or new whole (bad: %s)" % (name, total + 1, bad[:3]))
+    check(jnl == 0, "%s: a remount always clears the journal" % name)
+    return total
+
+
+old_set = {n: d for n, _, _, _, d in SAV_A}
+sweep("changed save", sd_a, model_card([SAV_A[0], ("RING0002", "ring", 2, 0x11223345, d_ring2)]),
+      [old_set, dict(old_set, RING0002=d_ring2)])
+d_new2 = pattern(900, 6)
+card_new = bytearray(model_card(SAV_A))
+K.put_save(card_new, 512, "NEWSAV02", "n", 0, 7, d_new2)
+sweep("new save", sd_a, bytes(card_new), [old_set, dict(old_set, NEWSAV02=d_new2)])
+card_del = bytearray(model_card(SAV_A))
+card_del[2 * 512:2 * 512 + 4] = bytes(4)
+
+
+def del_ok(img, got):
+    if "SONIC001" in got:
+        return True
+    return Fat(bytearray(img)).get(BK_FOLDER + "/SONIC001.bak") == K.bup("SONIC001", "sonic", 1, 0x11223344, d_sonic)
+
+
+sweep("removed save", sd_a, bytes(card_del), [old_set, {"RING0002": d_ring}], del_ok)
+
+# The recovery rules themselves, from hand-made states.
+print("backup cart: recovery")
+old_b = K.bup("RING0002", "ring", 2, 0x11223345, d_ring)
+new_b = K.bup("RING0002", "ring", 2, 0x11223345, d_ring2)
+other = K.bup("SONIC001", "sonic", 1, 0x11223344, d_sonic)
+
+
+def recover_case(what, files, drop, want_live, want_loaded, tmp_left=False):
+    sd = fw_card(files, drop=drop)
+    bk_on(sd, 2)
+    got = loaded_saves()
+    live = Fat(bytearray(m.sd))
+    check(live.get(BK_FOLDER + "/RING0002.BUP") == want_live and got.get("RING0002") == want_loaded and
+          (live.get(BK_FOLDER + "/RING0002.tmp") is not None) == tmp_left and live.get(BK_FOLDER + "/FLUSH.JNL") is None,
+          "recovery, %s: RING0002.BUP is %s, journal gone%s" % (what, "the new save" if want_live == new_b else "the old save",
+                                                                  ", the partial .tmp is neither loaded nor used" if tmp_left else " and .tmp consumed"))
+    return live
+
+
+F = BK_FOLDER
+jn = b"RING0002\n"
+live = recover_case("cut before the first rename (old live, new .tmp)",
+                    {F + "/SONIC001.BUP": other, F + "/RING0002.BUP": old_b, F + "/RING0002.tmp": new_b, F + "/FLUSH.JNL": jn}, (),
+                    new_b, d_ring2)
+check(live.get(F + "/RING0002.bak") == old_b, "... and the old save is the .bak")
+live = recover_case("cut between the renames (no live file, old .bak, new .tmp)",
+                    {F + "/SONIC001.BUP": other, F + "/RING0002.bak": old_b, F + "/RING0002.tmp": new_b, F + "/FLUSH.JNL": jn}, (),
+                    new_b, d_ring2)
+check(live.get(F + "/RING0002.bak") == old_b, "... .bak kept")
+recover_case("cut after the last rename (journal left)",
+             {F + "/SONIC001.BUP": other, F + "/RING0002.BUP": new_b, F + "/RING0002.bak": old_b, F + "/FLUSH.JNL": jn}, (),
+             new_b, d_ring2)
+recover_case("a removal cut after the move (no live file, no .tmp: roll back)",
+             {F + "/SONIC001.BUP": other, F + "/RING0002.bak": old_b, F + "/FLUSH.JNL": jn}, (), old_b, d_ring)
+recover_case("a half-written journal (no newline) names nothing",
+             {F + "/SONIC001.BUP": other, F + "/RING0002.BUP": old_b, F + "/RING0002.tmp": new_b[:100], F + "/FLUSH.JNL": b"RING00"}, (),
+             old_b, d_ring, tmp_left=True)
+recover_case("a stale partial .tmp with no journal is ignored",
+             {F + "/SONIC001.BUP": other, F + "/RING0002.BUP": old_b, F + "/RING0002.tmp": new_b[:100]}, (),
+             old_b, d_ring, tmp_left=True)
 
 
 print("\n%s (%d failures)" % ("PASS" if not fails else "FAIL", len(fails)))

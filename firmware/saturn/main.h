@@ -32,6 +32,7 @@ typedef unsigned long long u64;
 #define CS0_DATA       0x1000
 #define CS0_RAM1M      0x2000
 #define CS0_RAM4M      0x3000
+#define CS0_BACKUP     0x4000   /* backup cart on CS1; with CS0_NONE only */
 #define SAROO_LED      0x0100   /* FPGA LED1: set = off (active low) */
 #define SAROO_LED0     0x0200   /* FPGA LED0: set = off (active low) */
 #define SAROO_LEDS     (SAROO_LED|SAROO_LED0)

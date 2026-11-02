@@ -245,6 +245,12 @@ int drive_dstate(void)
 	return dstate;
 }
 
+/* Sectors are being read for the Saturn: the SD card is busy with the disc. */
+int drive_streaming(void)
+{
+	return dstate==D_READ || dstate==D_BUFWAIT || dstate==D_DRAIN || dstate==D_ENDING;
+}
+
 int drive_kind(void)
 {
 	return kind;

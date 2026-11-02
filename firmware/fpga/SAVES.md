@@ -1,11 +1,13 @@
 # SD-card saves on the SAROO card (plan, for review)
 
-Status: step 2 (FPGA window) written, simulated and built; timing met in
-Quartus, NOT run on hardware. `rtl/SSMaster.v` has the CS1 window, the `0x21`
-ID, the enable bit and the dirty register; `sim/tb_bk.v` passes on seeds 1-20
-and with the STM32 traffic off. CS1 timing on the real A-bus is unmeasured.
-No MCU code yet (step 3). The Mednafen spike (step 1) findings are in
-"Verified contract" at the end.
+Status: steps 1-3 written. Step 2 (FPGA window) is simulated and built, timing
+met in Quartus, not run on hardware (`rtl/SSMaster.v`; `sim/tb_bk.v`). Step 3
+(MCU load, dirty tracking, flush, `backup = cart`, menu bit) is in
+`mcu/backup.c` and passes `emu/fwtest.py`, including a power cut at every
+sector write of a flush; it has not run on a console, and CS1 timing on the
+real A-bus is unmeasured. The Mednafen spike (step 1) and the chain-format
+check are in "Verified contract" and "Chain format" at the end; the MCU side
+is under "Implementation status (step 3)".
 Captures the design discussed on 2026-10-31.
 
 ## Framing
@@ -206,8 +208,8 @@ lists the save all ran without any patch.
 Round trip (run): a 1-item internal save was copied to the cart in the Memory
 Manager (512 byte writes, one block). A fresh boot (new internal memory,
 card image reloaded, which stands in for reset and power cycle) listed it under
-Cartridge Memory with "Memory available: 8071"; the card was not written during
-that boot. Not driven: a game writing its own save (four JP games were run
+Cartridge Memory with "Memory available: 8071" (explained under "Chain format"); the card was not
+written during that boot. Not driven: a game writing its own save (four JP games were run
 with a formatted card and scripted button presses and never touched the card
 beyond the boot scan), so the games' own `BUP_Write` path is exercised only
 through the Manager's copy, which uses the same library.
@@ -227,13 +229,9 @@ through the Manager's copy, which uses the same library.
   are big endian. The values written were ones I put in the internal save and
   the BIOS copied them unchanged, so this confirms the BIOS reads and writes this
   layout, not that every field means what savetool says.
-- Continuation blocks, free-block rule and the multi-block chain: from
-  `ss_bup.c` (read, not run on the BIOS): a continuation block starts with a
-  4-byte header and carries data or more list from byte 4; the list holds the
-  block numbers after the first. `ss_bup.c` assumes the 32 KB internal card
-  (64-byte blocks, 512 blocks), so it cannot read a `0x200`-block cart as is.
-  Not tested on the BIOS; test with a save larger than one block before the
-  MCU walker is written.
+- Continuation blocks, free-block rule and the multi-block chain: checked
+  later, see "Chain format" below. (First read from `ss_bup.c`, which assumes
+  the 32 KB internal card with 64-byte blocks.)
 - Date: the BIOS library's own format; not decoded here.
 
 ### `.BUP` (PC tool) format
@@ -370,15 +368,15 @@ real number needs the code, and the multi-block case is untested on the BIOS.
 
 - A game's own save over a formatted card was not driven; confirm on a game or
   with a multi-block Manager copy.
-- Multi-block chains, free-block rule, size codes above 1, and the `id&0xE0==0`
-  path are untested here.
+- Size codes above 1 and the `id&0xE0==0` path are untested here. (Multi-block
+  chains and the free-block rule are now checked: "Chain format".)
 - `.BUP` field requirements of real PC tools, and the BIOS date format.
 - CS1 read/write timing and wait states on the real A-bus; Mednafen has none.
-- Which per-game save layout on SD (options A-D above).
-- Where the backup region sits in SDRAM and whether the MCU takes a page switch.
-- Harness note: `ssrun` with the default `--backend saroo` crashes on startup
-  (`cdb.c` reads `MEM_STAT`, which `emu/mednafen/saroo/hostify.py` does not map).
-  The spike used `--backend stock`. Not fixed here.
+- Which per-game save layout on SD: decided, option A (step 3 below).
+- Where the backup region sits in SDRAM: `0x100000`, page 0, no page switch.
+- Harness note: `ssrun` with the default `--backend saroo` crashed on startup
+  (`cdb.c` reads `MEM_STAT`, which `emu/mednafen/saroo/hostify.py` did not map).
+  Fixed in step 3; the spike itself used `--backend stock`.
 - The temporary trace patch to Mednafen (access log with PC, image dump,
   blank-card and preload switches) was local and is not committed.
 
@@ -474,3 +472,147 @@ was not installed.
   asserts for a byte write to an odd address (repo has no evidence; chosen to
   match the existing CS0 lane wiring). A word write to an even address with
   both strobes would store D7-D0, which Mednafen drops; the BIOS doesn't do it.
+
+## Chain format (Mednafen, BIOS-driven, 2026-11-02)
+
+How: `ssrun --backend stock --cart backup` on a one-track audio disc, so the
+BIOS stops at the CD player and the Memory Manager (Up, A) can be driven with
+`--press`. The internal memory (`.bkr`, 32 KB, 64-byte blocks) and the cartridge
+(`.bcr`, gzip of the 512 KB card) were seeded before the run from
+`emu/bkmodel.py`, a separate Python model of the layout, and read back after
+it. Saves hold synthetic bytes only; no BIOS bytes are kept. All of it is the
+emulator's BIOS and card, not a console.
+
+Run results:
+
+- Internal memory seeded with a 3000-byte and a 700-byte save (53 and 13
+  blocks of 64 bytes, block lists spilling over many continuation blocks): the
+  Memory Manager listed both, with their names and comments. "Copy Item to
+  Cartridge" of the 3000-byte one wrote a 6-block chain on the cart:
+  `0x80000000`, name, language, comment, date, size, then at `0x22` the
+  entries `0003 0004 0005 0006 0007`, `0000`, and the data from `0x2e`; blocks
+  3-7 start with four zero bytes and carry the stream from byte 4. The data
+  came out identical. So the layout in `backup.c` is the BIOS's own, for one
+  chain written by the BIOS (6 blocks, 512-byte blocks) and many read by it
+  (53 blocks, 64-byte blocks, list across blocks). That chain is kept as
+  `emu/bios_copy_chain.bin` (blocks 0-7) and `fwtest.py` flushes it to a
+  `.BUP` and rebuilds the same bytes from that `.BUP`.
+- A card built by `bkmodel.py` (and byte for byte by the MCU in `fwtest.py`)
+  with saves of 1, 6 and 277 blocks, the last with a 276-entry block list that
+  spills out of the first block (239 fit): the BIOS listed all three.
+- Remove Item on the cart zeroed only the first word of the save's first
+  block. The rest of the chain stays as stale bytes. A walker must therefore
+  trust only a first block that starts with `0x80000000`, and a block is free
+  if no valid save lists it.
+
+The rules, as used by `backup.c`:
+
+- Stream: u16 numbers of every block of the save but the first, a u16 zero,
+  then the data. Blocks in chain order: the first from `0x22` (478 bytes),
+  the others from 4 (508 bytes). A save of `d` data bytes needs the smallest
+  `n` with `478 + (n-1)*508 >= 2n + d` (the BIOS wrote 6 for 3000, which
+  `bkmodel.py` also gives).
+- Free blocks are the ones no valid save refers to; blocks 0 and 1 are
+  reserved. The BIOS writes no allocation table.
+- "Memory available" is not a block count. For `F` free blocks it is
+  `floor((capacity(F) - 2F) / 64)`, i.e. the largest save that would still fit,
+  list overhead and the first block's 34-byte header included, in 64-byte
+  units: `(506F - 30) / 64` for the 512-byte cart, `(58F - 30) / 64` for the
+  internal memory. Four observations fit it exactly: 8071 (F = 1021, one block
+  used), 8032 (F = 1016, 6 used), 5834 (F = 738, 284 used) on the cart, and 401
+  (F = 444) on the internal memory. So the 8071 after the one-block save was
+  correct and shows no misreading.
+- The Size column of the Manager is in 64-byte units too: 3 for 100 bytes, 12
+  for 700, 48 for 3000, 2188 for 140000. That is `ceil((d + X) / 64)` with `X`
+  between 29 and 32 (four points); the `.BUP` block size field (`0x30`) is
+  left 0 (savetool does too), so what a PC tool makes of it is unverified.
+
+Not checked: a save the BIOS itself spreads over a chain that is not ascending
+(the walker reads any order), what a game's own `BUP_Write` allocates (the
+Manager's copy uses the same library), a block-size code other than `0x21`,
+and the stale-chain case where a removed save's blocks are reused by a new one
+(only the walker's rules above cover it).
+
+## Implementation status (step 3: MCU and menu, emulator only)
+
+Files: `mcu/backup.c` (new), `mcu/main.c` (config, mount, menu return, poll),
+`mcu/fw.h`, `mcu/drive.c` (`drive_streaming`), `mcu/fwupdate.c` (CRC shared),
+`saturn/menu.c` and `saturn/main.h` (the bit). `emu/fwtest.py` tests it.
+
+- **Switch.** `backup = cart | off` in `saroocfg.txt`, `[global]` or per game
+  (read like `cart_boot`), default off. With `cart` and no `cart =` line the
+  game gets mode `00` plus `SS_CTRL` bit 14; an explicit `1m`/`4m`/`rom:` wins
+  and there is no card; `cart = none` keeps it. Nothing in the code showed that
+  games benefit from the card by default, and the menu's default 4 MB cart is
+  what hardware runs have used.
+- **Menu.** `MC_MOUNT` answers `MOUNT_BACKUP` (`0x0400`) and the cart-boot
+  `MC_HELLO` answers `HELLO_BACKUP` (`0x0010`); the menu turns either into
+  `CS0_BACKUP` (`0x4000`) in its `SS_CTRL` write. An old menu ignores them (no
+  bit, so the card is off and nothing is lost); an old MCU never sets them.
+  The MCU cannot write `SS_CTRL` (FSMC `0x14` is read only).
+- **Old bitstream.** The version register reads `0x1206` on the stock and the
+  new RTL, so it cannot tell them apart. Register `0x30` can: stock gives
+  `0xffff`, the new RTL a value with bits 15:1 zero. `bk_supported()` tests
+  that; if it fails the setting is ignored, the game keeps its cart, UART says
+  "backup: off (old FPGA)", and register `0x30` is never written.
+- **Mount** (`bk_mount`): formats the card in SDRAM `0x100000` (1 MiB: zero,
+  then 32 signatures), loads `/SAROO/BACKUP/<product id>/*.BUP` (id with
+  anything but letters, digits, `-`, `_` turned to `_`), claims blocks first fit
+  in directory order, clears `0x30`. A `.BUP` loads only if its name field is the
+  file's name, is not a duplicate, has `Vmem` and the right size, and fits; else
+  it is left alone and logged. A directory or file that errors makes the folder
+  read only for the session: the game still has the card, nothing is written
+  or deleted. A missing folder is just empty (created at the first flush).
+  There is no shadow copy in SDRAM: change is found by a CRC-32 of each save's
+  `.BUP` bytes, computed from the card, against one taken at mount or at the
+  last flush (96 saves at most, 20 bytes each in RAM). That reads only the
+  blocks of saves, and the range reserved for a shadow stays free.
+- **Detect and flush.** `bk_poll` runs every 10 ms from the main loop: when
+  `0x30` is set and `0x32` has not changed for 0.3 s it flushes, unless data
+  sectors are streaming (`drive_streaming()`: the drive reading a data track),
+  in which case it waits; CDDA playback does not defer. `bk_off` flushes at the
+  menu return (`MC_HELLO`) and before the next mount, then the card is off.
+  One mutex keeps the two threads out of each other; the file system lock is
+  taken per FatFs call or per chunk, so the drive thread's sector reads go on
+  between the writes of a flush. `0x30` is cleared before the card is read, so a
+  store during the flush sets it again.
+- **Flush.** The card is walked for first blocks, each chain is checked
+  (blocks in range and unclaimed, size fits the chain). A valid save with a
+  new or different CRC is written to `NAME.tmp`; `FLUSH.JNL` gets the name and
+  a newline; `NAME.BUP` is renamed `NAME.bak` (an old `.bak` unlinked first,
+  `f_rename` does not overwrite); `NAME.tmp` becomes `NAME.BUP`; the journal
+  goes. A save whose first block carries a name but whose chain is bad is left
+  as it is. A saved name no longer on the card has its file renamed to `.bak`.
+  With no signature in block 0 nothing is flushed. Names: the 11-character
+  save name, sanitised as above. Two saves whose names sanitise alike
+  (`A B`, `A_B`) would share one file: each flush of one replaces the file of
+  the other, which stays as `.bak`. Not handled further.
+- **Journal.** At mount, a `FLUSH.JNL` ending in a newline names a save: if its
+  `.tmp` exists (it was complete, the journal is written after it) the swap is
+  finished (`BUP` to `bak`, `tmp` to `BUP`); with no `.tmp` and no `.BUP`
+  the `.bak` goes back. A journal without the newline is ignored. A stray
+  partial `.tmp` is left in the folder, not loaded, and rewritten by the next
+  flush of that save. The dirty region is one save, i.e. one file.
+- **Limits.** Saves written since the last flush are lost if the console is
+  powered off. The write is chunked but a disc read can still wait one SD
+  write. The `.bak` of a save is the last version before the latest flush,
+  not a history. There is no raw card image export (`todo.md` item 9, optional
+  second export), left out for the size of `mcuapp.bin`.
+- **Tests** (`emu/fwtest.py`, section "backup cart"): fake FPGA registers as
+  in the table above (sticky bit, write-1-clears, counter, MCU stores don't
+  count, `0xffff` when `bk_present` is false); build/parse against
+  `bkmodel.py` for 0, 1 and 3 saves (277 blocks with a spilled list); the BIOS's
+  own chain both ways; flush of a change, a new save, a removal, a format; quiet
+  time; deferral while streaming; `backup = off`, global and per-game; old
+  bitstream; read only after a failed load; recovery from hand-made states; a
+  power cut at every sector write of three flushes (change, new, remove), each
+  remount checked for the old or new save whole. A sector write is the unit:
+  a cut inside a sector, and the SD card's own write-back, are not modelled.
+- **Harness.** `emu/mednafen/saroo/hostify.py` now maps `MEM_STAT`, so the
+  default `ssrun` backend starts. `backup.c` is not hosted in it: that needs
+  FatFs on the host and Mednafen's backup cart to feed the FPGA flag, so the
+  end-to-end check is by file: the MCU's card layout loads in Mednafen's BIOS
+  (above), and the BIOS's chain flushes in `fwtest.py`.
+- **Size.** `mcuapp.bin` is 63,572 of 65,536 bytes (was 59,420; the limit is in
+  `mcu-gcc/app.ld`), 1,964 free. `backup.c` is about 3.6 KB of that; the 63,000
+  aim for item 8's headroom was missed by 572. RAM: about 3 KB of DTCM.

@@ -21,7 +21,7 @@ REGS = {
     'ST_CTRL': 0x04, 'ST_STAT': 0x06, 'FIFO_DATA': 0x08, 'FIFO_STAT': 0x0c,
     'FIFO_RCNT': 0x0e, 'SS_CMD': 0x10, 'SS_ARG': 0x12, 'SS_CTRL': 0x14,
     'RESP1': 0x20, 'RESP2': 0x22, 'RESP3': 0x24, 'RESP4': 0x26,
-    'HIRQ': 0x28, 'HIRQ_CLR': 0x2c,
+    'HIRQ': 0x28, 'HIRQ_CLR': 0x2c, 'MEM_STAT': 0x2e,
 }
 
 def rewrite_regs(src):

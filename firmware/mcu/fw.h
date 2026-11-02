@@ -31,6 +31,8 @@
 #define HIRQ       REG16(FPGA_BASE + 0x28)  /* write: set bits */
 #define HIRQ_CLR   REG16(FPGA_BASE + 0x2c)  /* write: clear bits */
 #define MEM_STAT   REG16(FPGA_BASE + 0x2e)  /* A-bus late<<8 | forced refresh; 0xffff on stock */
+#define BK_STAT    REG16(FPGA_BASE + 0x30)  /* bit 0: the Saturn wrote the backup card (sticky; write 1 clears); 0xffff on stock */
+#define BK_CNT     REG16(FPGA_BASE + 0x32)  /* counts those writes, free running */
 
 /* ST_CTRL / ST_STAT */
 #define STIRQ_CDC     0x0001
@@ -41,6 +43,7 @@
 #define STAT_IN_CMD   0x1000   /* Saturn wrote CR4 and has not read the response */
 
 #define SS_CTRL_EN    0x8000   /* FPGA answers the CD-block registers */
+#define SS_CTRL_BK    0x4000   /* backup cart on CS1; with cart mode 00 (CART_NONE) only */
 
 /* Saturn cartridge SDRAM as the MCU sees it (Saturn: 0x22000000) */
 #define SDRAM_BASE    0x61000000
@@ -54,6 +57,7 @@
 #define CLOG_MAX      2300                     /* 28-byte entries after a 16-byte head */
 #define CLOG_KEEP     500                      /* the first entries stay; the rest is a ring */
 #define CLOG_ESIZE    28
+#define BK_ADDR       (SDRAM_BASE + 0x100000) /* backup card, 512 KB: card byte k at +2k+1 (Saturn CS1 0x04000000, mirrored) */
 #define TRANS_ADDR    (SDRAM_BASE + 0x800000) /* Saturn CS0 0x02800000 */
 
 /******************************************************************************/
@@ -72,10 +76,12 @@
 #define BOOT_AUTO      0x0008   /* an autostart boot (the menu got HELLO_AUTO): arms the /SAROO/autostart.try marker */
 #define HELLO_COLD     0x0001   /* MC_HELLO reply: first since power-on */
 #define HELLO_GAME     0x0002   /* MC_HELLO reply: a game is pending (reported once); bits 12-13 are its cart mode */
+#define HELLO_BACKUP   0x0010   /* MC_HELLO reply with HELLO_GAME: set SS_CTRL_BK for the game */
 #define HELLO_AUTO     0x0008   /* MC_HELLO reply, cold hello only: boot the last game ([global] autostart = last, no marker left by a failed try) */
 #define MOUNT_FAST     0x8000   /* MC_MOUNT: force fast timing */
 #define MOUNT_CARTBOOT 0x4000   /* MC_MOUNT reply: this game may boot through the cartridge */
 #define MOUNT_PACK     0x0800   /* MC_MOUNT reply: a pack file exists for this game (the check runs in MC_PACK) */
+#define MOUNT_BACKUP   0x0400   /* MC_MOUNT reply: the game gets the backup cart: the menu sets SS_CTRL_BK (cart bits are 0) */
 
 #define LIST_MAX      512
 #define LIST_NAME     128    /* bytes per entry in LIST_ADDR, NUL terminated */
@@ -278,6 +284,7 @@ void drive_pause(void);
 void drive_stop_all(void);
 void drive_halt(void);
 int  drive_kind(void);
+int  drive_streaming(void);             /* data sectors are being read: the SD card is busy */
 int  drive_dstate(void);
 int  drive_status(void);
 void drive_wake(void);
@@ -310,8 +317,19 @@ extern int cfg_fast;
 extern int log_level;
 
 /******************************************************************************/
+/* backup.c: the emulated backup cartridge (firmware/fpga/SAVES.md) */
+
+extern int bk_on;                       /* the mounted game has the card */
+int  bk_supported(void);                /* the bitstream has the backup window */
+int  bk_mount(const char *id);          /* format the card and load /SAROO/BACKUP/<id>; -1 if not mounted */
+void bk_flush(void);                    /* write changed saves back now */
+void bk_off(void);                      /* last flush, then take the card off */
+void bk_poll(void);                     /* main loop: flush when writes have settled */
+
+/******************************************************************************/
 /* fwupdate.c: replace mcuapp.bin and ssfirm.bin from /SAROO/update */
 
+u32  fw_crc32(u32 c, const u8 *p, int n);   /* reflected CRC-32, start with 0xffffffff, no final xor */
 int  fw_check(int which, u32 *size);   /* FW_OK or FW_ERR_*; size is the staged file's, if any */
 int  fw_update(int which);             /* 0, or -FW_ERR_*; takes the file system lock */
 void fw_recover(void);                 /* start-up: put back ssfirm.bin after a cut mid-update */
