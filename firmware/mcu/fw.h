@@ -82,6 +82,9 @@
 #define MC_FPGA_UPDATE 0x0109  /* flash that file with SAROO's fpga_update() */
 #define MC_LEDS       0x010a   /* arg: 1 lights the cart LEDs, 0 turns them off */
 #define HELLO_LEDS_OFF 0x0004  /* MC_HELLO reply: the cart LEDs are off */
+#define MC_DIAG       0x010b   /* the menu's drive diagnostics: NUL-terminated text at MSG_ADDR, appended to the boot log; reply: bytes appended, or -1 */
+#define DIAG_MAX      4000     /* longest text MC_DIAG takes (MSG_ADDR has 4 KB) */
+#define BOOTLOG_PATH  "/SAROO/fw_bootlog.txt"
 
 /* MC_HELLO and MC_FPGA_* refresh this block at INFO_ADDR (little-endian). */
 #define INFO_DATE      0x00    /* u32 MCU build date */

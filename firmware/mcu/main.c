@@ -705,6 +705,32 @@ static int info_refresh(void)
 	return r;
 }
 
+/* MC_DIAG: the menu's text at MSG_ADDR goes to the end of the boot log. The
+   next MC_HELLO after a boot rewrites that file, so this stays until then. */
+static int diag_append(void)
+{
+	static char buf[DIAG_MAX+1];
+	volatile u8 *src = (volatile u8 *)MSG_ADDR;
+	FIL fp;
+	UINT wr;
+	int n = 0, r = -1;
+
+	while(n<DIAG_MAX && src[n]){
+		buf[n] = src[n];
+		n++;
+	}
+	buf[n] = 0;
+	fs_lock();
+	if(f_open(&fp, BOOTLOG_PATH, FA_WRITE|FA_OPEN_APPEND)==FR_OK){
+		if(f_write(&fp, buf, n, &wr)==FR_OK && (int)wr==n)
+			r = n;
+		f_close(&fp);
+	}
+	fs_unlock();
+	printk("diag: appended %d bytes to %s\n", r, BOOTLOG_PATH);
+	return r;
+}
+
 static void svc_thread(void *arg)
 {
 	while(1){
@@ -738,7 +764,7 @@ static void svc_thread(void *arg)
 			 * event 22: whether the header is still hidden. */
 			cdb_event(0x22, hdr_hidden, 0, 0);
 			cdb_log_state();
-			cdb_log_save("/SAROO/fw_bootlog.txt");
+			cdb_log_save(BOOTLOG_PATH);
 			header_restore();
 			drive_stop_all();
 			trans_reset();
@@ -790,6 +816,9 @@ static void svc_thread(void *arg)
 			leds_apply();
 			leds_save();
 			r = leds_on;
+			break;
+		case MC_DIAG:
+			r = diag_append();
 			break;
 		default:
 			if(cmd)

@@ -1,7 +1,8 @@
 # Rip a disc to the SD card (plan, for review)
 
-Status: proposal, nothing implemented. Written 2026-11-01 from a read of
-`saturn/cdboot.c`, `mcu/disc.c`, `mcu/fw.h`, `saturn/menu.c` and
+Status: proposal. Phase 1 (measure, read the TOC) is written and awaits a
+hardware reading; nothing else is implemented. Written 2026-11-01 from a read
+of `saturn/cdboot.c`, `mcu/disc.c`, `mcu/fw.h`, `saturn/menu.c` and
 `fpga/DESIGN.md`. Nothing here has run on hardware.
 
 ## Framing
@@ -158,10 +159,45 @@ whether the FPGA needs work.
 - **SD write speed.** A slow card limits the rip more than the drive does on
   a 2x read. The progress screen should show the bottleneck.
 
+## Phase 1 diagnostics (written)
+
+Start page, **Drive diagnostics** (`diag_run` in `saturn/menu.c`,
+`cdboot_read_toc` in `saturn/cdboot.c`, `MC_DIAG` in `mcu/main.c`). It:
+
+- Times 1000 `ss_call(MC_AREA, <the console's own area>)`, a no-op, with
+  `SS_TIMER`, and reports the average. `SS_TIMER` is assumed to tick at 1 MHz:
+  `SSMaster.v` adds 1 every 100 FPGA clocks and the FPGA clock is the 50 MHz
+  oscillator times 2 (`mainpll.v`). That comes from the RTL, not a
+  measurement; the log also gives the ticks counted during a 20 ms `msleep`
+  (timed by the SH-2's FRT), which should read near 20000. This is option C's
+  measurement.
+- Bursts 16-bit reads, then writes, then a checked read-back over 2048 words
+  x 8 passes at Saturn `0x22200000` (SDRAM offset `0x200000`), from loops
+  copied to work RAM so instruction fetches stay off the A-bus. The area is
+  unused by the code in the tree (the list/meta/message/info/log/path blocks
+  are at `0x80000`-`0xc7000`, the RAM cart at `0x400000`-`0x7fffff`, packs at
+  `0x800000` up, `ssfirm.bin` and its font below `0x76000`); the test saves
+  what it overwrites and puts it back. The window is the one the menu already
+  uses, so this measures option A's path with no FPGA change. The code shows
+  only that the path exists and what it will report; the rate it can sustain
+  next to the SD writes and the 1x/2x drive is not known until it runs. Read
+  and write are not the whole story for A: the MCU's side of the same memory
+  (a `f_write` from it) is not measured here.
+- Reads the TOC from the real drive: drive on, wait for it to settle, Get
+  TOC (`0x0200`), 102 words of 32 bits from the data port, End Transfer. A
+  disc that is still being read answers with the WAIT flag and is asked again
+  for 5 s. No disc, a drive that isn't ready and errors are reported on screen
+  and in the log. The drive is switched off afterwards, as the CD row does.
+- Sends the text to the MCU (`MC_DIAG`, `0x010b`: the text at `MSG_ADDR`),
+  which appends it to `/SAROO/fw_bootlog.txt`. An MCU without the command
+  answers -1, which the menu reports as "not logged". The file is rewritten
+  by the boot log when the menu starts after a game, so read it first.
+
 ## Phasing
 
 1. Measure the mailbox round trip on hardware and read the TOC from the
    drive into the boot log. Nothing written to SD yet.
+   **Code written, not run on hardware.** See "Phase 1 diagnostics" below.
 2. Saturn read loop for one data track, sending to the MCU through the
    chosen channel. Write a `.bin` only; compare against a known image.
 3. Full disc: all tracks, audio, the `.cue`, the `.rip` marker and resume.

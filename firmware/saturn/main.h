@@ -258,6 +258,7 @@ int smpc_area(void);
 void cdboot_drive_on(void);
 void cdboot_drive_off(void);
 int  cdboot_drive_status(void);
+int  cdboot_read_toc(u32 *toc);   /* 102 entries; see cdboot.c */
 int  cdboot_auth(void);
 int  cdboot_read_ip(void);
 int  cdboot_area_ok(u8 *ip, int area);

@@ -49,7 +49,9 @@ Now that I have fully embraced the era of AI slop-fest, I present to you, reader
 **Not yet**
 
 - Ripping a disc in the drive to the SD card is planned
-  ([`firmware/RIP_TO_SD.md`](firmware/RIP_TO_SD.md)) but not implemented.
+  ([`firmware/RIP_TO_SD.md`](firmware/RIP_TO_SD.md)). Only its measuring step,
+  **Drive diagnostics** on the Start page, is written; it has not run on
+  hardware.
 - MCU and ssfirm updates still come from the Mac through `install.sh`, not
   from the menu.
 

@@ -17,6 +17,7 @@ CMOK, DRDY, CSCT, BFUL, PEND, DCHG, ESEL, EHST, ECPY, EFLS, SCDQ = (
 STATUS = {0: "BUSY", 1: "PAUSE", 2: "STANDBY", 3: "PLAY", 4: "SEEK", 5: "SCAN",
           6: "OPEN", 7: "NODISC", 0xFF: "REJECT"}
 MC_HELLO, MC_LIST, MC_MOUNT, MC_BOOT = 0x0102, 0x0103, 0x0104, 0x0105
+MC_DIAG = 0x010B
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 layout = dict(l.split() for l in open(os.path.join(HERE, "cards/fw/layout.txt")))
@@ -411,6 +412,21 @@ check(found, "logged get_sector_num shows the real response (29 sectors)")
 print("log file")
 ok, v = ss(MC_HELLO)
 check(b"log: saved" in m.console, "previous boot's log written to the card")
+
+print("drive diagnostics")
+text = (b"\r\n# drive diagnostics (menu, test)\r\nmailbox: 1000 x ss_call(MC_AREA) took 41000 ticks\r\n"
+        b"track  1: ctl/adr 41 (data) FAD 150\r\n\0")
+m.uc.mem_write(0x61000000 + 0x0A0000, text)
+ok, v = ss(MC_DIAG)
+check(ok and v == len(text) - 1, "MC_DIAG appended %d bytes (%d)" % (len(text) - 1, v))
+check(b"diag: appended" in m.console, "append logged on the console")
+img = bytes(m.sd)
+head = img.find(b"entries. n  time_s")
+at = img.find(b"# drive diagnostics (menu, test)")
+check(head >= 0 and at > head and b"track  1: ctl/adr 41 (data) FAD 150" in img[at:at + 400],
+      "boot log keeps its entries and the diagnostics follow them on the card")
+ok, v = ss(0x01FF)
+check(ok and v == -1, "an unknown command still answers -1 (what an old MCU does for MC_DIAG)")
 
 print("\n%s (%d failures)" % ("PASS" if not fails else "FAIL", len(fails)))
 if fails:

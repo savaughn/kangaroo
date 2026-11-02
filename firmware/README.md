@@ -203,7 +203,15 @@ is staged in `/SAROO/update`. **Update FPGA now** asks for a second A press,
 then shows a "Don't turn off the console" modal while the MCU flashes the
 bitstream. On success it asks for a power cycle; on failure it says no update
 was written. **Turn the cart LEDs off** (or on) switches both debug LEDs on the cart; the
-choice is saved (see the `saroocfg.txt` section).
+choice is saved (see the `saroocfg.txt` section). **Drive diagnostics** (A) is the
+first step toward ripping a disc ([RIP_TO_SD.md](RIP_TO_SD.md)): it times the mailbox
+and a burst of 16-bit accesses to the cart SDRAM, reads the disc's TOC from the
+real drive without resetting the console, shows the summary and has the MCU
+append the full text (timings, each track's control/ADR and FAD) to
+`/SAROO/fw_bootlog.txt`. It takes a few seconds, writes nothing else to the
+card, and leaves the drive off as **Boot the CD in the drive** does. The next
+boot's log, written when the menu starts after a game, replaces the file. It is
+untested on hardware.
 
 After the games, All lists **Boot the CD in the drive** (the FPGA hands the
 bus back to the real CD block, then the console resets), then **Run last game:
@@ -222,7 +230,7 @@ this screen.
 
 ## Tested
 
-In the emulator (`../emu`, `fwtest.py`), 78 checks pass:
+In the emulator (`../emu`, `fwtest.py`), 83 checks pass:
 
 - Menu: list (sorted), mount with per-game settings, boot handover, header
   hide and restore.
@@ -268,5 +276,6 @@ not been on hardware yet.
 - MCU and ssfirm updates from the menu. Those are copied from the Mac with
   `install.sh`. The FPGA can be updated from the Start page (see Menu).
 - Ripping a disc to the SD card. The plan, with open questions, is in
-  [RIP_TO_SD.md](RIP_TO_SD.md); nothing in it is implemented or tested on
+  [RIP_TO_SD.md](RIP_TO_SD.md); only the measuring step (Start page, Drive
+  diagnostics) is written, and nothing in it is tested on
   hardware.

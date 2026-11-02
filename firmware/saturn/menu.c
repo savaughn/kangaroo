@@ -20,6 +20,7 @@
 #define MC_FPGA_CHECK  0x0108
 #define MC_FPGA_UPDATE 0x0109
 #define MC_LEDS 0x010a
+#define MC_DIAG 0x010b
 #define HELLO_LEDS_OFF 0x0004
 #define BOOT_REAL_DISC 1
 #define BOOT_LOADER 2
@@ -30,6 +31,7 @@
 #define MOUNT_CARTBOOT 0x4000
 
 #define LIST_ADDR  0x22080000
+#define MSG_ADDR   0x220a0000
 #define INFO_ADDR  0x220a1000
 /* Offsets in the MCU's info block (mcu/fw.h). */
 #define INFO_FPGA_ID   0x04
@@ -556,6 +558,7 @@ static int handle_log(int ctrl)
 /* Start: build information, and the FPGA update from /SAROO/update. */
 #define INFO_FLASH 4   /* the "Update FPGA" row */
 #define INFO_LEDS  5   /* the "Turn the cart LEDs off" row */
+#define INFO_DIAG  6   /* the "Drive diagnostics" row */
 
 static MENU_DESC info;
 static int info_staged, info_confirm;
@@ -605,6 +608,256 @@ static void flash_fpga(void)
 	snprintf(info_note, sizeof(info_note), "No update written (file missing?)");
 }
 
+/*
+ * Drive diagnostics (rip phase 1, firmware/RIP_TO_SD.md): times the mailbox
+ * and bursts to the cart SDRAM, reads the disc's TOC from the real drive, and
+ * has the MCU append the text to /SAROO/fw_bootlog.txt. Writes nothing else.
+ *
+ * SS_TIMER ticks once per 100 FPGA clocks (ss_timer_feed in SSMaster.v); the
+ * FPGA clock is the 50 MHz oscillator x2 (mainpll.v), so 1 tick = 1 us. The
+ * rate is from the RTL, not measured: the log also gives the ticks that
+ * SS_TIMER counted in a 20 ms msleep (FRT based), which should be near 20000.
+ *
+ * The cart-SDRAM scratch is Saturn 0x22200000 (window offset 0x200000, in the
+ * ROM-cart half, past ssfirm.bin and its font which end at 0x76000). Nothing in
+ * mcu/ uses it: LIST/META/MSG/INFO/CLOG/PATH sit at 0x80000-0xc7000 (fw.h), the
+ * RAM cart at 0x400000-0x7fffff and translation packs at 0x800000-0xffffff;
+ * only load_rom() reaches over it, and that replaces the menu. The test
+ * saves and restores what it overwrites anyway.
+ */
+#define DIAG_MAX     4000      /* mcu/fw.h: longest MC_DIAG text */
+#define DIAG_TICK_HZ 1000000
+#define DIAG_CALLS   1000
+#define DIAG_SCRATCH 0x22200000
+#define DIAG_WORDS   2048
+#define DIAG_PASSES  8
+#define DIAG_HRAM    0x06080000
+#define DIAG_SEED    0x1234
+#define DIAG_MAXTRACK 99
+
+static char diag_text[DIAG_MAX];
+static int diag_len;
+static u16 diag_save[DIAG_WORDS];
+static u32 diag_toc[102];
+static char diag_sum[10][64];
+
+static void diag_add(char *line)
+{
+	int n = strlen(line);
+	if(diag_len+n>=DIAG_MAX-1)
+		return;
+	memcpy(diag_text+diag_len, line, n+1);
+	diag_len += n;
+}
+
+#define DLINE(...) do{ char l_[96]; snprintf(l_, sizeof(l_), __VA_ARGS__); diag_add(l_); }while(0)
+
+/* SS_TIMER is read as two 16-bit halves; take a read that no carry tore. */
+static u32 ss_ticks(void)
+{
+	u32 a = SS_TIMER, b = SS_TIMER;
+	while(b-a>1000){
+		a = b;
+		b = SS_TIMER;
+	}
+	return b;
+}
+
+/* 16-bit accesses to the cart SDRAM: read, write seed+index, and read back
+ * counting the words that differ from that. They are copied to work RAM and run
+ * there (as auth_hram is), so their instruction fetches and spills stay off
+ * the A-bus that is being timed; they call nothing. Few variables, so GCC
+ * keeps them all in registers (checked in the disassembly). */
+static int burst_rd(volatile u16 *p, int words, int passes)
+{
+	int v = 0;
+	for(int k=0; k<passes; k++){
+		volatile u16 *q = p;
+		for(int i=0; i<words; i+=4){
+			v += q[0]; v += q[1]; v += q[2]; v += q[3];
+			q += 4;
+		}
+	}
+	return v;
+}
+
+static int burst_wr(volatile u16 *p, int words, int passes, int seed)
+{
+	for(int k=0; k<passes; k++){
+		volatile u16 *q = p;
+		int x = seed;
+		for(int i=0; i<words; i+=4){
+			q[0] = x; q[1] = x+1; q[2] = x+2; q[3] = x+3;
+			q += 4;
+			x += 4;
+		}
+	}
+	return 0;
+}
+
+static int burst_ck(volatile u16 *p, int words, int passes, int seed)
+{
+	int bad = 0;
+	for(int k=0; k<passes; k++){
+		volatile u16 *q = p;
+		int x = seed;
+		for(int i=0; i<words; i+=4){
+			bad += q[0]!=(x&0xffff);
+			bad += q[1]!=((x+1)&0xffff);
+			bad += q[2]!=((x+2)&0xffff);
+			bad += q[3]!=((x+3)&0xffff);
+			q += 4;
+			x += 4;
+		}
+	}
+	return bad;
+}
+static void burst_end(void) { }
+
+static u32 diag_rate(u32 bytes, u32 ticks)
+{
+	return ticks? bytes*1000/ticks : 0;      /* KB/s at 1 tick = 1 us */
+}
+
+static void diag_run(void)
+{
+	char *working[] = { "Drive diagnostics", "Measuring (about 10 s) ..." };
+	char *sl[10];
+	u32 ctrl, t_cal, t_mb, t_rd, t_wr, t_ck, t_wait, t_toc;
+	int i, bad, rest = 0, n = 0, s, toc_r = -9, log;
+	volatile u16 *sc = (volatile u16 *)DIAG_SCRATCH;
+	int (*rd)(volatile u16 *, int, int) = (void *)(DIAG_HRAM + (int)burst_rd - (int)burst_rd);
+	int (*wr)(volatile u16 *, int, int, int) = (void *)(DIAG_HRAM + (int)burst_wr - (int)burst_rd);
+	int (*ck)(volatile u16 *, int, int, int) = (void *)(DIAG_HRAM + (int)burst_ck - (int)burst_rd);
+	u32 words = DIAG_WORDS*DIAG_PASSES, bytes = words*2;
+
+	menu_modal(working, 2);
+	diag_len = 0;
+	diag_text[0] = 0;
+
+	/* The timer's rate against the FRT's. */
+	SS_TIMER = 0;
+	msleep(20);
+	t_cal = ss_ticks();
+
+	/* One ss_call, averaged: a no-op, the console's own area code again. */
+	SS_TIMER = 0;
+	for(i=0; i<DIAG_CALLS; i++)
+		ss_call(MC_AREA, console_area);
+	t_mb = ss_ticks();
+
+	/* The cart-SDRAM window: read, save, write, read back and check, restore. */
+	t_rd = t_wr = t_ck = 0;
+	bad = -1;
+	if((int)burst_rd<(int)burst_wr && (int)burst_wr<(int)burst_ck && (int)burst_ck<(int)burst_end &&
+	   (int)burst_end-(int)burst_rd<=0x400){
+		memcpy((void *)DIAG_HRAM, (void *)burst_rd, (int)burst_end-(int)burst_rd);
+		SS_TIMER = 0;
+		rd(sc, DIAG_WORDS, DIAG_PASSES);
+		t_rd = ss_ticks();
+		for(i=0; i<DIAG_WORDS; i++)
+			diag_save[i] = sc[i];
+		SS_TIMER = 0;
+		wr(sc, DIAG_WORDS, DIAG_PASSES, DIAG_SEED);
+		t_wr = ss_ticks();
+		SS_TIMER = 0;
+		bad = ck(sc, DIAG_WORDS, DIAG_PASSES, DIAG_SEED);
+		t_ck = ss_ticks();
+		for(i=0; i<DIAG_WORDS; i++)
+			sc[i] = diag_save[i];
+		for(i=0; i<DIAG_WORDS; i++)
+			rest += sc[i]!=diag_save[i];
+	}
+
+	/* The disc, from the real drive; the Saturn is not reset. The drive is
+	 * left as the CD row of the All view leaves it: off, FPGA answering. */
+	cdboot_drive_on();
+	SS_TIMER = 0;
+	s = drive_wait(15000, 0);
+	t_wait = ss_ticks();
+	t_toc = t_wait;
+	if(s==STATUS_PAUSE || s==STATUS_STANDBY || s==STATUS_PLAY){
+		toc_r = cdboot_read_toc(diag_toc);
+		t_toc = ss_ticks();
+	}
+	cdboot_drive_off();
+
+	DLINE("\n# drive diagnostics (menu, ssfirm v%s)\n", KANGAROO_VERSION);
+	DLINE("timer: assumed %u Hz (FPGA clock 100 MHz / 100); a 20 ms msleep read %u ticks\n",
+		DIAG_TICK_HZ, t_cal);
+	DLINE("mailbox: %d x ss_call(MC_AREA) took %u ticks = %u ns each\n",
+		DIAG_CALLS, t_mb, t_mb*1000/DIAG_CALLS);
+	DLINE("cart sdram: scratch %08x, %d words x %d passes, 16-bit accesses run from work RAM\n",
+		DIAG_SCRATCH, DIAG_WORDS, DIAG_PASSES);
+	if(bad<0)
+		DLINE("cart sdram: not run (burst functions not laid out as expected)\n");
+	else{
+		DLINE("cart sdram: read  %u ticks, %u ns/word, %u KB/s\n", t_rd, t_rd*1000/words, diag_rate(bytes, t_rd));
+		DLINE("cart sdram: write %u ticks, %u ns/word, %u KB/s\n", t_wr, t_wr*1000/words, diag_rate(bytes, t_wr));
+		DLINE("cart sdram: check %u ticks, %u ns/word; %d of %u words wrong; scratch restored %s\n",
+			t_ck, t_ck*1000/words, bad, words, rest? "NO" : "yes");
+	}
+	if(toc_r==0){
+		int first = (diag_toc[99]>>16)&0xff, last = (diag_toc[100]>>16)&0xff;
+		int type = (diag_toc[99]>>8)&0xff;
+		DLINE("toc: drive ready after %u ms, TOC read in %u ms\n", t_wait/1000, (t_toc-t_wait)/1000);
+		if(first<1 || last>DIAG_MAXTRACK || first>last){
+			DLINE("toc: invalid, A0 %08x A1 %08x lead-out %08x\n",
+				diag_toc[99], diag_toc[100], diag_toc[101]);
+		}else{
+			DLINE("toc: tracks %d-%d, disc type %02x, A0 %08x A1 %08x\n",
+				first, last, type, diag_toc[99], diag_toc[100]);
+			for(i=first; i<=last; i++){
+				u32 e = diag_toc[i-1];
+				if(e==0xffffffff)
+					DLINE("track %2d: no entry\n", i);
+				else
+					DLINE("track %2d: ctl/adr %02x (%s) FAD %d\n",
+						i, e>>24, (e>>24)&0x40? "data" : "audio", e&0xffffff);
+			}
+			DLINE("lead-out: ctl/adr %02x FAD %d\n", diag_toc[101]>>24, diag_toc[101]&0xffffff);
+			n = last-first+1;
+		}
+	}else if(toc_r==-9){
+		DLINE("toc: not read, drive status %02x after %u ms\n", s, t_wait/1000);
+	}else{
+		DLINE("toc: Get TOC failed (%d) after %u ms, drive status %02x\n", toc_r, t_toc/1000, s);
+	}
+
+	/* The MCU appends it; an older MCU answers -1 to the unknown command. */
+	memcpy((void *)MSG_ADDR, diag_text, diag_len+1);
+	log = ss_call(MC_DIAG, 0);
+
+	snprintf(diag_sum[0], 64, "Drive diagnostics");
+	snprintf(diag_sum[1], 64, "Mailbox: %u.%02u us per call", t_mb/DIAG_CALLS, (t_mb*100/DIAG_CALLS)%100);
+	snprintf(diag_sum[2], 64, "Cart RAM write: %u KB/s, %u ns/word", diag_rate(bytes, t_wr), t_wr*1000/words);
+	snprintf(diag_sum[3], 64, "Cart RAM read: %u KB/s, %u ns/word", diag_rate(bytes, t_rd), t_rd*1000/words);
+	if(bad<0)
+		snprintf(diag_sum[4], 64, "Cart RAM test not run");
+	else
+		snprintf(diag_sum[4], 64, "Cart RAM check: %d wrong of %u words", bad, words);
+	if(n)
+		snprintf(diag_sum[5], 64, "Disc: %d tracks, lead-out FAD %d", n, diag_toc[101]&0xffffff);
+	else if(toc_r==-9 && (s==STATUS_OPEN || s==STATUS_NODISC))
+		snprintf(diag_sum[5], 64, "No disc in the drive");
+	else if(toc_r==-9)
+		snprintf(diag_sum[5], 64, "The drive isn't ready (status %02x)", s);
+	else
+		snprintf(diag_sum[5], 64, "Can't read the TOC (%d)", toc_r);
+	if(log>=0)
+		snprintf(diag_sum[6], 64, "Log: %d bytes added to fw_bootlog.txt", log);
+	else
+		snprintf(diag_sum[6], 64, "Not logged (old MCU, or SD error)");
+	snprintf(diag_sum[7], 64, "A or B: back");
+	for(i=0; i<8; i++)
+		sl[i] = diag_sum[i];
+	menu_modal(sl, 8);
+	do{
+		ctrl = conio_getc();
+		msleep(20);
+	}while(!BUTTON_DOWN(ctrl, PAD_A) && !BUTTON_DOWN(ctrl, PAD_B));
+}
+
 static void info_led_label(void)
 {
 	snprintf(info.items[INFO_LEDS], 96, "Cart LED: %s", leds_on? "on" : "off");
@@ -614,6 +867,10 @@ static int info_handle(int ctrl)
 {
 	if(BUTTON_DOWN(ctrl, PAD_B) || BUTTON_DOWN(ctrl, PAD_START))
 		return MENU_EXIT;
+	if(BUTTON_DOWN(ctrl, PAD_A) && info.current==INFO_DIAG){
+		diag_run();
+		return MENU_RESTART;
+	}
 	if(BUTTON_DOWN(ctrl, PAD_A) && info.current==INFO_LEDS){
 		leds_toggle();
 		info_led_label();
@@ -681,6 +938,7 @@ static void info_fill(void)
 	info_flash_label();
 	add_menu_item(&info, "");   /* INFO_LEDS, set by info_led_label() */
 	info_led_label();
+	add_menu_item(&info, "Drive diagnostics (A: run, about 10 s)");   /* INFO_DIAG */
 }
 
 /* The game a row boots: the last-game row boots the last game played. */

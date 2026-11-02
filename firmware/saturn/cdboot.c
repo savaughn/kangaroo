@@ -98,6 +98,50 @@ int cdboot_drive_status(void)
 	return cd_status();
 }
 
+/* Get TOC (0x0200), the way the BIOS and SAROO's cdc_get_toc do it: the
+ * response is CR2 = 0xcc words, DRDY rises, the data port gives 102 entries
+ * of 32 bits, End Transfer closes it (mcu/cdb.c cmd_get_toc is the other
+ * side). Entries 0-98 are tracks 1-99 (control<<4|ADR, then a 24-bit FAD, or
+ * ffffffff); 99 is A0 (byte 1 first track, byte 2 disc type), 100 is A1 (byte
+ * 1 last track), 101 the lead-out. While the drive is still reading the disc
+ * the command answers with the WAIT flag and no data: asked again for about
+ * 5 s. Changes no selector, filter or play state. 0, or -1 not answered or
+ * rejected, -2 still busy, -3 no data transfer offered, -4 DRDY never came,
+ * -5 an unexpected length. */
+int cdboot_read_toc(u32 *toc)
+{
+	CDCMD r;
+	int res = -2;
+
+	for(int n=0; n<50; n++){
+		HIRQ = ~HIRQ_DRDY;
+		if(cd_cmd(0, 0x0200, 0, 0, 0, &r))
+			return -1;
+		int st = r.cr1>>8;
+		if(st&STATUS_WAIT){
+			msleep(100);
+			continue;
+		}
+		if(!(st&STATUS_TRANSFER) || r.cr2!=0xcc){
+			res = (st&STATUS_TRANSFER)? -5 : -3;
+			break;
+		}
+		int i;
+		for(i=0; i<0x240000 && !(HIRQ&HIRQ_DRDY); i++);
+		if(i==0x240000)
+			res = -4;
+		else{
+			for(i=0; i<102; i++)
+				toc[i] = CDB_DATA;
+			res = 0;
+		}
+		break;
+	}
+	if(res!=-2)
+		cd_end_trans();
+	return res;
+}
+
 /******************************************************************************/
 /* JHL auth hack
  *
