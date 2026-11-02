@@ -1,7 +1,8 @@
 # SD-card saves on the SAROO card (plan, for review)
 
-Status: proposal, nothing implemented. Captures the design discussed on
-2026-10-31 so it can be reviewed later.
+Status: proposal. The Mednafen spike (todo item 9, step 1) is done and its
+findings are in "Verified contract" at the end. No RTL or MCU code yet.
+Captures the design discussed on 2026-10-31.
 
 ## Framing
 
@@ -66,6 +67,9 @@ The rest of this plan assumes **A**.
 
 ### SD file format
 
+- Superseded for the SD copy (todo item 9): saves live on the SD as `.BUP`
+  files, and the MCU builds the cart image from them on mount. See "Verified
+  contract", "SD side". The text below is the earlier whole-image idea.
 - One image file = one emulated cart (e.g. `/SAROO/BACKUP/bram.img`), matching
   the memory image the Saturn sees, so existing Saturn save editors and
   SAROO's own dump format can read it. This is what "interact with saves on
@@ -124,3 +128,252 @@ The rest of this plan assumes **A**.
 2. FPGA backup window + ID on the Phase-1 base; sim it.
 3. MCU load/flush/dirty/atomic-write + `saroocfg.txt`.
 4. Hardware bring-up and the TESTPLAN checks.
+
+## Verified contract (spike, 2026-11-01)
+
+Sources: Mednafen 1.32.1 `src/ss/cart/backup.cpp`, `cart.cpp`, `extram.cpp`;
+stock BIOS images driven in the headless harness (`emu/mednafen/ssrun`,
+`--backend stock`, `--cart backup`); `rtl/SSMaster.v`, `rtl/memhub.v`,
+`rtl/tsdram.v`, `mcu/fw.h`; `SAROO/tools/savetool/` for the PC format. "Run"
+means observed here; "read" means taken from source; "inferred" is neither.
+Emulator only. Nothing here was run on a console, and Mednafen's bus timing is
+not the real A-bus timing.
+
+### Device contract (what the BIOS sees)
+
+| Item | Value | Source |
+|---|---|---|
+| Chip select | CS1, `0x04000000`-`0x04FFFFFF` | `backup.cpp` `CS01_SetRW8W16(0x04000000,0x04FFFFFF)`, read |
+| ID byte | `0x21` at `0x04FFFFFF` (the word at `0x04FFFFFE` reads `0x0021`; Mednafen returns the high byte as 0, data words return `0xFFxx`) | `backup.cpp`, read; BIOS read it in every run |
+| Size | 512 KiB of data (`0x80000` bytes) | `backup.cpp`, read |
+| Stride | one data byte per 16-bit bus word, on the odd byte (D7-D0): card byte `k` is at address `0x04000000 + 2k + 1`; index is `(A>>1) & 0x7FFFF`, so the window repeats every 1 MiB | `backup.cpp`, read |
+| Reads | 16-bit; value is `0xFF00 \| byte` | read |
+| Writes | only a write with `A` odd stores, and it stores D7-D0; a write to an even address is dropped | read. The BIOS format and copy did only byte writes at odd addresses (run) |
+| Pre-format | Mednafen starts with `BackUpRam Format` repeated across the first `0x200` bytes, rest zero | `backup.cpp`, read |
+| Other cart IDs on CS1 | RAM carts return `0x5A` (1 MB) or `0x5C` (4 MB) in `0x04F00000`-`0x04FFFFFF` | `extram.cpp`, read |
+
+The BIOS reads each byte as a pair of 16-bit reads in Mednafen's trace
+(`0x04FFFFFC` then `0x04FFFFFE`). Only the odd byte is used by the code seen
+(below), so what `0x04FFFFFC` returns is not known to matter; it is ordinary
+card data (byte `0x7FFFE`) in Mednafen.
+
+### What the stock BIOS does (run, plus disassembly of RAM)
+
+BIOS versions driven: JP V1.01 (`sega_101.bin`), NTSC-US V1.01a
+(`mpr-17933.bin`, on-screen "NTSC-4-V1.01a"), and `saturn_bios.bin`
+(unidentified; same trace as JP). The three show the same accesses; the library
+sits at `0x06080000` on JP and `0x060F0000` on US. Disassembly was of the JP
+library as dumped from work RAM after boot, with the toolchain's
+`sh-elf-objdump`; the library is not stored as plain code in the ROM (it is
+relocated; the `BackUpRam Format` string and a `0x04FFFFFF` literal are not in
+the ROM text), so a static disassembly of the ROM alone does not show it.
+No BIOS bytes or listings are in the repo.
+
+1. Detection, at boot and again when a game calls the library. Code in BIOS-made
+   work RAM reads the byte at `0x24FFFFFF` (the cache-through alias of
+   `0x04FFFFFF`). `id & 0xE0 == 0x20` selects the backup-cart path. A second
+   read takes `id & 7` as a size code: 0 and 1 give `0x400` units of `0x200`
+   bytes, 2 gives `0x800` x `0x200`, 3 gives `0x1000` x `0x200`, 4 gives
+   `0x1000` x `0x400`; above 4 is an error. Read as block count by block size,
+   those are 512 KB, 512 KB, 1 MB, 2 MB, 4 MB (inferred; only code 1, ID `0x21`,
+   was run, and it gave 512-byte blocks). `id & 0xE0 == 0` takes a different
+   path that checks bytes at `0x24000001` and `0x24000003` for `0x1F`, `0x5B` or
+   `0xA4` (not explored).
+2. Format check. The library takes the device base and block size from its
+   state block (pointer at `0x06000354`) and scans the first block, odd bytes
+   only, for the 16 bytes `BackUpRam Format` starting at any offset. Found:
+   formatted. Not found: unformatted.
+3. Unformatted device: the BIOS shows "Cartridge RAM backup not prepared ...
+   initialize it in the Memory Manager" at boot (screenshot, run) and the
+   Manager lists "Memory available: 0". It does not format on its own.
+4. Format (Memory Manager, Cartridge Memory, Clear, Yes), run: 32 copies of
+   the 16-byte signature are written first, `0x200` bytes at odd addresses
+   `0x04000001`..`0x040007FF`, then every other byte of the card is written
+   zero. 524,288 byte writes in all (the whole 512 KiB). No other nonzero data.
+   Reads afterwards: about 1.06 M, a scan of the card.
+5. Boot over a preformatted card: no message, no writes. About 10 k reads.
+
+Patch-free detection: proven in the emulator. Stock BIOS, stock (Mednafen) CD
+block, no cart firmware, no resident code of ours. Every access to the window
+came from BIOS-installed code (PC `0x0600122E`, `0x06080xxx` or `0x060F0xxx`).
+Detection, the unformatted message, format, copy-in and a second boot that
+lists the save all ran without any patch.
+
+Round trip (run): a 1-item internal save was copied to the cart in the Memory
+Manager (512 byte writes, one block). A fresh boot (new internal memory,
+card image reloaded, which stands in for reset and power cycle) listed it under
+Cartridge Memory with "Memory available: 8071"; the card was not written during
+that boot. Not driven: a game writing its own save (four JP games were run
+with a formatted card and scripted button presses and never touched the card
+beyond the boot scan), so the games' own `BUP_Write` path is exercised only
+through the Manager's copy, which uses the same library.
+
+### On-card layout (run for the first two blocks; chain format read from savetool)
+
+- Block size `0x200` for ID `0x21` (run). Block 0: the signature, 32 copies in
+  `0x200` bytes. Block 1: zero (the BIOS writes zero; savetool treats blocks 0
+  and 1 as reserved). Saves start at block 2. No allocation bitmap is written:
+  everything outside block 0 stays zero until a save arrives (555 nonzero bytes
+  after one copy: 512 signature, 43 save).
+- First block of a save (run, block 2 at `0x400`): u32 `0x80000000`; bytes 4-14
+  the name, `SPIKETEST01`, NUL padded in byte 15 position (name field 12 bytes,
+  11 characters); byte `0x0F` language; `0x10` comment (10 bytes); `0x1A` date
+  u32; `0x1E` data size u32; `0x22` u16 block list terminated by `0x0000`; data
+  follows the terminator (at `0x24` for a one-block save). Multi-byte values
+  are big endian. The values written were ones I put in the internal save and
+  the BIOS copied them unchanged, so this confirms the BIOS reads and writes this
+  layout, not that every field means what savetool says.
+- Continuation blocks, free-block rule and the multi-block chain: from
+  `ss_bup.c` (read, not run on the BIOS): a continuation block starts with a
+  4-byte header and carries data or more list from byte 4; the list holds the
+  block numbers after the first. `ss_bup.c` assumes the 32 KB internal card
+  (64-byte blocks, 512 blocks), so it cannot read a `0x200`-block cart as is.
+  Not tested on the BIOS; test with a save larger than one block before the
+  MCU walker is written.
+- Date: the BIOS library's own format; not decoded here.
+
+### `.BUP` (PC tool) format
+
+Source: `SAROO/tools/savetool/bup_format.h` and `ss_bup.c` (read; the licence
+is unchecked, so this is a description, not copied code). Credit in that header:
+Cafe-Alpha. Not checked against any PC save tool here, and no web reference
+was consulted.
+
+- 64-byte header then the save data (`datasize` bytes). Header, big endian:
+  `0x00` `Vmem`; `0x04` u32 save id; `0x08` 4 bytes usage counters; `0x0C` 4
+  unused; `0x10` name (12); `0x1C` comment (11); `0x27` language; `0x28` date
+  u32; `0x2C` data size u32; `0x30` u16 block size; `0x32` u16 pad; `0x34` date
+  u32 again; `0x38` 8 unused.
+- savetool's own export fills magic, name, comment, language, date and data
+  size, and leaves save id, counters and block size zero. A tool that reads
+  `.BUP` evidently tolerates that; unverified here. Required fields for our
+  writer: not established.
+- The header holds one directory record, so one `.BUP` is one save. A `.BUP`
+  cannot carry several saves.
+- savetool also has a `.SRO` ("SSAVERAW") export, its own wrapper with a CRC;
+  not relevant here.
+
+### SD side: who owns a save
+
+The save header has a name, comment, language, date and size, and no product
+ID. The card is one shared pool: any game sees every save, as on a real
+cartridge. So the MCU cannot tell from the card which game a save belongs to.
+`todo.md` says both "one `.BUP` per save" and "one `.BUP` file per game"; the
+format allows only the first. Options, not decided:
+
+- A. Folder per game, one `.BUP` per save: `/SAROO/BACKUP/<product-id>/NAME.BUP`.
+  The MCU attributes a save to the mounted game when it first appears or changes
+  at flush. Mount loads that folder (plus, optionally, a shared folder).
+- B. One flat folder of `.BUP` files plus a small index mapping name to game.
+- C. One file per game in a container of our own (several `.BUP` records
+  back to back). Not readable by PC tools without a splitter; only fits the
+  wording "one file per game".
+- D. One `.BUP` per game, holding only that game's single save. Fails for
+  games that keep several saves, and for a second save slot.
+
+Isolation (only this game's saves on the mounted card) changes what a game can
+see: a game that reads another game's save (cross-title data) would not find
+it. Whole-pool mount avoids that, at the cost of the 512 KB being shared.
+
+### What the RTL must decide and show
+
+Stock behaviour (read): `ss_ram_cs = ~SS_CS0`, so `memhub` serves only CS0. CS1
+is not routed to SDRAM. It is answered by the constant mux `ss_cs1_data_out`:
+for any `SS_ADDR[23:16] == 0xFF` with `SS_CTRL[13:12]` of `10` or `11` it returns
+`0xFF5A` (1 MB RAM cart) or `0xFF5C` (4 MB); otherwise `0xFFFF`. CS1 writes are
+ignored and CS1 reads generate no wait (`SS_WAIT` comes from `memhub` only).
+So the stock FPGA has an ID for RAM carts at CS1 and no backup RAM at all.
+`ss_rd_start` and `ss_wr_start` already fire on any chip select, so the start
+strobes need no change. `SS_CTRL[13:12]` already uses all four values (`00` boot
+ROM, `01` data cart, `10`/`11` RAM carts; MCU defines `CART_ROM 0x1000`,
+`CART_1M 0x2000`, `CART_4M 0x3000`). `ss_reg_ctrl` bits 14, 11-10 and 7-0 are
+unused in the RTL.
+
+Decisions:
+
+1. Mode select. A new `SS_CTRL` bit (14 is free) or a fifth encoding, so the
+   backup window and the `0x21` ID are on for every game not in `1m`/`4m`/`rom:`
+   mode. Backup and RAM/ROM modes are exclusive: both answer CS1 `0x04FFxxxx`
+   with different IDs, so a game in `1m`/`4m` mode loses the card, as on
+   hardware.
+2. Serve CS1 from SDRAM. `ss_ram_cs` becomes `~SS_CS0 | (~SS_CS1 & backup_en)`;
+   the read mux (`ss_ram_data_out` versus `ss_cs1_data_out`) and `SS_WAIT` must
+   follow. The SDRAM address is a new mapping for CS1 (a base plus `A[20:1]`
+   for 512 KB), since `SS_ADDR` has only 24 bits and the chip selects are what
+   tell CS0 and CS1 apart.
+3. Byte lanes. Store card byte `k` at SDRAM byte `base + 2k + 1`. By `ss_ram_din`
+   and the CS0 convention that is the same lane the Saturn drives (D7-D0 goes to
+   the high byte of the SDRAM word, as for any odd CS0 address), inferred, not
+   simulated. Writes: honour only the strobe for D7-D0 and ignore the other, as
+   Mednafen does. Reads: return `0xFF` in the high byte and the stored byte low
+   (the BIOS uses only the low byte).
+4. ID. Return `0x21` at the `0x04FFFFFE`/`0x04FFFFFF` word, ahead of the window
+   read, for a 512 KB card. Mirror the window as Mednafen does (index
+   `(A>>1) & 0x7FFFF`) unless there is a reason not to; the BIOS does not read
+   the mirror. Other sizes (`0x22`-`0x24`) follow from the BIOS table above but
+   were not run: ship `0x21` first.
+5. Initial content. The SDRAM region is not formatted by the FPGA. If the MCU
+   loads nothing, the BIOS shows the "not prepared" screen, which is the
+   correct behaviour for a blank card. The MCU can instead write the 32
+   signature copies (or a loaded image) before the BIOS starts.
+
+What the BIOS must see: at `0x04FFFFFF` (read as byte or the `0x04FFFFFE` word)
+the value `0x21`; at `0x04000001 + 2k` the card byte `k`, stable across
+repeated reads; writes of a byte to an odd address take effect before the next
+read of it; reads within the A-bus wait budget of CS0 (the same Phase 1 deadline;
+CS1 timing on hardware is unmeasured).
+
+### SDRAM and the MCU path
+
+- Size: the schematic (`SAROO/HW/SDRAM.SchDoc`) names Samsung K4S511632B (512
+  Mbit, x16, 64 MB) and `tsdram.v`'s default is a 512 Mb part with the 64 MB
+  map. Not measured on a board.
+- Saturn path (read): `ss_ram_addr = {0, ST_CTRL[12] & SS_SCLK, SS_ADDR[23:0]}`,
+  so the CS0 window is SDRAM bytes `0`-`0xFFFFFF` (page 0). RAM cart modes
+  use `0x400000`-`0x7FFFFF` (`0x02400000`), `TRANS_ADDR` packs from `0x800000`
+  (`0x02800000`-`0x02FFFFFF`).
+- MCU path (read): FMC at `0x61000000` (`SDRAM_BASE`) is a 16 MB window,
+  `st_ram_addr = {ST_CTRL[11:10], fsmc_addr[23:0]}`, so `ST_CTRL[11:10]` picks one
+  of four 16 MB pages. Nothing in `firmware/mcu` sets those bits, so the MCU only
+  ever sees page 0 today.
+- Used in page 0 by the firmware (`fw.h`): `0x000000` ssfirm.bin, `0x080000`
+  game list, `0x0A0000`-`0x0C0000` message, info, pick list, command log, paths.
+  Free: `0x0C1000`-`0x3FFFFF` (rom mode uses `0x000000`-`0x3FFFFF`; backup is
+  exclusive with it), and pages 1-3 (48 MB) that the Saturn cannot reach
+  except through the odd `ST_CTRL[12]` bit.
+- A 512 KB card is 1 MiB of SDRAM at the stride above, so it fits in
+  `0x100000`-`0x1FFFFF` of page 0 with no page switch. A 4 MB card would be 8 MB
+  and needs another page (RTL maps CS1 to page 1, and the MCU sets
+  `ST_CTRL[11:10]` to reach it, with care for other MCU SDRAM users). No
+  shortage of SDRAM either way.
+- The MCU reaches bytes with the same `0x61000000` window; it must step by 2 to
+  walk a card. Bus A and the MCU already share `memhub`, whose write-through
+  cache invalidation covers the MCU writing under a running Saturn.
+
+### MCU cost of walking the on-card format (estimate, nothing written)
+
+`mcuapp.bin` is 59,420 of 65,536 bytes: 6,116 free. Rough Thumb-2 estimates:
+a block scan and chain walk that exports one save to a `.BUP` buffer, 500-700
+bytes; the reverse (allocate blocks, write chain, set header) 700-1,000; `.BUP`
+header build and parse 250-350; the mount-time load and flush-time diff
+(which saves are new or changed, which belong to the game) 600-1,000 on top of
+FatFs calls already linked. Total about 2.0-3.0 KB, roughly 35-50 percent of
+the headroom. RAM for a free-block bitmap: 128 bytes for 1024 blocks. This is
+a guess from the shape of `ss_bup.c` (about 260 lines), not a measurement; the
+real number needs the code, and the multi-block case is untested on the BIOS.
+
+### Open items
+
+- A game's own save over a formatted card was not driven; confirm on a game or
+  with a multi-block Manager copy.
+- Multi-block chains, free-block rule, size codes above 1, and the `id&0xE0==0`
+  path are untested here.
+- `.BUP` field requirements of real PC tools, and the BIOS date format.
+- CS1 read/write timing and wait states on the real A-bus; Mednafen has none.
+- Which per-game save layout on SD (options A-D above).
+- Where the backup region sits in SDRAM and whether the MCU takes a page switch.
+- Harness note: `ssrun` with the default `--backend saroo` crashes on startup
+  (`cdb.c` reads `MEM_STAT`, which `emu/mednafen/saroo/hostify.py` does not map).
+  The spike used `--backend stock`. Not fixed here.
+- The temporary trace patch to Mednafen (access log with PC, image dump,
+  blank-card and preload switches) was local and is not committed.
