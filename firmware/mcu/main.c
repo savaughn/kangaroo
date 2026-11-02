@@ -13,6 +13,7 @@
 
 int cfg_fast;
 static int cfg_cart_boot;
+static int cfg_autostart;
 int log_level = 1;
 int do_firm_update;
 /* The cart's LEDs: the FPGA bit the menu mirrors, and DEBUG_LED on PC13. */
@@ -214,6 +215,12 @@ static volatile u32 hdr_deadline;
 static volatile int game_pending;
 static u32 game_cart, game_deadline;
 
+/* Autostart ([global] autostart = last). auto_armed: the last MC_HELLO
+ * reported HELLO_AUTO and no boot has used it. auto_try: the marker is on the
+ * card and the game hasn't read past its IP yet. auto_clear: the drive thread
+ * saw that read; main_task removes the file. */
+static volatile int auto_armed, auto_try, auto_clear;
+
 static void header_hide(u32 timeout_ms)
 {
 	volatile u8 *h = (volatile u8 *)FIRM_ADDR;
@@ -244,6 +251,12 @@ void header_restore_hint(u32 fad)
 {
 	if(hdr_wait_fad && fad>=150+16)
 		header_restore();
+	/* The first read past the IP: the BIOS accepted the disc. The marker is
+	 * removed by main_task, not here: this is the drive thread. */
+	if(auto_try && fad>=150+16){
+		auto_try = 0;
+		auto_clear = 1;
+	}
 }
 
 /******************************************************************************/
@@ -651,6 +664,57 @@ static int pack_run(void)
 	return 0;
 }
 
+/* An autostart boot begins: leave /SAROO/autostart.try on the card until the
+ * game reads past its IP (header_restore_hint). A cold hello that finds it
+ * knows the last try never got that far and doesn't autostart again. Runs in
+ * svc_thread, before the Saturn is reset, so the CD path isn't busy. */
+static void autostart_begin(void)
+{
+	FIL fp;
+	UINT n;
+	int ok = 0;
+
+	if(!auto_armed || !cfg_autostart)
+		return;
+	auto_armed = 0;
+	fs_lock();
+	if(f_open(&fp, AUTOSTART_PATH, FA_WRITE|FA_CREATE_ALWAYS)==FR_OK){
+		ok = (f_write(&fp, "try\n", 4, &n)==FR_OK);
+		f_close(&fp);
+	}
+	fs_unlock();
+	auto_try = ok;
+	printk("autostart: marker %s\n", ok? "written" : "failed");
+}
+
+/* Cold hello with the setting on: 1 to report HELLO_AUTO, 0 if the marker is
+ * there. The marker is removed here, so the try after this one is a normal
+ * autostart again, and the reason goes to the end of the boot log (the caller
+ * has just rewritten it). Reads the card only when the setting is on. */
+static int autostart_cold(void)
+{
+	FILINFO fno;
+	FIL fp;
+	UINT n;
+	static const char msg[] = "\r\n# autostart skipped: " AUTOSTART_PATH " was left by a try whose game never read past its IP; marker removed\r\n";
+	int left;
+
+	if(!cfg_autostart)
+		return 0;
+	fs_lock();
+	left = (f_stat(AUTOSTART_PATH, &fno)==FR_OK);
+	if(left){
+		f_unlink(AUTOSTART_PATH);
+		if(f_open(&fp, BOOTLOG_PATH, FA_WRITE|FA_OPEN_APPEND)==FR_OK){
+			f_write(&fp, msg, sizeof(msg)-1, &n);
+			f_close(&fp);
+		}
+	}
+	fs_unlock();
+	printk("autostart: %s\n", left? "skipped, marker from a failed try removed" : "on");
+	return !left;
+}
+
 static int boot(int flags)
 {
 	if(flags&BOOT_REAL_DISC){
@@ -691,6 +755,8 @@ static int boot(int flags)
 	ntrace = 0;
 	pack_done = 0;
 	pack_us = 0;
+	if(!(flags&BOOT_REAL_DISC) && (flags&BOOT_AUTO))
+		autostart_begin();
 	cdb_power_on();
 	printk("menu: boot %s\n", (flags&BOOT_REAL_DISC)? "real disc" : "image");
 	return 0;
@@ -765,6 +831,7 @@ static void svc_thread(void *arg)
 			printk("ss: %s", (char *)MSG_ADDR);
 			break;
 		case MC_HELLO:
+			auto_armed = 0;
 			if(game_pending){
 				/* Back from the SYSRES of a BOOT_CART boot (not after 30 s: the
 				 * BIOS didn't get here, and this is a later Reset). Reported once,
@@ -795,8 +862,13 @@ static void svc_thread(void *arg)
 			drive_disc_changed();
 			info_refresh();
 			{
+				/* Only the first such hello since power-on is cold; HELLO_GAME
+				 * replies above don't count, and neither can carry HELLO_AUTO. */
 				static int hellos;
-				r = 0x0100 | (hellos++? 0 : HELLO_COLD) | (leds_on? 0 : HELLO_LEDS_OFF);
+				int cold = !hellos++;
+				int ar = cold && autostart_cold();
+				auto_armed = ar;
+				r = 0x0100 | (cold? HELLO_COLD : 0) | (ar? HELLO_AUTO : 0) | (leds_on? 0 : HELLO_LEDS_OFF);
 			}
 			break;
 		case MC_LIST:
@@ -941,6 +1013,8 @@ static void main_task(void *arg)
 		cfg_fast = (lower(val[0])=='f');
 	if(cfg_get("global", "cart_boot", val, sizeof(val)))
 		cfg_cart_boot = (val[0]=='1');
+	if(cfg_get("global", "autostart", val, sizeof(val)))
+		cfg_autostart = (lower(val[0])=='l');
 	if(cfg_get("global", "log", val, sizeof(val)))
 		log_level = val[0]-'0';
 	leds_load();
@@ -970,6 +1044,14 @@ static void main_task(void *arg)
 		osDelay(10);
 		if(hdr_hidden && (s32)(now_us()-hdr_deadline)>0)
 			header_restore();
+		if(auto_clear){
+			/* Not in the drive thread or an ISR: f_unlink writes the card. */
+			auto_clear = 0;
+			fs_lock();
+			f_unlink(AUTOSTART_PATH);
+			fs_unlock();
+			printk("autostart: marker cleared, the game started\n");
+		}
 	}
 }
 

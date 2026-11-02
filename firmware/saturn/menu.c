@@ -26,8 +26,10 @@
 #define BOOT_REAL_DISC 1
 #define BOOT_LOADER 2
 #define BOOT_CART 4
+#define BOOT_AUTO 8
 #define HELLO_COLD 1
 #define HELLO_GAME 2
+#define HELLO_AUTO 8
 #define MOUNT_FAST 0x8000
 #define MOUNT_CARTBOOT 0x4000
 #define MOUNT_PACK 0x0800
@@ -361,8 +363,13 @@ static void video_blank(void)
 		*(volatile u16 *)(VDP1_RAM+i) = 0x8000;
 }
 
+/* The boot in progress is an autostart: the MCU arms its failed-try marker. */
+static int autostarting;
+
 static void handover(int flags, int ctrl)
 {
+	if(autostarting)
+		flags |= BOOT_AUTO;
 	video_blank();
 	void (*stub)(int, int) = (void *)STUB_ADDR;
 	memcpy((void *)STUB_ADDR, boot_stub, boot_stub_end-boot_stub);
@@ -493,6 +500,33 @@ static void autoboot(void)
 		conio_message(err);
 		msleep(1500);
 	}
+}
+
+/* The buttons held now (low 16 bits of pad_read). pad_read answers -1 until
+ * the SMPC has a frame's data, so poll for it; 0 if none or no answer. */
+static int pad_held(void)
+{
+	reset_timer();
+	while(TICK2MS(get_timer())<100){
+		int p = pad_read();
+		if(p>=0)
+			return p&0xffff;
+	}
+	return 0;
+}
+
+/* Autostart's window to cancel: 1 if the last game should boot, 0 if a button
+ * (other than L and R together, which asks for the same game) was pressed. */
+static int autostart_wait(int ms)
+{
+	conio_message("Starting last game (hold a button for the menu)");
+	reset_timer();
+	while(TICK2MS(get_timer())<ms){
+		int p = pad_read();
+		if(p>0)
+			return (p&0xffff)==(PAD_LT|PAD_RT);
+	}
+	return 1;
 }
 
 static void boot_index(int idx, int fast)
@@ -1085,20 +1119,39 @@ int _main(void)
 	ss_call(MC_AREA, console_area);
 	trace(6, hello);
 	trace(7, console_area);
-	/* Holding L and R at start-up boots the last game played, and skips the
-	 * disc check below. */
-	int pad = pad_read();
-	int quick = BUTTON_DOWN(pad, PAD_LT) && BUTTON_DOWN(pad, PAD_RT);
-	if((hello & HELLO_COLD) && !quick)
+	/* Holding exactly L and R at start-up boots the last game played, and
+	 * skips the disc check below. */
+	int pad = pad_held();
+	int quick = (pad==(PAD_LT|PAD_RT));
+	/* Autostart (the MCU's HELLO_AUTO, cold start only): with no button held
+	 * and a last game, say so for 2 s, then boot it below, in place of the
+	 * disc check. A button in that window gives the menu and no disc check;
+	 * with Recent empty the start-up is the usual one. Any button held at
+	 * power-on means no autostart. */
+	int listed = 0, autogo = 0, skip_disc = quick;
+	if((hello & HELLO_COLD) && (hello & HELLO_AUTO) && !pad){
+		ngames = ss_call(MC_LIST, 0);
+		if(ngames<0)
+			ngames = 0;
+		if(ngames>LIST_MAX) ngames = LIST_MAX;
+		listed = 1;
+		if(last_game()>=0){
+			autogo = autostart_wait(2000);
+			skip_disc = !autogo;
+		}
+	}
+	if((hello & HELLO_COLD) && !skip_disc && !autogo)
 		autoboot();
 
 	/* From here on the FPGA answers the CD-block registers. */
 	SS_CTRL = SAROO_EN | CS0_RAM4M | led_bits();
 	smpc_cmd(CDOFF);
-	ngames = ss_call(MC_LIST, 0);
-	if(ngames<0)
-		ngames = 0;
-	if(ngames>LIST_MAX) ngames = LIST_MAX;
+	if(!listed){
+		ngames = ss_call(MC_LIST, 0);
+		if(ngames<0)
+			ngames = 0;
+		if(ngames>LIST_MAX) ngames = LIST_MAX;
+	}
 	build_categories();
 	view = 0;
 	build_view();
@@ -1112,10 +1165,13 @@ int _main(void)
 	page = 0;
 	fill_page();
 
-	if(quick){
+	if(quick || autogo){
 		int last = last_game();
-		if(last>=0)
+		if(last>=0){
+			autostarting = autogo;
 			boot_index(last, 0);
+			autostarting = 0;
+		}
 	}
 
 	while(1)

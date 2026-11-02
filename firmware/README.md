@@ -85,8 +85,9 @@ a European console in Mednafen, by either path).
 MCU's first `MC_HELLO` reply has `HELLO_COLD`), the menu checks the drive
 first and boots a disc straight away; hold any button to get the menu
 instead. After Reset the menu comes up, and "Boot the CD in the drive"
-does the same thing. Holding L and R when the menu starts boots the last game played (the first in
-Recent) and skips the drive check; with Recent empty it comes up as usual.
+does the same thing. Holding exactly L and R when the menu starts boots the last game played (the first in
+Recent) and skips the drive check; with Recent empty it comes up as usual. With
+`autostart = last` (see `saroocfg.txt`) that happens by itself at power-on.
 
 - A pressed Saturn disc for the console's area, or an audio CD, goes
   through the stock BIOS after SYSRES, as before.
@@ -164,6 +165,7 @@ form matches too). Keys this firmware does not know, such as SAROO's
 timing = real        ; real (default) or fast
 log = 1              ; MCU UART log level 0-3
 cart_boot = 0        ; 1: boot games through the cartridge so the CD drive stays off
+autostart = off      ; last: at power-on, boot the last game played (see below)
 
 [T-3101G]
 cart = 1m            ; none, 1m, 4m (default), rom:/SAROO/ROM/file.bin
@@ -173,6 +175,25 @@ cart_boot = 1        ; overrides the global setting (0 or 1)
 
 `cart_boot` is read per game, falling back to `[global]`, and defaults to 0.
 It is ignored for `cart = rom:...`.
+
+`autostart = last` boots the first game in Recent when the console is switched
+on, in place of the drive check (a disc in the drive is not booted). The menu
+says "Starting last game (hold a button for the menu)" for 2 seconds; holding
+any button at power-on, or pressing one in that window, shows the menu instead.
+Holding exactly L and R still boots the last game at once. A Reset never
+autostarts: only the first `MC_HELLO` since power-on can carry `HELLO_AUTO`
+(0x0008), so a game's own Reset shows the menu. With Recent empty the start-up
+is the usual one. The last game can be an image or a `cart = rom:` entry; a
+disc in the drive is never in Recent.
+
+Boot-loop guard: when an autostart boot begins the MCU writes
+`/SAROO/autostart.try`, and removes it at the first CD read at or past FAD 166
+(the BIOS read past the IP, so it accepted the disc). If the next power-on finds
+the file, the game never got that far: the MCU doesn't autostart, shows the menu,
+removes the file and appends a line saying why to `fw_bootlog.txt` (a later
+Reset rewrites that log). A game that crashes after FAD 166 is not detected;
+hold a button at power-on. The card is read and written only when the setting
+is on.
 
 The cart LEDs are switched from the menu's Info page. Their state is kept in
 `/SAROO/leds.txt` (`on` or `off`), not in `saroocfg.txt`, so a power cycle

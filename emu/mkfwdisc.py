@@ -79,7 +79,7 @@ def main():
 
     shutil.copy(sys.argv[1], os.path.join(ROOT, "SAROO", "ssfirm.bin"))
     with open(os.path.join(ROOT, "SAROO", "saroocfg.txt"), "w") as f:
-        f.write("[global]\nlog = 1\n\n[T-11111]\ncart = 1m\ntiming = fast\n")
+        f.write("[global]\nlog = 1\n;autostart = last\n\n[T-11111]\ncart = 1m\ntiming = fast\n")
 
     info = {"data_sectors": nsec, "audio_index0": audio_fad0, "audio_index1": audio_fad0 + 150,
             "audio_end": audio_fad0 + 150 + na}

@@ -20,6 +20,8 @@ MC_HELLO, MC_LIST, MC_MOUNT, MC_BOOT = 0x0102, 0x0103, 0x0104, 0x0105
 MC_DIAG = 0x010B
 MC_PACK = 0x010C
 MOUNT_PACK = 0x0800
+HELLO_AUTO, BOOT_CART_F, BOOT_AUTO = 0x0008, 0x0004, 0x0008
+SD_IMAGE = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "fw.img")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 layout = dict(l.split() for l in open(os.path.join(HERE, "cards/fw/layout.txt")))
@@ -456,6 +458,109 @@ check(pack_checks() == n0 + 1, "a new mount clears the MC_PACK flag: the next bo
 
 ok, v = ss(0x01FF)
 check(ok and v == -1, "an unknown command still answers -1 (what an old MCU does for MC_DIAG)")
+
+print("autostart off")
+ok, v = ss(MC_MOUNT, 1)
+ok, v = ss(MC_BOOT, BOOT_AUTO)
+run_for(50)
+check(ok and b"autostart:" not in m.console, "no autostart setting: BOOT_AUTO writes no marker and nothing is logged")
+
+# -- autostart: each step is a new power-on (a new Machine) on the card the last one left --
+print("autostart")
+
+
+def power_on(sd):
+    global m, f
+    m = Machine(sys.argv[1], SD_IMAGE, trace=None, log=lambda *a: None)
+    m.sd = bytearray(sd)
+    f = m.fpga
+    run_until(lambda: b"fw: ready" in m.console, 3000)
+    f.r[0x14] = 0x8000 | 0x3000
+    run_for(50)
+
+
+def console_has(text):
+    run_for(50)
+    return text in m.console
+
+
+base = open(SD_IMAGE, "rb").read()
+on = base.replace(b";autostart = last", b" autostart = last", 1)
+check(on != base, "the card's saroocfg.txt has the ;autostart = last line to switch on (rebuild fw.img with mkfwdisc.py)")
+
+power_on(base)
+ok, v = ss(MC_HELLO)
+check(ok and v == 0x101, "setting absent: the cold hello has no HELLO_AUTO (%#x)" % v)
+
+power_on(on)
+ok, v = ss(MC_HELLO)
+check(ok and v == 0x101 | HELLO_AUTO, "setting present: the cold hello has HELLO_AUTO (%#x)" % v)
+ok, v = ss(MC_HELLO)
+check(ok and v == 0x100, "the next hello (a Reset) has neither HELLO_COLD nor HELLO_AUTO (%#x)" % v)
+ss(MC_LIST)
+ss(MC_MOUNT, 1)
+check(not console_has(b"autostart: marker"), "a mount alone writes no marker")
+ok, v = ss(MC_BOOT, 0)
+check(not console_has(b"autostart: marker"), "a boot without BOOT_AUTO writes no marker")
+
+power_on(on)
+ss(MC_HELLO)
+ss(MC_LIST)
+ss(MC_MOUNT, 1)
+ok, v = ss(MC_BOOT, BOOT_AUTO)
+check(ok and v == 0 and console_has(b"autostart: marker written"), "BOOT_AUTO after the bit writes the marker")
+ok, v = ss(MC_HELLO)
+check(ok and v == 0x100, "the game's Reset after an autostart boot is not cold, no HELLO_AUTO (%#x)" % v)
+sd_marker = bytes(m.sd)
+
+power_on(sd_marker)
+ok, v = ss(MC_HELLO)
+check(ok and v == 0x101, "marker present: the cold hello has no HELLO_AUTO (%#x)" % v)
+check(console_has(b"autostart: skipped"), "the skip is logged on the console")
+check(b"# autostart skipped" in bytes(m.sd), "the reason is in /SAROO/fw_bootlog.txt after its rewrite")
+ok, v = ss(MC_HELLO)
+check(ok and v == 0x100, "the hello after the skip is a plain one (%#x)" % v)
+sd_skipped = bytes(m.sd)
+
+power_on(sd_skipped)
+ok, v = ss(MC_HELLO)
+check(ok and v == 0x101 | HELLO_AUTO, "the skip removed the marker: the next cold hello autostarts again (%#x)" % v)
+
+# The marker stays until the BIOS reads past the IP (FAD 166), then goes.
+ss(MC_LIST)
+ss(MC_MOUNT, 1)
+ss(MC_BOOT, BOOT_AUTO)
+check(console_has(b"autostart: marker written"), "marker written again")
+t0 = ms()
+while status()[0] == 0 and ms() - t0 < 1000:
+    run_for(10)
+cdc("init", [0x0401, 0, 0, 0x040F], quiet=True)
+cdc("reset_selector", [0x48FC, 0, 0, 0], quiet=True)
+cdc("set_cdev", [0x3000, 0, 0, 0], quiet=True)
+f.saturn_clear_hirq(PEND | CSCT)
+cdc("play IP", play_fad(150, 16), quiet=True)
+check(wait_hirq(PEND, 1000), "the IP (FAD 150-165) was read")
+check(not console_has(b"autostart: marker cleared"), "reading only the IP leaves the marker")
+f.saturn_clear_hirq(PEND | CSCT)
+cdc("play 166", play_fad(166, 10), quiet=True)
+check(wait_hirq(PEND, 1000), "FAD 166 onward was read")
+check(console_has(b"autostart: marker cleared"), "the first read past the IP removes the marker (from main_task)")
+sd_started = bytes(m.sd)
+
+power_on(sd_started)
+ok, v = ss(MC_HELLO)
+check(ok and v == 0x101 | HELLO_AUTO, "after the game started, the next cold hello autostarts (%#x)" % v)
+
+# Through the cartridge: the pending-game hello never carries the bit.
+ss(MC_LIST)
+ss(MC_MOUNT, 1)
+ss(MC_PACK)
+ss(MC_BOOT, BOOT_CART_F | BOOT_AUTO)
+check(console_has(b"autostart: marker written"), "BOOT_CART | BOOT_AUTO writes the marker")
+ok, v = ss(MC_HELLO)
+check(ok and v & 2 and not v & HELLO_AUTO and not v & 1, "the HELLO_GAME reply has no HELLO_AUTO or HELLO_COLD (%#x)" % v)
+ok, v = ss(MC_HELLO)
+check(ok and v == 0x100, "the menu's own hello after it is plain (%#x)" % v)
 
 print("\n%s (%d failures)" % ("PASS" if not fails else "FAIL", len(fails)))
 if fails:

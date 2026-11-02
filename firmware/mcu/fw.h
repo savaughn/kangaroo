@@ -68,8 +68,10 @@
 #define BOOT_REAL_DISC 0x0001
 #define BOOT_LOADER    0x0002   /* the menu boots the disc itself: no reset */
 #define BOOT_CART      0x0004   /* boot the image through the cartridge: SYSRES, the header stays */
+#define BOOT_AUTO      0x0008   /* an autostart boot (the menu got HELLO_AUTO): arms the /SAROO/autostart.try marker */
 #define HELLO_COLD     0x0001   /* MC_HELLO reply: first since power-on */
 #define HELLO_GAME     0x0002   /* MC_HELLO reply: a game is pending (reported once); bits 12-13 are its cart mode */
+#define HELLO_AUTO     0x0008   /* MC_HELLO reply, cold hello only: boot the last game ([global] autostart = last, no marker left by a failed try) */
 #define MOUNT_FAST     0x8000   /* MC_MOUNT: force fast timing */
 #define MOUNT_CARTBOOT 0x4000   /* MC_MOUNT reply: this game may boot through the cartridge */
 #define MOUNT_PACK     0x0800   /* MC_MOUNT reply: a pack file exists for this game (the check runs in MC_PACK) */
@@ -87,6 +89,7 @@
 #define MC_DIAG       0x010b   /* the menu's drive diagnostics: NUL-terminated text at MSG_ADDR, appended to the boot log; reply: bytes appended, or -1 */
 #define DIAG_MAX      4000     /* longest text MC_DIAG takes (MSG_ADDR has 4 KB) */
 #define BOOTLOG_PATH  "/SAROO/fw_bootlog.txt"
+#define AUTOSTART_PATH "/SAROO/autostart.try"
 
 /* MC_HELLO and MC_FPGA_* refresh this block at INFO_ADDR (little-endian). */
 #define INFO_DATE      0x00    /* u32 MCU build date */
