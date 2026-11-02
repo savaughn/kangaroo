@@ -154,3 +154,17 @@ failures.
 The stale-cache bug fixed in `cacheblk.v` (DESIGN.md section 1) is the
 suspected cause. Pass: zero failures. For comparison, a run on stock
 should show the reported failures.
+
+### 6. Backup RAM cart (SAVES.md step 2; needs the MCU step 3 and a menu that sets `SS_CTRL` bit 14)
+
+Not runnable until the FPGA timing and late-read issues in SAVES.md are
+fixed and the MCU/menu enable the window. CS1 timing on the real A-bus is
+unmeasured. Then:
+
+- Saturn Memory Manager (BIOS, no game) lists Cartridge Memory.
+- A blank card (SDRAM region zero) shows "Cartridge RAM backup not prepared".
+- Clear (Format) in Cartridge Memory succeeds and leaves "Memory available"
+  at about 8071 blocks.
+- Copy a save to the cart, press Reset: the save is still listed.
+- Read FPGA `0x30`/`0x32`: bit 0 set and the counter moved after the copy.
+- A game with `cart = 1m`/`4m` shows no Cartridge Memory (exclusive modes).

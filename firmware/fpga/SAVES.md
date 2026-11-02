@@ -1,7 +1,12 @@
 # SD-card saves on the SAROO card (plan, for review)
 
-Status: proposal. The Mednafen spike (todo item 9, step 1) is done and its
-findings are in "Verified contract" at the end. No RTL or MCU code yet.
+Status: step 2 (FPGA window) written and simulated, NOT ready for hardware.
+`rtl/SSMaster.v` has the CS1 window, the `0x21` ID, the enable bit and the
+dirty register; `sim/tb_bk.v` passes on seeds 1-3 and with the STM32 traffic
+off. Two open problems, see "Implementation status (step 2)": under heavy
+random STM32 traffic a few CS1 reads are late (seeds 7, 10, 11, 15), and the
+Quartus build misses setup timing by 0.132 ns. No MCU code yet (step 3). The
+Mednafen spike (step 1) findings are in "Verified contract" at the end.
 Captures the design discussed on 2026-10-31.
 
 ## Framing
@@ -377,3 +382,74 @@ real number needs the code, and the multi-block case is untested on the BIOS.
   The spike used `--backend stock`. Not fixed here.
 - The temporary trace patch to Mednafen (access log with PC, image dump,
   blank-card and preload switches) was local and is not committed.
+
+## Implementation status (step 2, simulated only)
+
+What was built (`rtl/SSMaster.v`):
+
+- Enable: `SS_CTRL` bit 14 (0x4000), written by the Saturn like the other
+  bits (the MCU can only read `SS_CTRL`, FSMC `0x14`). The window is on only
+  when bit 14 is set and `SS_CTRL[13:12]` is `00`; with a RAM/ROM cart
+  selected, or bit 14 clear, CS1 behaves exactly as before (`0xFF5A`/`0xFF5C`
+  ID at `0x04FFxxxx`, else `0xFFFF`, no wait, writes ignored). Reset value
+  `0x0300`, so off. Note the current menu writes `SS_CTRL` whole and
+  defaults to the 4 MB cart (`0x3000`), so step 3 must make the menu choose
+  mode `00` plus bit 14 for games that get the backup cart.
+- CS1 goes through `memhub` as bus A like CS0 (`ss_ram_cs = ~SS_CS0 | bk_sel`),
+  SDRAM byte address `0x100000 | SS_ADDR[19:0]` of page 0 (card byte `k` at
+  `0x100000 + 2k + 1`, mirror every 1 MiB for free). `SS_WAIT` follows.
+- ID: the word at `SS_ADDR[23:1] == 0x7FFFFF` reads `0x0021` (Mednafen's
+  value, high byte 0). Everything else reads `0xFF00 | byte`. The last card
+  byte is hidden behind the ID at `0x04FFFFFF` but readable at `0x040FFFFF`.
+- Write: stored only when `SS_WR0` is low (the SDRAM high byte, which holds
+  D7-D0 by the existing byte swap); the other lane is masked, so a write with
+  only `SS_WR1` is dropped.
+- Collisions: nothing in `mcu/` loads or uses SDRAM `0x100000-0x1FFFFF`
+  (fw.h users: `0x000000` ssfirm, `0x080000`-`0x0C1000`, `0x800000` TRANS; the
+  menu's SDRAM scratch is `0x200000`). A Saturn CS0 access to
+  `0x02100000-0x021FFFFF` aliases the card; the menu and games don't use it
+  in non-rom modes, rom mode is exclusive with the backup cart.
+
+MCU register interface (FSMC `FPGA_BASE + offset`, 16-bit):
+
+| Offset | Read | Write |
+|---|---|---|
+| `0x30` | bit 0 = sticky "backup written": set by any stored Saturn write to the window; bits 15:1 are 0 | write with bit 0 = 1 clears it; a store in the same clock wins; bit 0 = 0 does nothing |
+| `0x32` | 16-bit counter of stored Saturn backup writes, free running, wraps, reset only by FPGA reset | ignored |
+
+Use: clear `0x30`, later a set bit means "check the card". The card has
+settled when `0x32` is unchanged across a quiet interval (a few ms is ample;
+a write is in SDRAM within a few hundred ns). Find what changed by comparing
+with a shadow copy in SDRAM. MCU writes do not set the bit. Reads of other
+offsets are unchanged. I chose the sticky bit plus counter; no per-block
+bitmap. On the stock bitstream these offsets read `0xFFFF` (check
+`MEM_STAT != 0xFFFF` first).
+
+Simulation (`sim/run_bk.sh`, `sim/tb_bk.v`, run from `sim/regress.sh`): full
+`SSMaster` top (hoisted for Icarus by `hoist.py --wires`), pin-level A-bus and
+FSMC, SDRAM model. About 9,500 checks per run: ID, window mapping, first,
+last and mirror bytes, high byte `0xFF`, lane check by back door, even-strobe
+writes dropped, dirty bit and counter, MCU and Saturn on the same byte,
+random CS1/CS0/STM32 mix, whole-SDRAM compare, enable-clear behaviour.
+Breaking the mapping (`000001` to `000010`) gives 290 failures; moving the
+write mask off the `WR0` lane gives 4. Results: seeds 1-3 pass; seed 7 with
+`-DNOMCU` passes.
+
+Known failures:
+
+- Seeds 7, 10, 11, 15 (random mix with concurrent STM32 traffic): 2-3 CS1
+  reads each are late (WAIT still low at the `NW=3` deadline, wrong data
+  seen), seed 15 also one SDRAM "row above model storage" error from the late
+  read. Never seen on CS0 reads, including CS0 reads into the same SDRAM
+  rows. Not diagnosed. `regress.sh` lists seed 7 as `lim_bk_s7` (expected
+  fail). Suspect the CS1 address mux (the SDRAM address is valid one clock
+  after CS falls, not before as on CS0).
+- Quartus (25.1, slow 85C setup, `clk[0]`): -0.132 ns (TNS -0.266), path
+  `tsdram a_bank[1]` to `m_ba[0]`, was +0.357 ns before. Slow 0C +0.450
+  (was +0.881), hold +0.431/+0.163, LEs 2,402 (was 2,324). The failing path
+  is in unchanged `tsdram`, so it is placement noise from the top-level
+  change, but it is a failure. The bitstream was not kept or installed.
+- Unmeasured: A-bus CS1 timing, and which of `SS_WR0`/`SS_WR1` the SCU
+  asserts for a byte write to an odd address (repo has no evidence; chosen to
+  match the existing CS0 lane wiring). A word write to an even address with
+  both strobes would store D7-D0, which Mednafen drops; the BIOS doesn't do it.

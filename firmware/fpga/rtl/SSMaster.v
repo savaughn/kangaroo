@@ -247,6 +247,34 @@ module SSMaster(
 
 
 ///////////////////////////////////////////////////////
+// Backup RAM cart: dirty tracking                   //
+///////////////////////////////////////////////////////
+
+	// Saturn writes to the backup window go to SDRAM without the MCU
+	// seeing them. bk_wcnt counts every one that is stored (free running,
+	// wraps); bk_dirty is set by the same event and cleared by the MCU
+	// writing bit 0 = 1 to 0x30 (a store in the same clock wins).
+	reg bk_dirty;
+	reg[15:0] bk_wcnt;
+	wire bk_wr_ev = (ss_wr_start==1 && bk_sel==1 && SS_WR0==0);
+	wire bk_clr   = (st_wr_start==1 && fsmc_addr[24]==0 && fsmc_addr[7:0]==8'h30 && ST_AD[0]==1);
+
+	always @(negedge NRESET or posedge mclk)
+	begin
+		if(NRESET==0) begin
+			bk_dirty <= 1'b0;
+			bk_wcnt <= 16'b0;
+		end else begin
+			if(bk_wr_ev) begin
+				bk_dirty <= 1'b1;
+				bk_wcnt <= bk_wcnt+1'b1;
+			end else if(bk_clr)
+				bk_dirty <= 1'b0;
+		end
+	end
+
+
+///////////////////////////////////////////////////////
 // Saturn to STM32: HIRQ register                    //
 ///////////////////////////////////////////////////////
 
@@ -399,6 +427,8 @@ module SSMaster(
 						(fsmc_addr[7:0]==8'h28)? ss_hirq :
 						(fsmc_addr[7:0]==8'h2a)? ss_hirq_mask :
 						(fsmc_addr[7:0]==8'h2e)? st_mem_stat : // {A-bus late, forced refresh}
+						(fsmc_addr[7:0]==8'h30)? {15'b0, bk_dirty} : // backup written (sticky)
+						(fsmc_addr[7:0]==8'h32)? bk_wcnt :           // backup write counter
 
 						16'hffff;
 	end
@@ -471,7 +501,7 @@ module SSMaster(
 
 	assign SS_DATA =
 					(SS_RD==0 && SS_CS0==0)? ss_ram_data_out :
-					(SS_RD==0 && SS_CS1==0)? ss_cs1_data_out :
+					(SS_RD==0 && SS_CS1==0)? ((bk_en==1)? bk_data_out : ss_cs1_data_out) :
 					(SS_RD==0 && ss_reg_cs==1)? ss_bcr_data_out :
 					(SS_RD==0 && ss_cdc_cs==1)? ss_cdc_data_out :
 					16'hzzzz;
@@ -495,6 +525,14 @@ module SSMaster(
 	// 10: RAM Cart: 1MBytes 
 	// 11: RAM Cart: 4MBytes 
 	wire[1:0] ss_cs0_type = ss_reg_ctrl[13:12];
+	// Backup RAM cart (SAVES.md): CS1, 512 KB, card byte k at 0x04000000+2k+1
+	// in SDRAM 0x100000 + 2k + 1 (one 1 MB image, so the window mirrors every
+	// 1 MB). On when SS_CTRL[14] is set and no RAM/ROM cart is selected.
+	wire bk_en = ss_reg_ctrl[14] & ~ss_reg_ctrl[13] & ~ss_reg_ctrl[12];
+	wire bk_sel = bk_en & ~SS_CS1;
+	wire bk_id = (SS_ADDR[23:1]==23'h7fffff);
+	wire[15:0] bk_data_out = bk_id? 16'h0021 : {8'hff, ss_ram_data_out[7:0]};
+
 	wire[15:0] ss_cs1_data_out = (SS_ADDR[23:16]==8'hff && ss_cs0_type[1]==1)?
 									(
 										(ss_cs0_type[0]==0)? 16'hff5a : 16'hff5c
@@ -690,9 +728,11 @@ module SSMaster(
 	// 02800000 - 03000000 :  8MB Free Space
 	// 03000000 - 04000000 : 16MB Free Space
 	// Saturn is BigEndian system
-	wire ss_ram_cs = ~SS_CS0;
+	wire ss_ram_cs = ~SS_CS0 | bk_sel;
 	//wire[25:0] ss_ram_addr = {2'b0, SS_ADDR};
-	wire[ 1:0] ss_mask = {SS_WR0,SS_WR1};
+	// backup window: only D7-D0 is stored (the SDRAM high byte, strobe WR0
+	// as for any CS0 word); the other byte is never written
+	wire[ 1:0] ss_mask = {SS_WR0, SS_WR1 | bk_sel};
 	wire[15:0] ss_ram_din = {SS_DATA[7:0], SS_DATA[15:8]};
 	wire[15:0] ss_ram_dout;
 	wire[15:0] ss_ram_data_out = {ss_ram_dout[7:0], ss_ram_dout[15:8]};
@@ -702,6 +742,9 @@ module SSMaster(
 	reg[25:0] ss_ram_addr;
 	always @(posedge mclk)
 	begin
+		if(bk_sel) begin
+			ss_ram_addr <= {6'b000001, SS_ADDR[19:0]};
+		end else begin
 		ss_ram_addr[25] <= 1'b0;
 		ss_ram_addr[24] <= st_reg_ctrl[12] & SS_SCLK;
 		ss_ram_addr[23:21] <= SS_ADDR[23:21];
@@ -712,6 +755,7 @@ module SSMaster(
 			ss_ram_addr[20:19] <= SS_ADDR[20:19];
 
 		ss_ram_addr[18: 0] <= SS_ADDR[18:0];
+		end
 	end
 
 	memhub _mh(

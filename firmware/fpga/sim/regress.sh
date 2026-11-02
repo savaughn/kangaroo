@@ -32,3 +32,14 @@ run lim_nw2_s53        new 53 8000  -DNW_=2
 run stock_s21          stock 21 12000
 run stock_nw8_s41      stock 41 8000 -DNW_=8
 run stock_nw15_s42     stock 42 8000 -DNW_=15
+# backup RAM cart window (whole SSMaster top, tb_bk.v)
+runbk() {   # name seed nrand [flags]
+	./run_bk.sh $2 $3 $4 > logs/regress_$1.log 2>&1
+	printf "%-22s %s  %s\n" "$1" "$(grep -h 'checks,' logs/regress_$1.log)" "$(grep -h RESULT logs/regress_$1.log)"
+}
+runbk bk_s1            1 3000
+runbk bk_s2            2 3000
+runbk bk_s3            3 3000
+runbk bk_nomcu_s7      7 3000 -DNOMCU
+# limit (expected to fail): CS1 reads late under random STM32 traffic, see SAVES.md
+runbk lim_bk_s7        7 3000
