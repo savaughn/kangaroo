@@ -164,6 +164,7 @@ void disc_region_arm(void);             /* after trans_load: region-free IP */
 void trans_reset(void);
 int  trans_load(const char *image_path);
 int  trans_load_file(const char *pack_path);
+int  trans_replaced(void);
 void trans_patch_sector(u32 fad, u8 *raw);
 void trans_cue_play(u32 fad);
 

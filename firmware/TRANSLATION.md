@@ -32,7 +32,11 @@ Implementation: [mcu/trans.c](mcu/trans.c), its declarations in
 [mcu/fw.h](mcu/fw.h), and the existing boot/read/play integration in the MCU.
 The headless Mednafen runner supports `--eng` to test a supplied pack.
 
-## Version 1 format contract
+## Format contract (versions 1 and 2)
+
+Version 2 differs from version 1 in one way: `FMAP` replaces `FILE`, so a pack
+can replace thousands of sectors. Every other section is unchanged. A pack
+that needs at most 256 sectors may stay version 1.
 
 Container integers are little-endian. Saturn executable bytes and embedded
 runtime tables are already in the byte order expected by the SH-2 code.
@@ -43,7 +47,7 @@ The 12-byte header is:
 | Offset | Type | Meaning |
 |---|---|---|
 | 0 | 4 bytes | ASCII `SRTR` |
-| 4 | u16 | Format version, currently 1 |
+| 4 | u16 | Format version, 1 or 2 |
 | 6 | u16 | Section count, at most 16 |
 | 8 | u32 | Total file size |
 
@@ -57,7 +61,8 @@ after the header and descriptor table.
 | `ENTR` (required, 24 bytes) | u32 entry-sector FAD, u16 offset within its data, u16 reserved, u32 Saturn entry address, and 12 original entry bytes |
 | `BLOB` (required) | u32 load address (`0x02800000`), u32 byte size, and that many code/data bytes; maximum 8 MiB |
 | `CUES` (optional) | u32 cue-word offset within BLOB, u32 record count (at most 64), then records of u32 start FAD, exclusive end FAD, and nonzero cue ID |
-| `FILE` (optional) | u32 record count (at most 256), records of u32 sector FAD, source CRC32, replacement CRC32, and payload-relative data offset, followed by 2048-byte replacement sector data |
+| `FILE` (optional, version 1 only) | u32 record count (at most 256), records of u32 sector FAD, source CRC32, replacement CRC32, and payload-relative data offset, followed by 2048-byte replacement sector data |
+| `FMAP` (optional, version 2 only) | See below |
 
 IP CRC32 covers the 2048-byte data of FADs 150–165. The first-read CRC32
 covers its declared byte length. The loader currently accepts an entry in
@@ -65,6 +70,71 @@ high work RAM (`0x06000000` through `0x060fffff`), with an even address and
 all 12 patched bytes within one sector. It bounds the first-read file at
 32 MiB. Replacement sectors must have unique FADs and cannot replace the
 entry sector.
+
+### `FMAP`
+
+`FMAP` describes runs of contiguous replaced sectors. All integers are
+little-endian and offsets are relative to the start of the `FMAP` payload.
+
+| Offset | Type | Meaning |
+|---|---|---|
+| 0 | u32 | Run count, 1 to 512 |
+| 4 | 20 bytes each | Run records |
+| after the records | 2048 bytes per sector | Replacement data |
+
+| Record offset | Type | Meaning |
+|---|---|---|
+| 0 | u32 | First FAD of the run |
+| 4 | u32 | Sector count, at least 1 |
+| 8 | u32 | Offset of the run's replacement data |
+| 12 | u32 | CRC32 of the run's original 2048-byte sector data, concatenated in FAD order |
+| 16 | u32 | CRC32 of the run's replacement data |
+
+The loader rejects the whole pack unless all of these hold:
+
+- Runs are in strictly ascending FAD order and do not overlap.
+- No run contains the entry sector, and every sector is on a data track.
+- Each run's data lies inside the section, after the record table.
+- The pack file offset of each run's data (section offset + data offset) is a
+  multiple of 512. FatFs then reads directly instead of through its one-sector
+  window. Aligning to 2048 is also fine.
+- Both CRC32 values match. Both are computed as for `MTCH`, across the whole
+  run, so a run's checksum is not the same as its sectors' version 1 checksums.
+
+Adjacent runs are allowed but waste table entries, so builders should merge
+them when their data is also adjacent. A builder that has more than 512 runs
+must merge or drop some; the limit is what MCU RAM reserves (12 bytes per run).
+There is no separate limit on total sectors. `BLOB`'s 8 MiB limit does not apply
+to `FMAP`, because replacement data stays on the SD card and is never loaded.
+
+### Version handling
+
+| Pack | Current loader | Older loader |
+|---|---|---|
+| Version 1 with `FILE` | Accepted, same rules as before | Accepted |
+| Version 1 with `FMAP` | `FMAP` ignored as an unknown section | Same |
+| Version 2 with `FMAP` | Accepted | Rejected by the version check, and the game boots unmodified |
+| Version 2 with `FILE` | Rejected | Rejected |
+| Version 2 with neither | Accepted | Rejected |
+
+A version 2 pack on old firmware therefore boots the untranslated game, rather
+than a mix of old and new text.
+
+### Load and read behavior
+
+Before boot the loader reads and checks every original and replacement sector,
+then copies `BLOB`. A mismatch at any point leaves the pack inactive. It logs
+`trans: loaded <path>, <bytes> bytes, <runs> runs, <sectors> sectors, <ms> ms`,
+on the UART, and `event ff23 <ms> <sectors>` (`ffff`: no pack active) in
+`/SAROO/fw_bootlog.txt`, which is written when the menu comes back up. Load time
+grows with the replaced sectors, because the check reads both copies of each
+one: a 10,805-sector pack took 16.4 s on a physical Saturn, about 1.5 ms per
+sector, so 3,293 sectors should take about 5 s. The check is deliberately full.
+
+During play, a replaced sector costs one extra 2048-byte SD read on the drive
+thread, from a pack file kept open for the session. Sector data is not
+re-checksummed at read time, for either version, since it was checked at load.
+If a read fails, the original sector is served and the failure is logged.
 
 `CUES` reserves eight bytes inside BLOB for a big-endian cue ID and frame
 word. The MCU sets the ID and resets the frame to zero on a matching

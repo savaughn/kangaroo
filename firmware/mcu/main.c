@@ -630,6 +630,7 @@ static int ntrace;
 
 static int boot(int flags)
 {
+	u32 pack_us = 0;
 	if(flags&BOOT_REAL_DISC){
 		drive_stop_all();
 		trans_reset();
@@ -645,7 +646,9 @@ static int boot(int flags)
 	}else if(flags&BOOT_CART){
 		/* The header stays: the BIOS runs ssfirm, which asks for the game with
 		 * MC_HELLO and boots it itself. Nothing else is touched until then. */
+		pack_us = now_us();
 		trans_load(image_path);
+		pack_us = now_us()-pack_us;
 		disc_region_arm();
 		hdr_hidden = 0;
 		hdr_wait_fad = 0;
@@ -653,7 +656,9 @@ static int boot(int flags)
 		game_deadline = now_us() + 30000000;
 	}else{
 		/* Loading is all-or-nothing; an absent or invalid pack is inert. */
+		pack_us = now_us();
 		trans_load(image_path);
+		pack_us = now_us()-pack_us;
 		disc_region_arm();
 		header_hide(30000);
 		hdr_wait_fad = 1;
@@ -661,6 +666,8 @@ static int boot(int flags)
 	cdb_log_reset();
 	/* event 20: MC_BOOT flags, header hidden; event 21: the menu's steps */
 	cdb_event(0x20, flags, hdr_hidden, ntrace);
+	/* event 23: pack load ms and replaced sectors (ffff: no pack active) */
+	cdb_event(0x23, pack_us/1000, trans_replaced(), 0);
 	for(int i=0; i<ntrace; i+=3)
 		cdb_event(0x21, trace[i], i+1<ntrace? trace[i+1] : 0, i+2<ntrace? trace[i+2] : 0);
 	ntrace = 0;

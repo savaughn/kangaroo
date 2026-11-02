@@ -5,13 +5,20 @@
 
 #define PACK_MAX 0x800000u
 #define SECTION_MAX 16
+#define RUN_MAX 512
+#define PACK_CLMT 128
 
 typedef struct { u32 off, len; } SECTION;
 static SECTION mtch, blob, entr, cues, filesec;
 static int active;
-static char pack_path[PATH_LEN];
-static u32 file_count;
-static struct { u32 fad, original_crc, new_crc, data_off; } file_map[256];
+/* Stays open while a pack with replacement sectors is active. */
+static FIL pack_fp;
+static int pack_open;
+static DWORD pack_clmt[PACK_CLMT];
+static u32 pack_version, file_count;
+/* FAD order. FILE records become one-sector runs, FMAP records map directly. */
+static u32 run_count, sector_total;
+static struct { u32 fad, count, data_off; } run_map[RUN_MAX];
 static u8 replacement[2048];
 static u32 cue_offset, cue_count;
 static struct { u32 start, end, id; } cue_map[64];
@@ -36,9 +43,16 @@ static int read_at(FIL *fp, u32 off, void *dst, u32 len)
 
 static u32 crc_part(u32 crc, const u8 *p, u32 len)
 {
+	static const u32 nib[16] = {
+		0x00000000, 0x1db71064, 0x3b6e20c8, 0x26d930ac,
+		0x76dc4190, 0x6b6b51f4, 0x4db26158, 0x5005713c,
+		0xedb88320, 0xf00f9344, 0xd6d6a3e8, 0xcb61b38c,
+		0x9b64c2b0, 0x86d3d2d4, 0xa00ae278, 0xbdbdf21c,
+	};
 	while(len--){
 		crc ^= *p++;
-		for(int i=0; i<8; i++) crc = (crc>>1) ^ (0xedb88320u & -(crc&1));
+		crc = (crc>>4) ^ nib[crc&15];
+		crc = (crc>>4) ^ nib[crc&15];
 	}
 	return crc;
 }
@@ -68,6 +82,10 @@ static u32 first_crc(u32 fad, u32 size)
 void trans_reset(void)
 {
 	active = 0;
+	if(pack_open){
+		fs_lock(); f_close(&pack_fp); fs_unlock();
+		pack_open = 0;
+	}
 	memset(&mtch, 0, sizeof(mtch));
 	memset(&blob, 0, sizeof(blob));
 	memset(&entr, 0, sizeof(entr));
@@ -75,6 +93,13 @@ void trans_reset(void)
 	memset(&filesec, 0, sizeof(filesec));
 	cue_count=0;
 	file_count=0;
+	run_count=0;
+}
+
+/* Replaced sectors served by the active pack, or -1 with no pack active. */
+int trans_replaced(void)
+{
+	return active? (int)sector_total : -1;
 }
 
 static int section_ok(SECTION s, u32 file_size)
@@ -82,47 +107,110 @@ static int section_ok(SECTION s, u32 file_size)
 	return s.len && s.off<=file_size && s.len<=file_size-s.off;
 }
 
+typedef struct { u32 fad, count, data_off, source_crc, new_crc; } FILE_REC;
+
+/* FILE and FMAP records share everything but their layout. */
+static int file_record(u32 i, FILE_REC *r)
+{
+	u8 rec[20];
+	if(pack_version==1){
+		if(!read_at(&pack_fp, filesec.off+4+i*16, rec, 16)) return 0;
+		r->fad=le32(rec);
+		r->count=1;
+		r->source_crc=le32(rec+4);
+		r->new_crc=le32(rec+8);
+		r->data_off=le32(rec+12);
+	}else{
+		if(!read_at(&pack_fp, filesec.off+4+i*20, rec, 20)) return 0;
+		r->fad=le32(rec);
+		r->count=le32(rec+4);
+		r->data_off=le32(rec+8);
+		r->source_crc=le32(rec+12);
+		r->new_crc=le32(rec+16);
+	}
+	return 1;
+}
+
+/* A wrong source or damaged replacement rejects the pack before the hook is armed. */
+static int file_verify(const FILE_REC *r)
+{
+	u32 source=0xffffffffu, fresh=0xffffffffu;
+	for(u32 i=0; i<r->count; i++){
+		int ti=disc_track_of(r->fad+i);
+		if(ti<0 || disc.tr[ti].audio || disc_read(r->fad+i, sector)) return 0;
+		source=crc_part(source, sector+(sector[15]==2?24:16), 2048);
+		if(!read_at(&pack_fp, filesec.off+r->data_off+i*2048, replacement, 2048)) return 0;
+		fresh=crc_part(fresh, replacement, 2048);
+	}
+	return ~source==r->source_crc && ~fresh==r->new_crc;
+}
+
+static int run_find(u32 fad)
+{
+	u32 lo=0, hi=run_count;
+	while(lo<hi){
+		u32 mid=(lo+hi)/2;
+		if(fad<run_map[mid].fad) hi=mid;
+		else if(fad-run_map[mid].fad>=run_map[mid].count) lo=mid+1;
+		else return mid;
+	}
+	return -1;
+}
+
 /* Called with a concrete pack name, also by the emulator's --eng path. */
 int trans_load_file(const char *path)
 {
-	FIL fp;
+	u32 started=now_us();
 	u8 hdr[12], row[12], m[32], e[24], b[8], cr[8];
-	u32 file_size, count, file_fad, first_size, blob_size;
+	u32 file_size, count, version, file_fad, first_size, blob_size;
 	int ok = -1;
 	trans_reset();
 	if(!path || strlen(path)>=PATH_LEN) return -1;
 	fs_lock();
-	int opened = f_open(&fp, path, FA_READ)==FR_OK;
+	pack_open = f_open(&pack_fp, path, FA_READ)==FR_OK;
+	if(pack_open){
+		/* Fast seek, as for images: replaced sectors arrive in any order. */
+		pack_clmt[0] = PACK_CLMT;
+		pack_fp.cltbl = pack_clmt;
+		if(f_lseek(&pack_fp, CREATE_LINKMAP)!=FR_OK)
+			pack_fp.cltbl = NULL;
+	}
 	fs_unlock();
-	if(!opened) return -1;
-	file_size = f_size(&fp);
-	if(!read_at(&fp, 0, hdr, sizeof(hdr)) || memcmp(hdr, "SRTR", 4) ||
-	   le16(hdr+4)!=1 || (count=le16(hdr+6))>SECTION_MAX ||
+	if(!pack_open) return -1;
+	file_size = f_size(&pack_fp);
+	if(!read_at(&pack_fp, 0, hdr, sizeof(hdr)) || memcmp(hdr, "SRTR", 4) ||
+	   ((version=le16(hdr+4))!=1 && version!=2) || (count=le16(hdr+6))>SECTION_MAX ||
 	   file_size<12+count*12 || le32(hdr+8)!=file_size) goto done;
+	pack_version = version;
 	for(u32 i=0; i<count; i++){
-		if(!read_at(&fp, 12+i*12, row, 12)) goto done;
+		if(!read_at(&pack_fp, 12+i*12, row, 12)) goto done;
 		SECTION s = {le32(row+4), le32(row+8)};
 		if(!section_ok(s, file_size) || s.off<12+count*12) goto done;
 		if(!memcmp(row, "MTCH", 4)) mtch=s;
 		if(!memcmp(row, "BLOB", 4)) blob=s;
 		if(!memcmp(row, "ENTR", 4)) entr=s;
 		if(!memcmp(row, "CUES", 4)) cues=s;
-		if(!memcmp(row, "FILE", 4)) filesec=s;
+		/* Version 2 replaces FILE with FMAP; version 1 ignores FMAP as unknown. */
+		if(!memcmp(row, "FILE", 4)){
+			if(version!=1) goto done;
+			filesec=s;
+		}
+		if(!memcmp(row, "FMAP", 4) && version!=1) filesec=s;
 	}
 	if(mtch.len!=32 || entr.len!=24 || blob.len<8 ||
-	   !read_at(&fp, mtch.off, m, 32) || !read_at(&fp, entr.off, e, 24) ||
-	   !read_at(&fp, blob.off, b, 8)) goto done;
+	   !read_at(&pack_fp, mtch.off, m, 32) || !read_at(&pack_fp, entr.off, e, 24) ||
+	   !read_at(&pack_fp, blob.off, b, 8)) goto done;
 	if(le32(b)!=0x02800000u || (blob_size=le32(b+4))>PACK_MAX ||
 	   blob_size!=blob.len-8) goto done;
 	entry_fad = le32(e);
 	if(cues.len){
-		if(cues.len<8 || !read_at(&fp, cues.off, cr, 8)) goto done;
+		if(cues.len<8 || !read_at(&pack_fp, cues.off, cr, 8)) goto done;
 		cue_offset=le32(cr);
 		cue_count=le32(cr+4);
 		if(cue_count>64 || cues.len!=8+cue_count*12 || blob_size<8 || cue_offset>blob_size-8) goto done;
 		for(u32 i=0; i<cue_count; i++){
 			u8 rec[12];
-			if(!read_at(&fp, cues.off+8+i*12, rec, 12)) goto done;
+			if(!read_at(&pack_fp, cues.off+8+i*12, rec, 12)) goto done;
 			cue_map[i].start=le32(rec);
 			cue_map[i].end=le32(rec+4);
 			cue_map[i].id=le32(rec+8);
@@ -130,21 +218,33 @@ int trans_load_file(const char *path)
 		}
 	}
 	if(filesec.len){
-		if(filesec.len<4 || !read_at(&fp, filesec.off, cr, 4)) goto done;
+		if(filesec.len<4 || !read_at(&pack_fp, filesec.off, cr, 4)) goto done;
 		file_count=le32(cr);
-		if(file_count>256 || filesec.len<4+file_count*(16+2048)) goto done;
+		u32 rec_size = version==1? 16 : 20;
+		if(version==1){
+			if(file_count>256 || filesec.len<4+file_count*(16+2048)) goto done;
+		}else if(!file_count || file_count>RUN_MAX || filesec.len<4+file_count*20) goto done;
 		for(u32 i=0; i<file_count; i++){
-			u8 rec[16];
-			if(!read_at(&fp, filesec.off+4+i*16, rec, 16)) goto done;
-			file_map[i].fad=le32(rec);
-			file_map[i].original_crc=le32(rec+4);
-			file_map[i].new_crc=le32(rec+8);
-			file_map[i].data_off=le32(rec+12);
-			if(file_map[i].data_off<4+file_count*16 ||
-			   file_map[i].data_off>filesec.len-2048 ||
-			   file_map[i].fad==entry_fad) goto done;
-			for(u32 j=0; j<i; j++)
-				if(file_map[j].fad==file_map[i].fad) goto done;
+			FILE_REC r;
+			if(!file_record(i, &r)) goto done;
+			u32 table_end=4+file_count*rec_size;
+			if(!r.count || r.data_off<table_end || r.data_off>filesec.len ||
+			   r.count>(filesec.len-r.data_off)/2048 || r.fad>0x1000000u ||
+			   r.count>0x1000000u || (entry_fad>=r.fad && entry_fad-r.fad<r.count))
+				goto done;
+			if(version!=1 && (((filesec.off+r.data_off)&511) ||
+			   (i && r.fad<run_map[i-1].fad+run_map[i-1].count))) goto done;
+			/* FILE records may be in any order: insert, rejecting duplicates. */
+			u32 at=i;
+			while(at && run_map[at-1].fad>r.fad){
+				run_map[at]=run_map[at-1];
+				at--;
+			}
+			if(at && run_map[at-1].fad==r.fad) goto done;
+			run_map[at].fad=r.fad;
+			run_map[at].count=r.count;
+			run_map[at].data_off=r.data_off;
+			run_count=i+1;
 		}
 	}
 	if(!disc.id[0] || disc_read(150, sector)) goto done;
@@ -165,29 +265,28 @@ int trans_load_file(const char *path)
 	if(disc_read(entry_fad, sector)) goto done;
 	u8 *data = sector+(sector[15]==2?24:16);
 	if(memcmp(data+entry_off, original, 12)) goto done;
-	/* A wrong source sector rejects the whole pack before the hook is armed. */
+	sector_total=0;
 	for(u32 i=0; i<file_count; i++){
-		if(disc_read(file_map[i].fad, sector)) goto done;
-		data=sector+(sector[15]==2?24:16);
-		if((~crc_part(0xffffffffu, data, 2048))!=file_map[i].original_crc)
-			goto done;
-		if(!read_at(&fp, filesec.off+file_map[i].data_off, replacement, 2048) ||
-		   (~crc_part(0xffffffffu, replacement, 2048))!=file_map[i].new_crc)
-			goto done;
+		FILE_REC r;
+		if(!file_record(i, &r) || !file_verify(&r)) goto done;
+		sector_total+=r.count;
 	}
 	/* The address is published only after the full blob has been copied. */
 	for(u32 pos=0; pos<blob_size; ){
 		u32 n=blob_size-pos;
 		if(n>4096) n=4096;
-		if(!read_at(&fp, blob.off+8+pos, (void *)(TRANS_ADDR+pos), n)) goto done;
+		if(!read_at(&pack_fp, blob.off+8+pos, (void *)(TRANS_ADDR+pos), n)) goto done;
 		pos+=n;
 	}
 	active=1;
-	strcpy(pack_path, path);
 	ok=0;
-	printk("trans: loaded %s, %u bytes\n", path, blob_size);
+	printk("trans: loaded %s, %u bytes, %u runs, %u sectors, %u ms\n", path, blob_size,
+		run_count, sector_total, (now_us()-started)/1000);
 done:
-	fs_lock(); f_close(&fp); fs_unlock();
+	if(!ok && !run_count){
+		fs_lock(); f_close(&pack_fp); fs_unlock();
+		pack_open=0;
+	}
 	if(ok) { trans_reset(); printk("trans: ignored %s (invalid or wrong disc)\n", path); }
 	return ok;
 }
@@ -232,21 +331,14 @@ void trans_patch_sector(u32 fad, u8 *raw)
 		break;
 	}
 	u8 *data=raw+(raw[15]==2?24:16);
-	for(u32 i=0; i<file_count; i++){
-		if(fad!=file_map[i].fad) continue;
-		FIL fp;
-		fs_lock();
-		int opened=f_open(&fp, pack_path, FA_READ)==FR_OK;
-		fs_unlock();
-		if(!opened) break;
-		int good=read_at(&fp, filesec.off+file_map[i].data_off, replacement, 2048);
-		fs_lock(); f_close(&fp); fs_unlock();
-		if(good && (~crc_part(0xffffffffu, replacement, 2048))==file_map[i].new_crc){
+	int run=run_find(fad);
+	if(run>=0){
+		u32 off=filesec.off+run_map[run].data_off+(fad-run_map[run].fad)*2048;
+		if(read_at(&pack_fp, off, replacement, 2048)){
 			memcpy(data, replacement, 2048);
 			LOG(2, "trans: FILE replaced FAD %u\n", fad);
 		}else
 			printk("trans: replacement read failed at FAD %u\n", fad);
-		break;
 	}
 	if(fad!=entry_fad) return;
 	if(memcmp(data+entry_off, original, 12)){
