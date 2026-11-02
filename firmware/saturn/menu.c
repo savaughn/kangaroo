@@ -40,6 +40,11 @@
 #define LIST_MAX   512
 #define META_ADDR  0x22091000
 #define RECENT_MAX 16
+/* The All view's rows after the games, as offsets from ngames. The last-game
+ * row is shown only while Recent is not empty. */
+#define ROW_CD   0
+#define ROW_LAST 1
+#define ROW_LOG  2
 
 #define CLOG_ADDR  0x220b0000
 #define CLOG_MAX   2300
@@ -53,7 +58,7 @@ void pad_init(void);
 static int ngames, npages, page, console_area, need_redraw;
 static int show_log, log_page, log_pages, saved_page, saved_current;
 static int view, category_open, category_selected, view_count;
-static int view_indices[LIST_MAX+2], entry_map[MENU_ITEMS];
+static int view_indices[LIST_MAX+3], entry_map[MENU_ITEMS];
 static short category_first[LIST_MAX], category_len[LIST_MAX], category_count;
 static MENU_DESC menu;
 static char version[64];
@@ -107,6 +112,27 @@ static int category_prefix(int idx)
 	return 0;
 }
 
+/* A game's name without its category prefix. */
+static char *game_title(int idx)
+{
+	char *name = game_name(idx);
+	int len = category_prefix(idx);
+	if(len) name += len+3;
+	return name;
+}
+
+/* The last game played: the first entry of the Recent list, or -1. */
+static int last_game(void)
+{
+	int n = menu_meta()[512];
+	if(n>RECENT_MAX) n = RECENT_MAX;
+	for(int i=0; i<n; i++){
+		int idx = menu_meta()[513+i*2] | (menu_meta()[514+i*2]<<8);
+		if(idx>=0 && idx<ngames) return idx;
+	}
+	return -1;
+}
+
 static void build_categories(void)
 {
 	category_count = 0;
@@ -152,7 +178,10 @@ static void build_view(void)
 		for(int i=0; i<ngames; i++)
 			if(game_in_category(i, category_selected)) view_indices[view_count++] = i;
 	}else if(view==0){
-		for(int i=0; i<ngames+2; i++) view_indices[view_count++] = i;
+		for(int i=0; i<ngames; i++) view_indices[view_count++] = i;
+		view_indices[view_count++] = ngames+ROW_CD;
+		if(last_game()>=0) view_indices[view_count++] = ngames+ROW_LAST;
+		view_indices[view_count++] = ngames+ROW_LOG;
 	}else if(view==1){
 		for(int i=0; i<ngames; i++)
 			if(menu_meta()[i]) view_indices[view_count++] = i;
@@ -276,14 +305,15 @@ static void fill_page(void)
 				if(game_in_category(g, idx)) count++;
 			snprintf(tmp, sizeof(tmp), "%s  (%d)", name, count);
 		}
-		else if(idx<ngames){
-			char *name = game_name(idx);
-			int len = category_prefix(idx);
-			if(len) name += len+3;
-			utf8_copy(tmp, name, 92);
-		}
-		else if(idx==ngames)
+		else if(idx<ngames)
+			utf8_copy(tmp, game_title(idx), 92);
+		else if(idx==ngames+ROW_CD)
 			snprintf(tmp, sizeof(tmp), "Boot the CD in the drive");
+		else if(idx==ngames+ROW_LAST){
+			char name[80];
+			utf8_copy(name, game_title(last_game()), 77);
+			snprintf(tmp, sizeof(tmp), "Run last game: %s", name);
+		}
 		else
 			snprintf(tmp, sizeof(tmp), "Last boot log");
 		add_menu_item(&menu, tmp);
@@ -463,7 +493,7 @@ static void autoboot(void)
 
 static void boot_index(int idx, int fast)
 {
-	if(idx==ngames+1){
+	if(idx==ngames+ROW_LOG){
 		saved_page = page;
 		saved_current = menu.current;
 		show_log = 1;
@@ -653,6 +683,12 @@ static void info_fill(void)
 	info_led_label();
 }
 
+/* The game a row boots: the last-game row boots the last game played. */
+static int row_game(int idx)
+{
+	return idx==ngames+ROW_LAST? last_game() : idx;
+}
+
 static int handle(int ctrl)
 {
 	if(show_log)
@@ -704,11 +740,13 @@ static int handle(int ctrl)
 			fill_page();
 			return MENU_RESTART;
 		}
+		idx = row_game(idx);
+		if(idx<0) return 0;
 		boot_index(idx, 0);
 		return (show_log || redraw())? MENU_RESTART : 0;
 	}
 	if(BUTTON_DOWN(ctrl, PAD_C)){
-		int idx = entry_map[menu.current];
+		int idx = row_game(entry_map[menu.current]);
 		if(idx<0 || (view==3 && !category_open)) return 0;
 		boot_index(idx, 1);
 		return (show_log || redraw())? MENU_RESTART : 0;
@@ -809,13 +847,7 @@ int _main(void)
 	fill_page();
 
 	if(quick){
-		/* The Recent view's first entry is the last game played. */
-		view = 2;
-		build_view();
-		int last = view_count>0? view_indices[0] : -1;
-		view = 0;
-		build_view();
-		fill_page();
+		int last = last_game();
 		if(last>=0)
 			boot_index(last, 0);
 	}

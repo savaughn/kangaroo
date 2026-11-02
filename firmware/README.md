@@ -77,7 +77,8 @@ a European console in Mednafen, by either path).
 MCU's first `MC_HELLO` reply has `HELLO_COLD`), the menu checks the drive
 first and boots a disc straight away; hold any button to get the menu
 instead. After Reset the menu comes up, and "Boot the CD in the drive"
-does the same thing.
+does the same thing. Holding L and R when the menu starts boots the last game played (the first in
+Recent) and skips the drive check; with Recent empty it comes up as usual.
 
 - A pressed Saturn disc for the console's area, or an audio CD, goes
   through the stock BIOS after SYSRES, as before.
@@ -204,9 +205,11 @@ bitstream. On success it asks for a power cycle; on failure it says no update
 was written. **Turn the cart LEDs off** (or on) switches both debug LEDs on the cart; the
 choice is saved (see the `saroocfg.txt` section).
 
-The last two entries in All are **Boot the CD in the drive** (the FPGA hands the
-bus back to the real CD block, then the console resets) and **Last boot
-log**. The log lists the CD-block commands since the last boot (CR1–CR4,
+After the games, All lists **Boot the CD in the drive** (the FPGA hands the
+bus back to the real CD block, then the console resets), then **Run last game:
+<name>** while Recent is not empty (it boots the first game in Recent, as
+holding L and R does; A and C both work, and X does nothing on it),
+then **Last boot log**. The log lists the CD-block commands since the last boot (CR1–CR4,
 then the response, and the HIRQ bits raised), with repeated status polls
 folded into one line. The first 500 entries are kept and the rest is a
 ring of the newest 1,800. A command that never finished shows as "...".
