@@ -739,10 +739,23 @@ module SSMaster(
 	wire ss_ram_wait;
 
 
+	// The window's address map must not follow SS_CS1 itself: that is a
+	// second sample of an asynchronous pin, and when it lands one clock
+	// after sscs_s0 the row decode in tsdram is still the CS0 one when the
+	// read request arrives (late CS1 reads, wrong ACT). Select from sscs_s0
+	// (CS1 is the only CS that can be low with CS0 and CS2 high), which
+	// settles the address one clock after rd_start's first sight of CS, and
+	// hold bus A's first command for that clock (bk_hold, registered so it
+	// is high in the clock ss_rd_start is: sscs_s0 low, sscs_s1 still high).
+	wire bk_map = bk_en & ~sscs_s0 & SS_CS0 & SS_CS2;
+	reg bk_hold;
+	always @(posedge mclk)
+		bk_hold <= bk_map & sscs_s1;
+
 	reg[25:0] ss_ram_addr;
 	always @(posedge mclk)
 	begin
-		if(bk_sel) begin
+		if(bk_map) begin
 			ss_ram_addr <= {6'b000001, SS_ADDR[19:0]};
 		end else begin
 		ss_ram_addr[25] <= 1'b0;
@@ -763,7 +776,7 @@ module SSMaster(
 		ss_ram_cs, ss_rd_start, ss_wr_start, ss_mask, ss_ram_wait, ss_ram_addr, ss_ram_din, ss_ram_dout,
 		st_ram_cs, st_rd_start, st_wr_start, st_mask, st_ram_wait, st_ram_addr, ST_AD,      st_ram_data_out,
 		SD_CKE, SD_CS, SD_RAS, SD_CAS, SD_WE, SD_ADDR, SD_BA, SD_DQM, SD_DQ, ss_refresh, st_reg_sdram,
-		ssrd_s1, sscs_s1,
+		ssrd_s1, sscs_s1, bk_hold,
 		st_mem_stat
 	);
 

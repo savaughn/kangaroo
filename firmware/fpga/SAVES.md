@@ -1,12 +1,11 @@
 # SD-card saves on the SAROO card (plan, for review)
 
-Status: step 2 (FPGA window) written and simulated, NOT ready for hardware.
-`rtl/SSMaster.v` has the CS1 window, the `0x21` ID, the enable bit and the
-dirty register; `sim/tb_bk.v` passes on seeds 1-3 and with the STM32 traffic
-off. Two open problems, see "Implementation status (step 2)": under heavy
-random STM32 traffic a few CS1 reads are late (seeds 7, 10, 11, 15), and the
-Quartus build misses setup timing by 0.132 ns. No MCU code yet (step 3). The
-Mednafen spike (step 1) findings are in "Verified contract" at the end.
+Status: step 2 (FPGA window) written, simulated and built; timing met in
+Quartus, NOT run on hardware. `rtl/SSMaster.v` has the CS1 window, the `0x21`
+ID, the enable bit and the dirty register; `sim/tb_bk.v` passes on seeds 1-20
+and with the STM32 traffic off. CS1 timing on the real A-bus is unmeasured.
+No MCU code yet (step 3). The Mednafen spike (step 1) findings are in
+"Verified contract" at the end.
 Captures the design discussed on 2026-10-31.
 
 ## Framing
@@ -432,23 +431,45 @@ last and mirror bytes, high byte `0xFF`, lane check by back door, even-strobe
 writes dropped, dirty bit and counter, MCU and Saturn on the same byte,
 random CS1/CS0/STM32 mix, whole-SDRAM compare, enable-clear behaviour.
 Breaking the mapping (`000001` to `000010`) gives 290 failures; moving the
-write mask off the `WR0` lane gives 4. Results: seeds 1-3 pass; seed 7 with
-`-DNOMCU` passes.
+write mask off the `WR0` lane gives 4. Results: seeds 1-20 pass; seed 7 with
+`-DNOMCU` passes. `regress.sh` runs seeds 1, 2, 3, 7, 10, 11, 15 and 7 with
+`-DNOMCU`.
 
-Known failures:
+Late CS1 reads (found and fixed): under random STM32 traffic, seeds 7, 10,
+11, 15 had 2-3 CS1 reads each with WAIT still low at the deadline (seed 15
+also one SDRAM "row above model storage" error). Cause: the CS1 address map
+was selected by `SS_CS1` itself, a second sample of an asynchronous pin next
+to `sscs_s0`. `tsdram` decodes `a_addr` into `a_bank/a_row/a_col` one clock
+before it is used, and relies on the Saturn address being stable several
+clocks before `ss_rd_start`. For CS0 that is true. For CS1 the mapping only
+switched after CS fell, and when CS1 fell on the same clock edge the two
+samples took different edges, the first command went out with the CS0 row
+(a wrong ACT, then PRE and ACT again), costing 4-5 clocks. Bank bits are the
+same in both maps; the row bits differ. The bench was right: its CS1 timing
+is the same as CS0's (address and RD one A-bus clock before CS), and
+the failures were exactly the reads whose CS1 edge coincided with a clock
+edge, which random phase in hardware does produce.
 
-- Seeds 7, 10, 11, 15 (random mix with concurrent STM32 traffic): 2-3 CS1
-  reads each are late (WAIT still low at the `NW=3` deadline, wrong data
-  seen), seed 15 also one SDRAM "row above model storage" error from the late
-  read. Never seen on CS0 reads, including CS0 reads into the same SDRAM
-  rows. Not diagnosed. `regress.sh` lists seed 7 as `lim_bk_s7` (expected
-  fail). Suspect the CS1 address mux (the SDRAM address is valid one clock
-  after CS falls, not before as on CS0).
-- Quartus (25.1, slow 85C setup, `clk[0]`): -0.132 ns (TNS -0.266), path
-  `tsdram a_bank[1]` to `m_ba[0]`, was +0.357 ns before. Slow 0C +0.450
-  (was +0.881), hold +0.431/+0.163, LEs 2,402 (was 2,324). The failing path
-  is in unchanged `tsdram`, so it is placement noise from the top-level
-  change, but it is a failure. The bitstream was not kept or installed.
+Fix (`rtl/SSMaster.v`): the map select `bk_map` comes from `sscs_s0`
+(CS1 is the only CS that can be low with CS0 and CS2 high), so `ss_ram_addr`
+settles one clock after `sscs_s0`, deterministically. `bk_hold`, a register
+high in the clock `ss_rd_start` is, goes to `memhub` (`a_hold`, ORed into
+`tsdram`'s `a_new`) and holds bus A's first command for that one clock while
+the registered decode catches up. WAIT is unaffected (`cachebus` still
+drops it on the read); CS1 reads issue one clock later than CS0 reads. CS0
+is unchanged apart from the extra OR. First attempt, with the hold as a
+combinational `bk_sel & ss_rd_start`, fixed the sim but took the pin into
+`a_ack` and missed setup by 0.326 ns; the registered hold is the version in
+the tree.
+
+Quartus (25.1): slow 85C setup +0.131 ns on `clk[0]`, slow 0C +0.657, hold
++0.432/+0.382, LEs 2,403 (was 2,324 before the window). The earlier -0.132
+ns miss (`a_bank[1]` to `m_ba[0]`) did not recur; it was placement noise
+around a thin margin, not closed by a change to that path. The margin is
+small and varies with the fitter seed, so treat any further logic added to
+`SSMaster.v` as likely to need a re-check. `out/rtl` holds this build; it
+was not installed.
+
 - Unmeasured: A-bus CS1 timing, and which of `SS_WR0`/`SS_WR1` the SCU
   asserts for a byte write to an odd address (repo has no evidence; chosen to
   match the existing CS0 lane wiring). A word write to an even address with

@@ -157,9 +157,9 @@ should show the reported failures.
 
 ### 6. Backup RAM cart (SAVES.md step 2; needs the MCU step 3 and a menu that sets `SS_CTRL` bit 14)
 
-Not runnable until the FPGA timing and late-read issues in SAVES.md are
-fixed and the MCU/menu enable the window. CS1 timing on the real A-bus is
-unmeasured. Then:
+Not runnable until the MCU/menu enable the window (the FPGA timing and
+late-read issues in SAVES.md are fixed in simulation and Quartus). CS1
+timing on the real A-bus is unmeasured. Then:
 
 - Saturn Memory Manager (BIOS, no game) lists Cartridge Memory.
 - A blank card (SDRAM region zero) shows "Cartridge RAM backup not prepared".

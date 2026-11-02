@@ -41,5 +41,8 @@ runbk bk_s1            1 3000
 runbk bk_s2            2 3000
 runbk bk_s3            3 3000
 runbk bk_nomcu_s7      7 3000 -DNOMCU
-# limit (expected to fail): CS1 reads late under random STM32 traffic, see SAVES.md
-runbk lim_bk_s7        7 3000
+# seeds that used to show late CS1 reads (CS1 fell on a clock edge, SAVES.md)
+runbk bk_s7            7 3000
+runbk bk_s10           10 3000
+runbk bk_s11           11 3000
+runbk bk_s15           15 3000

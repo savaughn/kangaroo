@@ -30,7 +30,7 @@ module memhub(
 	cs_b, rd_b, wr_b, mask_b, nwait_b, addr_b, wdata_b, rdata_b,
 	sd_cke, sd_cs, sd_ras, sd_cas, sd_we, sd_addr, sd_ba, sd_dqm, sd_data,
 	ext_refresh, reg_sdram,
-	abus_rd_sync, abus_cs_sync,
+	abus_rd_sync, abus_cs_sync, a_hold,
 	stat
 );
 
@@ -85,6 +85,9 @@ module memhub(
 	// A-bus activity, synchronised to clk (1 = high/inactive)
 	input abus_rd_sync;
 	input abus_cs_sync;
+
+	// bus A's address was selected late: no command from it this clock
+	input a_hold;
 
 	output[15:0] stat;
 
@@ -218,7 +221,7 @@ module memhub(
 	tsdram _tsd(
 		reset, clk, reg_sdram,
 		ext_refresh, guard_ok,
-		a_req, a_we, a_mask, a_addr, a_din, a_new, a_ack,
+		a_req, a_we, a_mask, a_addr, a_din, a_new | a_hold, a_ack,
 		b_req, b_we, b_mask, b_addr, b_din, b_ack,
 		cmd_dout, data_valid, data_ab, data_idx,
 		wr_done, wr_ab, wr_addr, wr_mask, wr_data,

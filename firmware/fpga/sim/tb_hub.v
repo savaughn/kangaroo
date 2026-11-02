@@ -124,7 +124,7 @@ module tb_hub;
 		cs_b, rd_b, wr_b, mask_b, nwait_b, addr_b, wdata_b, rdata_b,
 		sd_cke, sd_cs, sd_ras, sd_cas, sd_we, sd_addr, sd_ba, sd_dqm, sd_dq,
 		1'b0, reg_sdram,
-		ssrd_s1, sscs_s1,
+		ssrd_s1, sscs_s1, 1'b0,
 		stat
 	);
 	wire fpga_oe = dut._tsd.sd_oe;
