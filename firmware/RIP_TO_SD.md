@@ -1,7 +1,7 @@
 # Rip a disc to the SD card (plan, for review)
 
-Status: proposal. Phase 1 (measure, read the TOC) is written and awaits a
-hardware reading; nothing else is implemented. Written 2026-11-01 from a read
+Status: proposal, on hold (saves come first). Phase 1 (measure, read the TOC) is
+written and awaits a hardware reading; nothing else is implemented. Written 2026-11-01 from a read
 of `saturn/cdboot.c`, `mcu/disc.c`, `mcu/fw.h`, `saturn/menu.c` and
 `fpga/DESIGN.md`. Nothing here has run on hardware.
 

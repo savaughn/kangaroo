@@ -1,6 +1,9 @@
 # Saving to the SD card instead of the console's backup memory (firmware plan, for review)
 
-Status: proposal, nothing implemented. Firmware-side write-up. The
+Status: proposal, nothing implemented. Second route, for games in `1m`, `4m` or
+`rom:` cart mode only; `fpga/SAVES.md` is the main route and comes first. It
+shares that route's `.BUP` layout, which replaces the `<product-id>.bin` image
+described below (see "Verified contract" there). Firmware-side write-up. The
 cartridge-side design (an emulated backup cart in the FPGA) is in
 `fpga/SAVES.md`; this file covers the route that needs no FPGA change.
 

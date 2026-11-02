@@ -328,4 +328,9 @@ not been on hardware yet.
 - Ripping a disc to the SD card. The plan, with open questions, is in
   [RIP_TO_SD.md](RIP_TO_SD.md); only the measuring step (Start page, Drive
   diagnostics) is written, and nothing in it is tested on
-  hardware.
+  hardware. The rest is on hold.
+- Saves on the SD card. Saves still go to console memory. The emulated backup
+  cart ([fpga/SAVES.md](fpga/SAVES.md)) is the main route and is being built:
+  its device contract is checked in the emulator, and the MCU side is not
+  written. The BIOS hook route ([SD_SAVES.md](SD_SAVES.md)) follows it, for
+  games in `1m`, `4m` or `rom:` cart mode.
