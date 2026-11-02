@@ -54,6 +54,8 @@ patch -p1 -d mednafen-1.32.1 < patches/mednafen-1.32.1-saroo.patch
 | `--region R` | Console region (`jp`, `na`, `eu`, `kr`, `tw`, `as`, `br`, `la`); also hands the firmware that area code, as the menu's `MC_AREA` does, so the region-free IP patch runs. `MDFN_SS_CDB_AREA=0` turns the patch off (the BIOS then rejects foreign discs). |
 | `--cart auto\|none\|backup\|…` | Mednafen's `ss.cart` (default auto) |
 | `--cart-rom F` | ROM for `--cart ar4mp` (Mednafen's `ss.cart.satar4mp_path`), loaded at CS0 like a cartridge program |
+| `--dump ADDR:LEN:FILE` | At the end of the run, write Saturn memory to FILE (work RAM, or the SAROO window at `0x02800000` with `--backend saroo`). Repeatable. |
+| `--load ADDR:FILE[@T]` | Write FILE into work RAM at emulated time T (default 0). The BIOS clears work RAM while it starts, so data a test cartridge needs goes in after about 5 s: `@6`. Repeatable. |
 | `-v` | Mednafen's own messages |
 
 Output in `--out`:
@@ -212,6 +214,17 @@ GetStatus reads `0080` (BUSY) and the game carries on. With 0 it reads `0180`
 - CDDA goes through the I2S DMA model into the SCSP but hasn't been listened
   to or checked yet.
 - `ssrun` has no WAV output and no save states.
+
+## BIOS backup library redirect (`firmware/saturn/bupsd.c`)
+
+`firmware/saturn/test/bupsd_test.bin` is another test cartridge: it calls the BIOS
+backup library as a game does, against a card image in low work RAM, and
+`emu/bupsd_redirect.py` runs it three times and checks the saves. `bupsd_boot.bin`
+installs the hook and boots a real disc, to watch the vector at `0x06000358` with
+`--dump`. Both use the US BIOS (the JP 1.01 image doesn't start these
+cartridges). The AR4MP cartridge keeps its RAM in the `--out` folder, so use a
+new folder after rebuilding a test cartridge. What it shows is in
+`firmware/SD_SAVES.md`.
 
 ## Real-drive disc loader (`firmware/saturn/cdboot.c`)
 

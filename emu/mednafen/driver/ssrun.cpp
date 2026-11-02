@@ -149,7 +149,8 @@ static void usage(void)
 	"usage: ssrun --cue game.cue --out DIR [--backend saroo|stock] [--seconds N]\n"
 	"             [--shot t1,t2,...] [--shot-every S [--shot-from T]] [--bios-jp F] [--bios-us F] [--region R] [--cart-rom F] [--fast]\n"
 	"             [--press t:button[:dur]]... [--cart auto|none|ram4] [--latency-ns N]\n"
-	"             [--eng pack.eng] [--fwlog N] [--busy-us N] [--mednafen-timing] [-v]\n");
+	"             [--eng pack.eng] [--fwlog N] [--busy-us N] [--mednafen-timing]\n"
+	"             [--load ADDR:FILE[@T]]... [--dump ADDR:LEN:FILE]... [-v]\n");
  exit(2);
 }
 
@@ -164,6 +165,10 @@ int main(int argc, char** argv)
  std::vector<double> shots;
  std::vector<Press> presses;
  bool fast = false, dump_vdp2 = false;
+ struct Dump { uint32 addr, len; std::string file; };
+ std::vector<Dump> dumps;
+ struct Load { uint32 addr; std::string file; double t; bool done; };
+ std::vector<Load> loads;
  const char* latency = nullptr;
  const char* fwlog = nullptr;
  const char* busy_us = nullptr;
@@ -218,6 +223,24 @@ int main(int argc, char** argv)
      pr.bit = k;
    if(pr.bit == 99) { fprintf(stderr, "unknown button %s\n", b.c_str()); return 2; }
    presses.push_back(pr);
+  }
+  else if(a == "--load")
+  {
+   // A file into work RAM at emulated time T (default 0). The BIOS clears work RAM while it
+   // starts, so a test that needs data there loads it after that (about 5 s) and before it runs.
+   std::string d = next();
+   size_t c1 = d.find(':'), at = d.rfind('@');
+   if(c1 == std::string::npos) usage();
+   double lt = (at != std::string::npos && at > c1) ? atof(d.c_str() + at + 1) : 0;
+   loads.push_back({(uint32)strtoul(d.c_str(), nullptr, 0), d.substr(c1 + 1, (at != std::string::npos && at > c1) ? at - c1 - 1 : std::string::npos), lt, false});
+  }
+  else if(a == "--dump")
+  {
+   // Saturn memory at the end of the run: work RAM, and the SAROO window at 0x02800000 (backend saroo).
+   std::string d = next();
+   size_t c1 = d.find(':'), c2 = d.find(':', c1 + 1);
+   if(c1 == std::string::npos || c2 == std::string::npos) usage();
+   dumps.push_back({(uint32)strtoul(d.c_str(), nullptr, 0), (uint32)strtoul(d.c_str() + c1 + 1, nullptr, 0), d.substr(c2 + 1)});
   }
   else if(a == "-v") verbose = true;
   else usage();
@@ -329,6 +352,18 @@ int main(int argc, char** argv)
    pad[1] = bits >> 8;
   }
 
+  for(auto& l : loads)
+   if(!l.done && t >= l.t)
+   {
+    FILE* lf = fopen(l.file.c_str(), "rb");
+    if(!lf) { fprintf(stderr, "can't read %s\n", l.file.c_str()); return 1; }
+    int c;
+    for(uint32 a = l.addr; (c = fgetc(lf)) != EOF; a++)
+     gi->CheatInfo.MemWrite(a, c);
+    fclose(lf);
+    l.done = true;
+   }
+
   EmulateSpecStruct es;
   es.surface = &surf;
   es.LineWidths = lw.data();
@@ -383,6 +418,14 @@ int main(int argc, char** argv)
           GetRegister(GSREG_CYCB1, nullptr, 0));
  }
  fclose(frames);
+ for(auto& d : dumps)
+ {
+  FILE* df = fopen(d.file.c_str(), "wb");
+  if(!df) { fprintf(stderr, "can't write %s\n", d.file.c_str()); continue; }
+  for(uint32 i = 0; i < d.len; i++)
+   fputc(gi->CheatInfo.MemRead(d.addr + i), df);
+  fclose(df);
+ }
  MDFNI_CloseGame();
  MDFNI_Kill();
  fprintf(stderr, "ssrun: %d frames, %.2f s emulated, output in %s\n", frame, (double)cycles / clock, out.c_str());

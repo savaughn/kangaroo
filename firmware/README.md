@@ -204,6 +204,9 @@ It needs the FPGA bitstream with the backup window: on the stock one (register
 `0x30` reads `0xffff`) the setting is ignored, the game keeps its cart, and the
 log says "backup: off (old FPGA)".
 
+There is no `backup = sd`. Games in `1m`, `4m` or `rom:` mode keep the console's
+own memory ([SD_SAVES.md](SD_SAVES.md) says why).
+
 ## Saves on the SD card
 
 Written and tested in the emulator only, with a bitstream that has not run on a
@@ -380,5 +383,6 @@ not been on hardware yet.
   `backup = cart`. The emulated backup cart ([fpga/SAVES.md](fpga/SAVES.md)) is
   the main route: the FPGA window is simulated and the MCU side passes the
   emulator test, but none of it has run on a console, and it needs the new
-  bitstream. The BIOS hook route ([SD_SAVES.md](SD_SAVES.md)) follows it, for
-  games in `1m`, `4m` or `rom:` cart mode.
+  bitstream. Games in `1m`, `4m` or `rom:` cart mode keep the console's memory:
+  the BIOS hook route that was meant for them can't be installed on a real
+  boot ([SD_SAVES.md](SD_SAVES.md)).

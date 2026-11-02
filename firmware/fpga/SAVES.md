@@ -44,6 +44,11 @@ resident-agent + BIOS-region fragility we removed, and it only intercepts
 library calls. Keep it as a fallback if the FPGA route proves too expensive,
 not the primary.
 
+Investigated 2026-11-02 for `1m`/`4m`/`rom:` games ([../SD_SAVES.md](../SD_SAVES.md)):
+the library can be pointed at an SD-backed card image, but the BIOS restarts
+itself when it boots a disc and takes the hook out, so it can't be installed
+without patching the game. Not built.
+
 The rest of this plan assumes **A**.
 
 ## Design (Strategy A)

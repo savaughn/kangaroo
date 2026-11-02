@@ -1,0 +1,19 @@
+/* Test cartridge for bupsd.c: code in the read-only cartridge flash, data and stack in high WRAM
+ * (low WRAM holds the card image). */
+OUTPUT_FORMAT("elf32-sh")
+SECTIONS
+{
+	. = 0x02000000;
+	.text : { KEEP(*(.sysid)) *(.text) }
+	.rodata : { *(.rodata) *(.rodata.*) }
+	. = 0x060c0000;
+	.data : { *(.data) }
+	.bss : {
+		__bss_start = .;
+		*(.bss) *(COMMON)
+		__stack_start = .;
+		. = . + 16384;
+		__stack_end = .;
+		__bss_end = .;
+	}
+}

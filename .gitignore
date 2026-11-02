@@ -44,3 +44,7 @@ __pycache__/
 
 # FPGA simulation build outputs
 firmware/fpga/sim/out/
+/firmware/saturn/test/bupsd_test.bin
+/firmware/saturn/test/bupsd_test.elf
+/firmware/saturn/test/bupsd_boot.bin
+/firmware/saturn/test/bupsd_boot.elf

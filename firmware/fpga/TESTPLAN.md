@@ -172,6 +172,8 @@ Detection and the mode switch:
   `cart_boot = 1`: the menu must set `SS_CTRL` bit 14 in both.
 - A game with `cart = 1m`/`4m` and `backup = cart` shows no Cartridge Memory
   and logs "backup: off (cart mode set)"; one with neither setting is unchanged.
+- `backup = sd` is not implemented ([../SD_SAVES.md](../SD_SAVES.md)): it is read as
+  off, and a game with `cart = 1m`/`4m`/`rom:` keeps its cart and console memory.
 
 The card as the BIOS sees it (Memory Manager, from the CD player screen):
 

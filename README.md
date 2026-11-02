@@ -56,6 +56,8 @@ Now that I have fully embraced the era of AI slop-fest, I present to you, reader
   (`backup = cart` in `saroocfg.txt`, needs the new FPGA bitstream) and pass the
   emulator test, but have not run on a console. Without that setting saves go
   to console memory ([`firmware/fpga/SAVES.md`](firmware/fpga/SAVES.md)).
+  Games in `1m`, `4m` or `rom:` cart mode have no SD saves: the BIOS-hook route
+  for them can't be installed ([`firmware/SD_SAVES.md`](firmware/SD_SAVES.md)).
 - MCU app and ssfirm updates from the Start page are written and pass the
   emulator test, but have not run on hardware
   ([`firmware/FIRMWARE_UPDATE.md`](firmware/FIRMWARE_UPDATE.md)). `install.sh`

@@ -1,0 +1,19 @@
+/* Test cartridge for the real boot path: code in the read-only cartridge flash, data and stack in the
+ * SAROO RAM window (like ssfirm's, in cart SDRAM; backend saroo only). */
+OUTPUT_FORMAT("elf32-sh")
+SECTIONS
+{
+	. = 0x02000000;
+	.text : { KEEP(*(.sysid)) *(.text) }
+	.rodata : { *(.rodata) *(.rodata.*) }
+	. = 0x02900000;
+	.data : { *(.data) }
+	.bss : {
+		__bss_start = .;
+		*(.bss) *(COMMON)
+		__stack_start = .;
+		. = . + 16384;
+		__stack_end = .;
+		__bss_end = .;
+	}
+}

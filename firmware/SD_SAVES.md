@@ -1,121 +1,156 @@
-# Saving to the SD card instead of the console's backup memory (firmware plan, for review)
+# Saving to the SD card through the BIOS backup library (route B; investigated, not buildable)
 
-Status: proposal, nothing implemented. Second route, for games in `1m`, `4m` or
-`rom:` cart mode only; `fpga/SAVES.md` is the main route and comes first. It
-shares that route's `.BUP` layout, which replaces the `<product-id>.bin` image
-described below (see "Verified contract" there). Firmware-side write-up. The
-cartridge-side design (an emulated backup cart in the FPGA) is in
-`fpga/SAVES.md`; this file covers the route that needs no FPGA change.
+Status: not built. The route was meant for games in `1m`, `4m` or `rom:` cart
+mode, where the RAM or ROM cart holds the slot and the emulated backup cart
+(`fpga/SAVES.md`, item 9) can't be used. The BIOS backup library can be pointed
+at an SD-backed card image from the Saturn side, and that works (Mednafen,
+below). What can't be done is putting the hook in place on a real boot: the BIOS
+restarts itself when it boots the disc and rewrites the one word that matters,
+and no code of ours runs after that and before the game. `rom:` has a second
+problem: the ROM image replaces ssfirm. Nothing in `mcu/` or `saturn/menu.c`
+changed. `saturn/bupsd.c` and its tests are kept as the proof of what works.
 
-## Goal
+The earlier proposal for this file (a `<product-id>.bin` image per game, a
+resident handler, `backup = sd`) is replaced by what was found. The save layout
+is now the `.BUP` files of `fpga/SAVES.md`, which this route would have shared.
 
-Game saves currently go to the console's own 32 KB backup memory, the same
-as a disc. The goal is to have the firmware write them to a file on the SAROO
-SD card instead, so a user can copy, archive or edit a save on a PC. The
-console's internal memory is left alone and can be used as before for games
-whose saves stay internal.
+## Findings (2026-11-02)
 
-`firmware/README.md` says SAROO's SD-card save files are not used. This plan
-changes that, per game, and only when the user opts in.
+Everything here was observed in Mednafen 1.32.1 with the real BIOS (US 1.01a
+and `saturn_bios.bin`; the JP 1.01 image doesn't start the test cartridge in
+Mednafen, so only its library was compared, below). Nothing ran on a console.
+No BIOS bytes or listings are in the repo; this is a description.
 
-## What the firmware does today
+### The BIOS library
 
-- Saves go to console NVRAM. Nothing in `firmware/mcu/` or `firmware/saturn/`
-  touches a save file. `saturn/main.h` still declares `bup_init`,
-  `sys_bup_init`, `use_sys_bup` and `need_bup`, but the implementations were
-  removed with the rest of the old patch code.
-- The MCU already has what it needs to write files: FatFs on `0:` (`mcu/main.c`
-  mounts it), and the SD writes for `leds.txt`, `menu_collections.dat` and
-  `fw_bootlog.txt` show the pattern.
-- The menu already reads per-game settings from `/SAROO/saroocfg.txt`
-  (`cfg_load`, `cfg_get` in `mcu/main.c`), which is where the new option goes.
+- `0x06000358` holds the address of BUP_Init, which is in BIOS ROM. A game
+  calls it with a library buffer (`0x4000` bytes), a work area and a 3-entry
+  config array. The ROM routine has the BIOS decompress its library into the
+  buffer and runs the library's init with the work area and the config.
+- That init stores the work area's address at `0x06000354` and fills the first
+  11 words of the work area with the library's entry points, in this order:
+  Init, SelPart, Format, Stat, Write, Read, Delete, Dir, Verify, GetDate,
+  SetDate. A game calls the others through that table. The table is the
+  library's, in the game's buffer.
+- Calls, as the test made them: `Stat(device, 0, &stat)` fills six words (total
+  size, total blocks, block size, free size, free blocks, saves).
+  `Write(device, &dir, data, mode)`: mode 0 overwrites a save of that name,
+  mode 1 returns 6 for it. `Read(device, name, buf)`, `Verify(device, name,
+  buf)` (7 on a mismatch), `Delete(device, name)`, `Dir(device, name or "",
+  max, table)` (returns how many), `Format(device)`. Device 0 is the console's
+  own memory (32 KB, `0x40`-byte blocks), device 1 the cartridge. `Stat` on an
+  unformatted card answers 2; with no cartridge found, 1.
+- Init finds the cartridge by reading the ID byte at `0x24FFFFFF`. An ID with
+  `0xE0` bits `0x20` is a backup cart, the low three bits give the size (`0x21`:
+  512 KB, `0x200`-byte blocks). The FPGA answers `0x5A` or `0x5C` there in `1m`
+  and `4m` mode, so in those modes the library finds no cartridge. Reading the
+  card, it uses a single base constant (`0x24000000`, set when a device is
+  selected) and the byte stride of the real cart (data on the odd byte).
+- The three libraries compared (JP 1.01, US 1.01a, `saturn_bios.bin`, taken
+  from work RAM after a boot) have the same code, and each holds the ID address
+  and the card base once, at the same places.
 
-## Design: redirect the BIOS backup library
+### The redirect works
 
-The Saturn BIOS does saves through its backup library (`BUP_*` calls). The
-library's init vector sits in high work RAM at `0x06000358`, and the proposal
-in `fpga/SAVES.md` (approach B) re-points it at our `bup_init`. Our handler
-then serves the `BUP_*` calls from an SD-backed image instead of NVRAM.
+With the two constants above changed in the game's copy of the library, and the
+library's init run again, the stock library treats a card image anywhere in
+memory as the cartridge. `bupsd.c` does that from a hook at `0x06000358`: let
+the BIOS's init run, replace the two constants (only if each is found exactly
+once), run the library's init again, and wrap Format, Write and Delete in the
+table to count in the image's first byte. The wrappers and the hook sit in
+ssfirm's image in cart SDRAM, which a game doesn't write in `1m`/`4m` mode
+(the MCU changes 16 bytes of its header and nothing else; `rom:` loads the ROM
+over it), so only the vector word itself is in game-writable memory.
 
-Steps, in the order they run:
+`emu/bupsd_redirect.py` runs `firmware/saturn/test/bupsd_test.bin` (a cartridge
+that plays a game, with the card in low work RAM) three times: a formatted empty
+card (two saves written, one overwritten, one refused, listed, read, verified,
+re-init), the same card again in a new process (saves read back, one deleted),
+and an all-zero card (Stat answers unformatted, Format, then the first steps).
+`bkmodel.py`, which is written from `fpga/SAVES.md` and not from the MCU code,
+reads the saves back out of the image. 13 checks pass. This proves the library
+redirect and the layout, nothing about the boot (next section) or the MCU.
 
-1. **Mount time.** The menu reads `backup = sd` for the game (see below). If
-   set, the MCU loads `/SAROO/BACKUP/<product-id>.bin` (or creates it empty,
-   formatted, if missing) into a RAM buffer in the cart's work area and tells
-   the Saturn side through the mailbox that the SD backup is active.
-2. **Boot handover.** The Saturn menu installs the `0x06000358` redirect
-   before it jumps to the game, and keeps a small resident handler alive
-   during play. This is the part the rest of the plan depends on, and it is
-   the fragile part `fpga/SAVES.md` warns about.
-3. **Play.** `BUP_*` calls read and write the RAM buffer. Writes mark their
-   block range dirty.
-4. **Flush.** The Saturn side posts a flush request to the MCU when a write
-   burst settles, and unconditionally when the game returns to the menu. The
-   MCU writes dirty blocks back to SD (see safety below).
+### Where the handler can live
 
-Files stay per game, not one file for all games, so a user can take one save
-without carrying the rest.
+- Work RAM. The BIOS's own code and data fill `0x06000000`-`0x06000AFF`; what
+  is zero after `0x0B00` is the IP, stack and general game area. Games use all
+  of high and low work RAM and can overwrite any of it. Nothing there is sound.
+- The MCU's drive buffers (`mcu/drive.c`) are in MCU RAM; disc data reaches the
+  Saturn through the FPGA FIFO. They don't come near Saturn memory.
+- Cart SDRAM, inside the ssfirm image: sound, for the code and its variables
+  (above). `rom:` is out, since the ROM overwrites the image and the cart-boot
+  path can't run there.
+- The vector. In every case the word at `0x06000358` is in work RAM, so a game
+  that clears or reloads the system area loses the hook; that is a small risk
+  next to the next one.
 
-## Save file format
+### Why it can't be installed
 
-- Path: `/SAROO/BACKUP/<product-id>.bin`, where the product ID is the same
-  string the menu uses for the `[<product ID>]` section (for example
-  `T-18506G V1.300`, with the space and dots mapped to `_` for FAT).
-- Contents: the backup memory image the BIOS sees, the same layout the
-  console's Backup Manager writes, so an existing Saturn save tool can read
-  it. Size is set by the BIOS device format and is not chosen by the firmware.
-- The format signature and the block layout must be read from the BIOS, not
-  guessed. This is an open item (below).
+`bupsd_boot.bin` does what `menu.c`'s `game_boot` does, in that order: sets the
+card up, installs the hook, boots the disc with the BIOS's `loadcd_boot`. In
+three games (Sega Ages OutRun, Batsugun, Sol Divide; the US BIOS, our CD-block
+code) the vector held the hook until the BIOS started its disc boot, and was the
+BIOS's own value (`0x0007D600`) again about half a second after: the
+master's PC went to the BIOS reset entry, the BIOS re-ran its start-up (logo
+loop), and the cartridge was not started again (a counter the cartridge keeps in
+the card image stayed 1). Hook at 14 and 16 s, BIOS value at 18, 22 and 40 s. The
+same holds when the BIOS boots the disc itself after SYSRES (no ssfirm runs
+then at all). So nothing of ours runs between the BIOS's initialisation of the
+vector and the game's first call.
 
-## saroocfg.txt
+Ways to get code to run there, none taken:
+
+1. Patch the game: the MCU or `cdboot.c`'s IP buffer (which `area_patch` already
+   edits for the region) gains a few instructions that install the hook before
+   the IP continues. The IP's security code can't change, so the code goes in
+   game-specific places. That is the patch-based route this firmware left
+   (`DESIGN.md`) and it breaks per game.
+2. A resident agent on the slave SH-2. Games start, stop and reuse the slave,
+   and the BIOS restart stops it.
+3. Something a restart doesn't clear (SCU DMA set up before the boot, say). Not
+   tried: it depends on the BIOS and every game leaving that level alone, which
+   isn't a foundation for saves.
+
+A game that carries its own copy of the backup library, or installs one from
+the disc, never calls the vector and would not be caught by any of this. No
+game was found doing either; not searched for.
+
+### Recommendation
+
+Leave `1m`, `4m` and `rom:` games on the console's own memory, as on real
+hardware (a RAM or ROM cart and a backup cart can't be present together either).
+Everything else gets saves from item 9. If route B is wanted anyway, patch (1)
+is the one with a chance, and it is a decision about the firmware's principle,
+not an engineering detail.
+
+If the hook could be installed, the MCU side is small: `backup = sd` (only with
+an explicit `1m`/`4m` cart, booted through the cartridge), the same mount and
+flush, with the Saturn's counter byte at `BK_ADDR` standing in for the FPGA's
+written flag, and a reply bit for the menu. It was built once: +164 bytes on
+`mcuapp.bin` (63,572 to 63,736 of 65,536). It was not tested and was removed.
+
+## What would need testing on hardware, if it is ever built
+
+- The hook installs, a game calls BUP_Init, and the Memory Manager-style
+  listing shows the SD saves; the game saves, resets and keeps the save.
+- The save appears as `/SAROO/BACKUP/<product id>/NAME.BUP` and a PC tool reads it.
+- A game with `backup = sd` and no explicit cart, or `rom:`, is left alone and
+  says so in the log.
+- CS0 speed: the library reads the card from cart SDRAM instead of the cart's
+  SRAM; unmeasured.
+
+## Tests in this repo
 
 ```
-[global]
-backup = internal      ; default: console memory, as today
-; backup = sd          ; this firmware's save files on the SD card
+make -C firmware/saturn/test bupsd_test.bin bupsd_boot.bin
+emu/mednafen/build.sh                       # ssrun, with --dump and --load
+emu/.venv/bin/python emu/bupsd_redirect.py  # the library redirect
+# the vector over time, on a real disc (the card goes in the SAROO RAM window):
+emu/mednafen/ssrun --backend saroo --cue "Game.cue" --region na --cart ar4mp \
+  --cart-rom firmware/saturn/test/bupsd_boot.bin --seconds 16 --out /tmp/b \
+  --dump 0x06000358:4:/tmp/vec     # 14, 16: the hook; 18, 22, 40: the BIOS's
 ```
 
-`backup` is read per game the same way `cart_boot` is (per game, falling back
-to `[global]`). Default is `internal`, so nothing changes for users who do not
-set it.
-
-## Power-loss safety
-
-- Write each dirty block to a temp file, `fsync`-equivalent, then rename over
-  the image. FatFs rename is the closest thing to atomic here; a power cut
-  before the rename leaves the old save.
-- Keep the last good image as `<product-id>.bak` until the new one is written.
-- A flush that is interrupted at mount time must not overwrite the image with
-  an empty buffer. Mount-time loads that fail must leave the menu in
-  `internal` mode and say so on screen.
-
-## Coexistence
-
-- A game that uses `cart = 1m`/`4m`/`rom:` already occupies the cartridge
-  slot. The redirect lives in work RAM, not in the cart, so it does not
-  conflict with the RAM cart on the firmware side. Test this combination
-  before enabling it by default.
-- Games that poke backup hardware directly, not through `BUP_*`, will still
-  write to console NVRAM. That is the same gap approach B has everywhere and
-  is why `fpga/SAVES.md` prefers approach A for the long term.
-
-## Testing
-
-1. **Mednafen first** (`emu/mednafen`): check that the redirect catches the
-   `BUP_*` calls a game makes, and that a save written in the emulator
-   round-trips through `<product-id>.bin` across a reset.
-2. **Hardware** via `firmware/fpga/TESTPLAN.md` (extend it with these checks): a game writes a save, reset, the
-   save persists; the file appears on the SD and a PC save tool reads it; with
-   `backup = internal` the file is not created and behaviour is unchanged.
-3. Pull the card mid-flush and confirm the `.bak` image is intact.
-
-## Open items
-
-- Exact `BUP_*` entry points used by the games in `PATCH_MATRIX.md`, and the
-  BIOS format signature, from a disassembly of the stock BIOS (the BIOS is
-  not in this repo).
-- Whether the resident handler fits in work RAM alongside the drive buffers
-  in `mcu/drive.c` and the Saturn side's stack.
-- Whether to keep this route at all if approach A lands first. If the FPGA
-  backup cart works, this firmware route becomes a fallback for cart-less
-  setups only.
+The AR4MP cartridge keeps its RAM between runs in the `--out` folder, so a test
+cartridge that is rebuilt needs a fresh folder.
