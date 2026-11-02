@@ -842,6 +842,13 @@ static int info_refresh(void)
 		if(!KANGAROO_VERSION[i]) break;
 	}
 	info[INFO_MCU_VER+INFO_MCU_VER_LEN-1] = 0;
+	for(int w=FW_APP; w<=FW_SS; w++){
+		u32 size;
+		int st = fw_check(w, &size);
+		for(int i=0; i<4; i++) info[(w==FW_APP? INFO_FW_APP : INFO_FW_SS)+i] = size>>(i*8);
+		info[(w==FW_APP? INFO_FW_APP_ST : INFO_FW_SS_ST)+0] = st;
+		info[(w==FW_APP? INFO_FW_APP_ST : INFO_FW_SS_ST)+1] = 0;
+	}
 	return r;
 }
 
@@ -962,6 +969,13 @@ static void svc_thread(void *arg)
 			r = fpga_update(0);
 			info_refresh();
 			break;
+		case MC_FW_CHECK:
+			info_refresh();
+			break;
+		case MC_FW_UPDATE:
+			r = fw_update(a);
+			info_refresh();
+			break;
 		case MC_LEDS:
 			leds_on = a? 1 : 0;
 			leds_apply();
@@ -1040,6 +1054,7 @@ static int load_firmware(void)
 {
 	FIL fp;
 	UINT rd = 0;
+	fw_recover();
 	if(f_open(&fp, "/SAROO/ssfirm.bin", FA_READ)!=FR_OK){
 		printk("No /SAROO/ssfirm.bin\n");
 		return -1;

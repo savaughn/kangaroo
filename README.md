@@ -52,8 +52,10 @@ Now that I have fully embraced the era of AI slop-fest, I present to you, reader
   ([`firmware/RIP_TO_SD.md`](firmware/RIP_TO_SD.md)). Only its measuring step,
   **Drive diagnostics** on the Start page, is written; it has not run on
   hardware.
-- MCU and ssfirm updates still come from the Mac through `install.sh`, not
-  from the menu.
+- MCU app and ssfirm updates from the Start page are written and pass the
+  emulator test, but have not run on hardware
+  ([`firmware/FIRMWARE_UPDATE.md`](firmware/FIRMWARE_UPDATE.md)). `install.sh`
+  is still the way to install the first time.
 
 See [`firmware/README.md`](firmware/README.md) for the details and limits of
 each feature.

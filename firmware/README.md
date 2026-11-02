@@ -224,7 +224,7 @@ boot log shows **page** and **back**.
 | Button | Action |
 |---|---|
 | A | boot with the configured timing |
-| Start | open the Start page (build information, FPGA update, cart LEDs); press Start again, or B, to close it |
+| Start | open the Start page (build information, FPGA, MCU app and ssfirm updates, cart LEDs); press Start again, or B, to close it |
 | C | boot with fast loading (no seek or sector timing) |
 | X | add or remove the selected game from Favorites |
 | Z | choose a translation pack for the selected game (below) |
@@ -245,7 +245,13 @@ The Start page shows the menu, FPGA and MCU versions and whether an FPGA file
 is staged in `/SAROO/update`. **Update FPGA now** asks for a second A press,
 then shows a "Don't turn off the console" modal while the MCU flashes the
 bitstream. On success it asks for a power cycle; on failure it says no update
-was written. **Turn the cart LEDs off** (or on) switches both debug LEDs on the cart; the
+was written. **Update MCU app** and **Update ssfirm** do the same for
+`/SAROO/update/mcuapp.bin` and `ssfirm.bin`, which replace the files the
+bootloader and the MCU load from the card on every boot. The MCU checks the
+staged file first and refuses a wrong size or header (the row says so), copies
+and reads it back, keeps the old file as `mcuapp.bak` or `ssfirm.bak`, then
+swaps the names; see [FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md) for the one
+power-loss window and how to recover from it on a PC. Power cycle afterwards. **Turn the cart LEDs off** (or on) switches both debug LEDs on the cart; the
 choice is saved (see the `saroocfg.txt` section). **Drive diagnostics** (A) is the
 first step toward ripping a disc ([RIP_TO_SD.md](RIP_TO_SD.md)): it times the mailbox
 and a burst of 16-bit accesses to the cart SDRAM, reads the disc's TOC from the
@@ -316,8 +322,9 @@ not been on hardware yet.
   bitstreams still fail these games.
 - MPEG card commands (answered as "no card"), CD+G subcode (empty packs),
   modem games, and cheat or debugger hooks.
-- MCU and ssfirm updates from the menu. Those are copied from the Mac with
-  `install.sh`. The FPGA can be updated from the Start page (see Menu).
+- Running the MCU app and ssfirm updates on hardware. They are written and
+  tested in the emulator only ([FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md)).
+  Nothing updates the MCU's flash or bootloader.
 - Ripping a disc to the SD card. The plan, with open questions, is in
   [RIP_TO_SD.md](RIP_TO_SD.md); only the measuring step (Start page, Drive
   diagnostics) is written, and nothing in it is tested on

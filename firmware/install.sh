@@ -4,6 +4,8 @@
 #   install.sh [/Volumes/CARD]          install (default /Volumes/saturnsd)
 #   install.sh --restore [/Volumes/CARD] put SAROO's files back
 # The FPGA file defaults to the rtl build; FPGA_RBF=... picks another.
+# Once this firmware runs, mcuapp.bin and ssfirm.bin can also be staged in
+# SAROO/update and installed from the Start page (FIRMWARE_UPDATE.md).
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)

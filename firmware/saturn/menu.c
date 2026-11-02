@@ -19,6 +19,8 @@
 #define MC_TRACE   0x0110
 #define MC_FPGA_CHECK  0x0108
 #define MC_FPGA_UPDATE 0x0109
+#define MC_FW_CHECK 0x010f
+#define MC_FW_UPDATE 0x0111
 #define MC_LEDS 0x010a
 #define MC_DIAG 0x010b
 #define MC_PACK 0x010c
@@ -55,6 +57,10 @@
 #define INFO_FPGA_VER  0x06
 #define INFO_STAGED    0x08
 #define INFO_MCU_VER   0x10
+#define INFO_FW_APP    0x20
+#define INFO_FW_SS     0x24
+#define INFO_FW_APP_ST 0x28
+#define INFO_FW_SS_ST  0x2a
 #define LIST_NAME  128
 #define LIST_MAX   512
 #define META_ADDR  0x22091000
@@ -610,13 +616,20 @@ static int handle_log(int ctrl)
 	return 0;
 }
 
-/* Start: build information, and the FPGA update from /SAROO/update. */
+/* Start: build information, and the FPGA, MCU app and ssfirm updates from
+ * /SAROO/update. */
 #define INFO_FLASH 4   /* the "Update FPGA" row */
-#define INFO_LEDS  5   /* the "Turn the cart LEDs off" row */
-#define INFO_DIAG  6   /* the "Drive diagnostics" row */
+#define INFO_APP   5   /* the "Update MCU app" row; the ssfirm row follows */
+#define INFO_SS    6
+#define INFO_LEDS  7   /* the "Turn the cart LEDs off" row */
+#define INFO_DIAG  8   /* the "Drive diagnostics" row */
 
 static MENU_DESC info;
-static int info_staged, info_confirm;
+static int info_staged, info_confirm;   /* info_confirm: the row waiting for a second A, or 0 */
+/* MC_FW_CHECK: 0 old MCU, else the staged sizes (-1 none) and why a file is refused. */
+static int fw_known;
+static u32 fw_size[2];
+static int fw_why[2];
 static char info_note[96];
 
 static void date_str(u32 bcd, char *out, int size)
@@ -629,12 +642,110 @@ static void date_str(u32 bcd, char *out, int size)
 
 static void info_flash_label(void)
 {
-	if(info_confirm)
+	if(info_confirm==INFO_FLASH)
 		snprintf(info.items[INFO_FLASH], 96, "Press A again to flash the FPGA");
 	else if(info_staged)
 		snprintf(info.items[INFO_FLASH], 96, "Update FPGA from /SAROO/update");
 	else
 		snprintf(info.items[INFO_FLASH], 96, "Update FPGA (no file in /SAROO/update)");
+}
+
+/* MC_FW_UPDATE's FW_ERR_* codes, as short words and as the failure screen's line. */
+static char *fw_short(int why)
+{
+	switch(why){
+	case 3: return "bad size";
+	case 4: return "bad header";
+	case 5: return "unreadable";
+	default: return "not usable";
+	}
+}
+
+static char *fw_long(int why)
+{
+	switch(why){
+	case 2: return "(no file in /SAROO/update)";
+	case 3: return "(the file is the wrong size)";
+	case 4: return "(the file is not that kind of image)";
+	case 5: return "(the file would not read)";
+	case 6: return "(the copy would not write)";
+	case 7: return "(the copy did not read back right)";
+	case 8: return "(a file would not rename)";
+	default: return "(unknown error)";
+	}
+}
+
+/* The MCU app and ssfirm rows: w is 0 for the app, 1 for ssfirm. */
+static void info_fw_label(int w)
+{
+	char *name = w? "ssfirm" : "MCU app";
+	char *dst = info.items[INFO_APP+w];
+
+	if(info_confirm==INFO_APP+w)
+		snprintf(dst, 96, "Press A again to update %s", name);
+	else if(!fw_known)
+		snprintf(dst, 96, "Update %s (MCU too old)", name);
+	else if(fw_why[w]==2)
+		snprintf(dst, 96, "Update %s (none staged)", name);
+	else if(fw_why[w])
+		snprintf(dst, 96, "Update %s: rejected, %s", name, fw_short(fw_why[w]));
+	else
+		snprintf(dst, 96, "Update %s: %u bytes", name, fw_size[w]);
+}
+
+static void info_labels(void)
+{
+	info_flash_label();
+	info_fw_label(0);
+	info_fw_label(1);
+}
+
+/* Asks the MCU to look at the staged files again (an old MCU answers -1). */
+static void info_fw_read(void)
+{
+	fw_known = ss_call(MC_FW_CHECK, 0)==0;
+	fw_size[0] = LE32((void *)(INFO_ADDR+INFO_FW_APP));
+	fw_size[1] = LE32((void *)(INFO_ADDR+INFO_FW_SS));
+	fw_why[0] = le16(INFO_ADDR+INFO_FW_APP_ST);
+	fw_why[1] = le16(INFO_ADDR+INFO_FW_SS_ST);
+}
+
+/* Replaces /SAROO/mcuapp.bin or ssfirm.bin with its staged file. The MCU
+ * checks the file first and keeps the old one as .bak. Like the FPGA write,
+ * success never returns: the console has to be power-cycled. */
+static void update_fw(int w)
+{
+	char *name = w? "ssfirm" : "MCU app";
+	char *working[2], *done[3], *failed[3];
+	char l0[40], l1[40], l2[40];
+	u32 ctrl;
+	int r;
+
+	snprintf(l0, sizeof(l0), "Updating %s", name);
+	working[0] = l0;
+	working[1] = "Don't turn off the console.";
+	menu_modal(working, 2);
+	r = ss_call(MC_FW_UPDATE, w+1);
+	if(r==0){
+		snprintf(l1, sizeof(l1), "%s updated.", name);
+		done[0] = l1;
+		done[1] = "Please turn the console off and back on";
+		done[2] = "to run it.";
+		menu_modal(done, 3);
+		while(1)
+			msleep(100);
+	}
+	snprintf(l1, sizeof(l1), "%s not updated", name);
+	failed[0] = l1;
+	failed[1] = r==-1? "(this MCU is too old)" : fw_long(-r);
+	snprintf(l2, sizeof(l2), "The old file was kept.");
+	failed[2] = l2;
+	menu_modal(failed, 3);
+	do{
+		ctrl = conio_getc();
+		msleep(20);
+	}while(!BUTTON_DOWN(ctrl, PAD_A) && !BUTTON_DOWN(ctrl, PAD_B));
+	info_fw_read();
 }
 
 /* Writes the staged file to the FPGA. The MCU does the work while the Saturn
@@ -933,7 +1044,7 @@ static int info_handle(int ctrl)
 	}
 	if(info_confirm && (BUTTON_DOWN(ctrl, PAD_UP) || BUTTON_DOWN(ctrl, PAD_DOWN))){
 		info_confirm = 0;
-		info_flash_label();
+		info_labels();
 		menu_default(&info, ctrl);
 		return MENU_RESTART;
 	}
@@ -941,12 +1052,27 @@ static int info_handle(int ctrl)
 		if(!info_staged)
 			return 0;
 		if(!info_confirm){
-			info_confirm = 1;
+			info_confirm = INFO_FLASH;
 			info_flash_label();
 			return MENU_RESTART;
 		}
 		info_confirm = 0;
 		flash_fpga();
+		return MENU_RESTART;
+	}
+	if(BUTTON_DOWN(ctrl, PAD_A) && (info.current==INFO_APP || info.current==INFO_SS)){
+		int w = info.current-INFO_APP;
+		/* Only a file the MCU found usable asks for the second A. */
+		if(!fw_known || fw_why[w])
+			return 0;
+		if(!info_confirm){
+			info_confirm = info.current;
+			info_fw_label(w);
+			return MENU_RESTART;
+		}
+		info_confirm = 0;
+		update_fw(w);
+		info_labels();
 		return MENU_RESTART;
 	}
 	return menu_default(&info, ctrl);
@@ -990,7 +1116,9 @@ static void info_fill(void)
 	}else
 		add_menu_item(&info, "FPGA update: none staged");
 	add_menu_item(&info, "");   /* INFO_FLASH, set by info_flash_label() */
-	info_flash_label();
+	add_menu_item(&info, "");   /* INFO_APP and INFO_SS, set by info_fw_label() */
+	add_menu_item(&info, "");
+	info_labels();
 	add_menu_item(&info, "");   /* INFO_LEDS, set by info_led_label() */
 	info_led_label();
 	add_menu_item(&info, "Drive diagnostics (A: run, about 10 s)");   /* INFO_DIAG */
@@ -1200,6 +1328,8 @@ static int handle(int ctrl)
 	if(BUTTON_DOWN(ctrl, PAD_START)){
 		/* Start opens the build information page; A still boots. */
 		ss_call(MC_FPGA_CHECK, 0);
+		info_fw_read();
+		info_confirm = 0;
 		info_note[0] = 0;
 		info_fill();
 		menu_run(&info);

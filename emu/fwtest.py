@@ -21,6 +21,7 @@ MC_DIAG = 0x010B
 MC_PACK = 0x010C
 MOUNT_PACK = 0x0800
 MC_TPICK_LIST, MC_TPICK_SET = 0x010D, 0x010E
+MC_FW_CHECK, MC_FW_UPDATE = 0x010F, 0x0111
 HELLO_AUTO, BOOT_CART_F, BOOT_AUTO = 0x0008, 0x0004, 0x0008
 SD_IMAGE = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "fw.img")
 
@@ -738,6 +739,258 @@ ok, v = ss(MC_HELLO)
 check(ok and v & 2 and not v & HELLO_AUTO and not v & 1, "the HELLO_GAME reply has no HELLO_AUTO or HELLO_COLD (%#x)" % v)
 ok, v = ss(MC_HELLO)
 check(ok and v == 0x100, "the menu's own hello after it is plain (%#x)" % v)
+
+# -- MCU app and ssfirm updates from the menu (MC_FW_CHECK / MC_FW_UPDATE), firmware/FIRMWARE_UPDATE.md --
+print("firmware update")
+
+
+class Fat:
+    """Edit 8.3-named files on the card image (FAT32, MBR) between power-ons."""
+
+    def __init__(self, img):
+        self.img = img
+        p0 = struct.unpack_from("<I", img, 446 + 8)[0] * 512
+        self.bps, self.spc, rsv, self.nfats = struct.unpack_from("<HBHB", img, p0 + 11)
+        self.fatsz = struct.unpack_from("<I", img, p0 + 36)[0]
+        self.root = struct.unpack_from("<I", img, p0 + 44)[0]
+        self.fat0 = p0 + rsv * self.bps
+        self.data0 = self.fat0 + self.nfats * self.fatsz * self.bps
+        self.cs = self.spc * self.bps
+
+    def nxt(self, c):
+        return struct.unpack_from("<I", self.img, self.fat0 + 4 * c)[0] & 0x0FFFFFFF
+
+    def setnxt(self, c, v):
+        for i in range(self.nfats):
+            struct.pack_into("<I", self.img, self.fat0 + i * self.fatsz * self.bps + 4 * c, v)
+
+    def chain(self, c):
+        while 2 <= c < 0x0FFFFFF8:
+            yield c
+            c = self.nxt(c)
+
+    def off(self, c):
+        return self.data0 + (c - 2) * self.cs
+
+    @staticmethod
+    def name11(n):
+        base, _, ext = n.upper().partition(".")
+        return (base.ljust(8) + ext.ljust(3)).encode()
+
+    def find(self, dirc, name):
+        """The directory entry of name: its 8.3 form, or a long name (read only)."""
+        want = self.name11(name) if len(name.partition(".")[0]) <= 8 else None
+        lfn = ""
+        for c in self.chain(dirc):
+            for o in range(0, self.cs, 32):
+                e = self.off(c) + o
+                if self.img[e] == 0:
+                    return None
+                if self.img[e] == 0xE5:
+                    lfn = ""
+                elif self.img[e + 11] == 0x0F:
+                    raw = bytes(self.img[e + 1:e + 11] + self.img[e + 14:e + 26] + self.img[e + 28:e + 32])
+                    lfn = raw.decode("utf-16-le").split("\0")[0].split("\uffff")[0] + lfn
+                else:
+                    if (want and bytes(self.img[e:e + 11]) == want) or (lfn and lfn.lower() == name.lower()):
+                        return e
+                    lfn = ""
+        return None
+
+    def walk(self, path):
+        """(directory cluster, file name) of path."""
+        parts = path.strip("/").split("/")
+        c = self.root
+        for d in parts[:-1]:
+            e = self.find(c, d)
+            c = (struct.unpack_from("<H", self.img, e + 20)[0] << 16) | struct.unpack_from("<H", self.img, e + 26)[0]
+        return c, parts[-1]
+
+    def get(self, path):
+        c, n = self.walk(path)
+        e = self.find(c, n)
+        if e is None:
+            return None
+        first = (struct.unpack_from("<H", self.img, e + 20)[0] << 16) | struct.unpack_from("<H", self.img, e + 26)[0]
+        size = struct.unpack_from("<I", self.img, e + 28)[0]
+        return b"".join(bytes(self.img[self.off(x):self.off(x) + self.cs]) for x in self.chain(first))[:size]
+
+    def delete(self, path):
+        c, n = self.walk(path)
+        e = self.find(c, n)
+        if e is None:
+            return
+        first = (struct.unpack_from("<H", self.img, e + 20)[0] << 16) | struct.unpack_from("<H", self.img, e + 26)[0]
+        for x in list(self.chain(first)):
+            self.setnxt(x, 0)
+        self.img[e] = 0xE5
+
+    def put(self, path, data):
+        self.delete(path)
+        c, n = self.walk(path)
+        need = max(1, -(-len(data) // self.cs))
+        free, x = [], 3
+        while len(free) < need:
+            if self.nxt(x) == 0:
+                free.append(x)
+            x += 1
+        for i, x in enumerate(free):
+            self.setnxt(x, free[i + 1] if i + 1 < len(free) else 0x0FFFFFFF)
+            chunk = data[i * self.cs:(i + 1) * self.cs]
+            self.img[self.off(x):self.off(x) + self.cs] = chunk.ljust(self.cs, b"\0")
+        slot = None
+        for d in self.chain(c):
+            for o in range(0, self.cs, 32):
+                e = self.off(d) + o
+                if self.img[e] in (0, 0xE5):
+                    slot = e
+                    break
+            if slot is not None:
+                break
+        assert slot is not None, "directory full"
+        ent = bytearray(32)
+        ent[:11] = self.name11(n)
+        ent[11] = 0x20
+        struct.pack_into("<H", ent, 20, free[0] >> 16)
+        struct.pack_into("<H", ent, 26, free[0] & 0xFFFF)
+        struct.pack_into("<I", ent, 28, len(data))
+        self.img[slot:slot + 32] = ent
+
+
+def fw_card(files, drop=()):
+    """The base card plus files (path -> bytes), minus the paths in drop."""
+    fat = Fat(bytearray(base))
+    for p in drop:
+        fat.delete(p)
+    for p, d in files.items():
+        fat.put(p, d)
+    return fat.img
+
+
+def fw_boot(files, drop=()):
+    power_on(fw_card(files, drop))
+    ss(MC_HELLO)
+
+
+def fw_info():
+    b = sdram(0xA1000, 0x30)
+    u32 = lambda o: struct.unpack_from("<I", b, o)[0]
+    u16 = lambda o: struct.unpack_from("<H", b, o)[0]
+    return dict(app=u32(0x20), ss=u32(0x24), app_st=u16(0x28), ss_st=u16(0x2A))
+
+
+def card_file(p):
+    return Fat(bytearray(m.sd)).get(p)
+
+
+APP, SSF = open(sys.argv[1], "rb").read(), Fat(bytearray(base)).get("SAROO/ssfirm.bin")
+app_new = APP + b"update 2".ljust(16, b"\0")                        # a different image that is still valid
+app_new2 = APP + b"update 3".ljust(32, b"\0")
+ss_new = SSF[:-16] + b"update 2".ljust(16, b"\0")
+ss_new2 = SSF[:-16] + b"update 3".ljust(16, b"\0")
+SAROO_APP, SAROO_SS = b"SAROO's own mcuapp, kept by install.sh", b"SAROO's own ssfirm, kept by install.sh"
+base_files = {"SAROO/mcuapp.bin": APP}
+
+
+def vec(app, i, v):
+    return app[:i * 4] + struct.pack("<I", v) + app[i * 4 + 4:]
+
+
+ERR_NONE, ERR_SIZE, ERR_HEAD = 2, 3, 4
+
+# Refused: the card must come out byte for byte as it went in.
+bad = [
+    ("too small", APP[:100], SSF[:0x3000], ERR_SIZE),
+    ("too large", APP + bytes(65536 - len(APP) + 1), SSF + bytes(0x80000 - len(SSF) + 1), ERR_SIZE),
+    ("bad SP / bad hardware ID", struct.pack("<I", 0x24000000) + APP[4:], b"SEGA SEGASATURX " + SSF[16:], ERR_HEAD),
+    ("vector outside the image / IP size beyond the file", vec(APP, 5, 0x00020001),
+     SSF[:0xE0] + struct.pack(">I", len(SSF) + 1) + SSF[0xE4:], ERR_HEAD),
+    ("vector in ARM state", vec(APP, 7, 0x00001000), SSF[:0xE0] + struct.pack(">I", 0x80) + SSF[0xE4:], ERR_HEAD),
+]
+for what, a, s_, code in bad:
+    fw_boot(dict(base_files, **{"SAROO/update/mcuapp.bin": a, "SAROO/update/ssfirm.bin": s_}))
+    before = bytes(m.sd)
+    ok, v = ss(MC_FW_CHECK)
+    info = fw_info()
+    check(ok and v == 0 and info["app"] == len(a) and info["ss"] == len(s_) and
+          info["app_st"] == code and info["ss_st"] == code,
+          "staged %s: MC_FW_CHECK reports sizes and reason %d (%s)" % (what, code, info))
+    ok1, v1 = ss(MC_FW_UPDATE, 1)
+    ok2, v2 = ss(MC_FW_UPDATE, 2)
+    check(ok1 and ok2 and v1 == -code and v2 == -code, "staged %s: both updates refused with -%d (%d, %d)" % (what, code, v1, v2))
+    check(bytes(m.sd) == before, "staged %s: the card is unchanged" % what)
+
+fw_boot(base_files)
+before = bytes(m.sd)
+ok, v = ss(MC_FW_CHECK)
+info = fw_info()
+check(ok and v == 0 and info["app"] == 0xFFFFFFFF and info["ss"] == 0xFFFFFFFF and info["app_st"] == ERR_NONE and info["ss_st"] == ERR_NONE,
+      "nothing staged: no sizes, reason 2 (%s)" % info)
+ok, v = ss(MC_FW_UPDATE, 1)
+ok2, v2 = ss(MC_FW_UPDATE, 2)
+ok3, v3 = ss(MC_FW_UPDATE, 7)
+check(v == -ERR_NONE and v2 == -ERR_NONE and v3 == -9 and bytes(m.sd) == before, "nothing staged, or a bad argument: refused, card unchanged (%d, %d, %d)" % (v, v2, v3))
+
+# A good update. A leftover partial .new from an earlier cut must not matter.
+fw_boot(dict(base_files, **{"SAROO/update/mcuapp.bin": app_new, "SAROO/update/ssfirm.bin": ss_new,
+                            "SAROO/mcuapp.new": b"half a copy", "SAROO/ssfirm.new": b"half"}))
+ok, v = ss(MC_FW_CHECK)
+info = fw_info()
+check(info["app"] == len(app_new) and info["ss"] == len(ss_new) and info["app_st"] == 0 and info["ss_st"] == 0,
+      "good files staged: sizes and status OK (%s)" % info)
+t0 = ms()
+ok, v = ss(MC_FW_UPDATE, 1, 60000)
+check(ok and v == 0, "mcuapp update answers 0 (%d), %.0f ms emulated" % (v, ms() - t0))
+check(card_file("SAROO/mcuapp.bin") == app_new, "mcuapp.bin is the staged file")
+check(card_file("SAROO/mcuapp.bak") == APP, "mcuapp.bak is the old file")
+check(card_file("SAROO/mcuapp.new") is None, "mcuapp.new is gone")
+check(card_file("SAROO/update/mcuapp.bin") is None, "the staged mcuapp.bin is removed")
+check(card_file("SAROO/mcuapp_saroo.bin") == SAROO_APP, "mcuapp_saroo.bin is untouched")
+check(card_file("SAROO/ssfirm.bin") == SSF and card_file("SAROO/update/ssfirm.bin") == ss_new, "ssfirm.bin and its staged file are not touched by the mcuapp update")
+t0 = ms()
+ok, v = ss(MC_FW_UPDATE, 2, 120000)
+check(ok and v == 0, "ssfirm update answers 0 (%d), %.0f ms emulated" % (v, ms() - t0))
+check(card_file("SAROO/ssfirm.bin") == ss_new and card_file("SAROO/ssfirm.bak") == SSF and
+      card_file("SAROO/ssfirm.new") is None and card_file("SAROO/update/ssfirm.bin") is None,
+      "ssfirm.bin is the staged file, ssfirm.bak the old one, no .new, staged file removed")
+ok, v = ss(MC_FW_CHECK)
+info = fw_info()
+check(info["app"] == 0xFFFFFFFF and info["ss"] == 0xFFFFFFFF, "after the updates nothing is staged (%s)" % info)
+check(card_file("SAROO/mcuapp_saroo.bin") == SAROO_APP and card_file("SAROO/ssfirm_saroo.bin") == SAROO_SS,
+      "install.sh's *_saroo.bin files are untouched after both updates")
+check(b"fw: /SAROO/mcuapp.bin replaced" in m.console, "the replace is logged")
+after = bytes(m.sd)
+
+# A second update over an existing .bak (f_rename never overwrites): .bak becomes the previous file.
+power_on(after)
+ss(MC_HELLO)
+fat = Fat(bytearray(m.sd))
+fat.put("SAROO/update/mcuapp.bin", app_new2)
+power_on(fat.img)
+ss(MC_HELLO)
+ok, v = ss(MC_FW_UPDATE, 1, 60000)
+check(ok and v == 0 and card_file("SAROO/mcuapp.bin") == app_new2 and card_file("SAROO/mcuapp.bak") == app_new,
+      "a second update replaces the .bak with the previous file (%d)" % v)
+
+# A cut between the renames, for ssfirm: no ssfirm.bin, a complete .new, the old file as .bak.
+fw_boot(base_files, drop=("SAROO/ssfirm.bin",))
+check(card_file("SAROO/ssfirm.bin") is None, "(setup) the card has no ssfirm.bin")
+power_on(fw_card(dict(base_files, **{"SAROO/ssfirm.new": ss_new, "SAROO/ssfirm.bak": SSF}), drop=("SAROO/ssfirm.bin",)))
+run_for(100)
+check(card_file("SAROO/ssfirm.bin") == ss_new and card_file("SAROO/ssfirm.new") is None and card_file("SAROO/ssfirm.bak") == SSF,
+      "cut between the renames: start-up puts the complete .new in place, .bak stays")
+check(b"ssfirm.bin was missing" in m.console, "the recovery is logged")
+loaded = bytes(sdram(0, 0x100))
+check(loaded == ss_new[:0x100], "and that ssfirm is the one loaded into the cart SDRAM")
+# ... and with only the .bak left (a cut after the first rename, before .new was needed).
+power_on(fw_card(dict(base_files, **{"SAROO/ssfirm.bak": SSF}), drop=("SAROO/ssfirm.bin",)))
+run_for(100)
+check(card_file("SAROO/ssfirm.bin") == SSF, "ssfirm.bin missing with only a .bak: the .bak is put back")
+# A present ssfirm.bin is never replaced by a leftover .new.
+power_on(fw_card(dict(base_files, **{"SAROO/ssfirm.new": ss_new})))
+run_for(100)
+check(card_file("SAROO/ssfirm.bin") == SSF and card_file("SAROO/ssfirm.new") == ss_new, "a leftover .new beside a present ssfirm.bin is left alone")
+
 
 print("\n%s (%d failures)" % ("PASS" if not fails else "FAIL", len(fails)))
 if fails:

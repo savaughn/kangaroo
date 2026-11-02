@@ -100,6 +100,19 @@
 #define TPK_VER        0x20    /* 8 bytes, version, NUL terminated */
 #define TPK_PATH       0x40    /* 256 bytes, the image path */
 #define TPK_PACKS      0x140   /* TP_MAX entries of 64 bytes: kind (1 next to the image, 2 /SAROO/TRANS), name, NUL */
+#define MC_FW_CHECK   0x010f   /* validate the staged mcuapp.bin and ssfirm.bin and fill their INFO_FW_* fields; reply 0, -1 unknown command (old MCU) */
+#define MC_FW_UPDATE  0x0111   /* arg: 1 mcuapp, 2 ssfirm. Replace /SAROO/<name>.bin with its staged file (firmware/FIRMWARE_UPDATE.md); reply 0, or -FW_ERR_*, -1 unknown command */
+#define FW_APP        1
+#define FW_SS         2
+#define FW_OK         0
+#define FW_ERR_NONE   2        /* nothing staged */
+#define FW_ERR_SIZE   3        /* size outside what the target can hold */
+#define FW_ERR_HEAD   4        /* not an image of that kind (vector table, boot header) */
+#define FW_ERR_READ   5        /* the staged file would not read */
+#define FW_ERR_WRITE  6        /* the copy would not write; nothing replaced */
+#define FW_ERR_VERIFY 7        /* the copy reads back differently; nothing replaced */
+#define FW_ERR_RENAME 8        /* a rename failed; the old file was put back if it had moved */
+#define FW_ERR_ARG    9
 #define BOOTLOG_PATH  "/SAROO/fw_bootlog.txt"
 #define AUTOSTART_PATH "/SAROO/autostart.try"
 
@@ -111,6 +124,11 @@
 #define INFO_MCU_VER   0x10    /* 16 bytes, NUL terminated */
 #define INFO_MCU_VER_LEN 16
 #define FPGA_STAGED_PATH "/SAROO/update/SSMaster.rbf"
+/* MC_HELLO and MC_FW_CHECK also fill these (an old MCU leaves them unwritten). */
+#define INFO_FW_APP    0x20    /* u32 staged mcuapp.bin size, 0xffffffff if none */
+#define INFO_FW_SS     0x24    /* u32 staged ssfirm.bin size, 0xffffffff if none */
+#define INFO_FW_APP_ST 0x28    /* u16 FW_OK, or FW_ERR_* why the staged mcuapp.bin is refused */
+#define INFO_FW_SS_ST  0x2a    /* u16 the same for ssfirm.bin */
 #define RECENT_MAX    16
 #define PATH_LEN      256
 
@@ -290,6 +308,13 @@ void fs_unlock(void);
 void header_restore_hint(u32 fad);
 extern int cfg_fast;
 extern int log_level;
+
+/******************************************************************************/
+/* fwupdate.c: replace mcuapp.bin and ssfirm.bin from /SAROO/update */
+
+int  fw_check(int which, u32 *size);   /* FW_OK or FW_ERR_*; size is the staged file's, if any */
+int  fw_update(int which);             /* 0, or -FW_ERR_*; takes the file system lock */
+void fw_recover(void);                 /* start-up: put back ssfirm.bin after a cut mid-update */
 
 #define LOG(lvl, ...)  do{ if(log_level>=(lvl)) printk(__VA_ARGS__); }while(0)
 

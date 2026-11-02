@@ -6,6 +6,8 @@ cards/fw/SAROO/ISO/
   Alpha.iso            loose .iso (checks list sorting and bare files)
   Zeta.iso, Zeta.eng   a third game with an adjacent pack
   TRANS/, trans.txt    translation packs and saved choices, for the picker
+  mcuapp_saroo.bin, ssfirm_saroo.bin  stand-ins for install.sh's copies of SAROO's files
+cards/fw/SAROO/update/ is left empty: fwtest.py stages firmware files there itself.
 
 The data track is a real ISO9660 image (hdiutil makehybrid) with an IP.BIN
 header in sector 0. The audio track stores its 2 s pregap (INDEX 00) and every
@@ -144,6 +146,9 @@ def main():
     lines.insert(1, "#" + "x" * (pad - 2) + "\n")
     put(os.path.join(ROOT, "SAROO", "trans.txt"), "".join(lines).encode())
 
+    os.makedirs(os.path.join(ROOT, "SAROO", "update"))
+    put(os.path.join(ROOT, "SAROO", "mcuapp_saroo.bin"), b"SAROO's own mcuapp, kept by install.sh")
+    put(os.path.join(ROOT, "SAROO", "ssfirm_saroo.bin"), b"SAROO's own ssfirm, kept by install.sh")
     shutil.copy(sys.argv[1], os.path.join(ROOT, "SAROO", "ssfirm.bin"))
     with open(os.path.join(ROOT, "SAROO", "saroocfg.txt"), "w") as f:
         f.write("[global]\nlog = 1\n;autostart = last\n\n[T-11111]\ncart = 1m\ntiming = fast\n")
