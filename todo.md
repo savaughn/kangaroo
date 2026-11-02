@@ -6,7 +6,7 @@ cannot check drive timing, pack load time, or the real boot path.
 
 ## 0. Housekeeping
 
-- [ ] Commit `firmware/SD_SAVES.md`, which is untracked, or delete it.
+- [x] Commit `firmware/SD_SAVES.md`, which is untracked, or delete it.
   Trivial.
 
 ## 1. Run last selected game (light)
@@ -117,23 +117,74 @@ From [firmware/RIP_TO_SD.md](firmware/RIP_TO_SD.md).
 - Hardware only for the drive, so test with a known Redump disc and compare
   with `cmp`.
 
-## 8. Save to SD via BIOS backup hook (heavy)
+## 8. Save to SD via BIOS backup hook (heavy, second)
 
-From [firmware/SD_SAVES.md](firmware/SD_SAVES.md), route B.
+Design: [firmware/SD_SAVES.md](firmware/SD_SAVES.md), route B.
 
-- Needs a disassembly of the stock BIOS to get the `BUP_*` entry points and
-  the format signature. The BIOS is not in the repo.
-- Needs a resident handler in work RAM, which may not fit beside the drive
+**Role:** covers only games run in `1m`, `4m` or `rom:` cart mode, where the
+RAM or ROM cart holds the slot and item 9 cannot run. Not a replacement for
+item 9. Starts after item 9 works on hardware.
+
+**In scope**
+- Hook `BUP_*` at `0x06000358` with a resident handler in work RAM.
+- Serve saves from SD, using the same file layout and `.BUP` export as item 9.
+- Flush safety as below.
+
+**Out of scope**
+- Games outside cart mode. Item 9 covers them.
+- Direct backup-hardware access, which this route cannot intercept.
+- Any change to the FPGA.
+
+**Reference, not a port**
+- `SAROO/Firm_Saturn/game_save.c` and `SAROO/tools/savetool/bup_format.h`.
+  Its design is useful, but it depends on upstream's patch-based firmware and
+  its license is unchecked. Do not copy code across without checking.
+
+**Open work**
+- Disassemble the stock BIOS for the `BUP_*` entry points and format
+  signature. The BIOS is not in the repo.
+- Check whether the resident handler fits in work RAM beside the drive
   buffers in `mcu/drive.c`.
-- Games that touch backup hardware directly still write to console NVRAM.
 - Power-loss safety: write to a temp file, keep a `.bak`, and never overwrite
   with an empty buffer.
 
-## 9. FPGA emulated backup cart (heavy)
+**Test:** Mednafen first for the redirect and round trip. Then hardware, with
+a game in `1m`, `4m` and `rom:` mode that writes a save, resets, and keeps it.
 
-From [firmware/fpga/SAVES.md](firmware/fpga/SAVES.md), approach A. This is the
-recommended long-term route, and it depends on FPGA Phase 1 and a new
-bitstream. Item 8 becomes a fallback for cart-less setups if this lands.
+## 9. FPGA emulated backup cart (heavy, first)
+
+Design: [firmware/fpga/SAVES.md](firmware/fpga/SAVES.md), approach A.
+
+**Role:** the main save route. Covers every game that is not in `1m`, `4m` or
+`rom:` cart mode. Depends on FPGA Phase 1, and needs a new bitstream.
+
+**Order of work**
+1. Mednafen spike: confirm the backup-cart ID, base address, odd-byte stride
+   and format signature. Use Mednafen's backup-cart code and the stock RTL in
+   `rtl/`. Do not invent values. No RTL before this.
+2. FPGA: decoded backup-RAM window, served from a reserved SDRAM region
+   through the Phase 1 scheduler. Simulate it.
+3. MCU: load the image from SD on mount, track dirty ranges, flush with an
+   atomic write, and expose the region to the Saturn side.
+4. Hardware bring-up with the checks in `firmware/fpga/TESTPLAN.md`.
+
+**Save files**
+- Default export: one `.BUP` per save, so a PC save tool reads it without
+  conversion. Use the header in `SAROO/tools/savetool/bup_format.h`.
+- Optional second export: a raw card image for emulators.
+- Layout on SD: one `.BUP` file per game, as in `SD_SAVES.md`. Decided. The
+  whole-card image in `fpga/SAVES.md` is replaced by this for the SD copy.
+
+**Out of scope:** games in `1m`, `4m` or `rom:` cart mode (item 8), and
+games that save to console internal memory, which is unchanged by design.
+
+**Power-loss safety:** atomic flush (temp file, rename), a `.bak` of the last
+good image, and a journal of the dirty region so a mid-flush cut cannot
+corrupt the whole image.
+
+**Test:** the Mednafen spike proves the BIOS Backup Manager detects the
+device and round-trips a save across reset. Hardware then checks detection,
+persistence across reset, and that a `.BUP` read by a PC tool matches.
 
 ## 10. Hardware testing and open issues (open-ended)
 
@@ -146,3 +197,155 @@ bitstream. Item 8 becomes a fallback for cart-less setups if this lands.
 
 From the README "Not yet" list: MPEG card commands, CD+G subcode, modem
 games, and cheat or debugger hooks.
+
+---
+
+# Status and test notes (2026-11-01)
+
+Local branch `startup-last-game`, not pushed. Nothing below has run on a
+Saturn. "Tested" means `emu/fwtest.py` or simulation only, and no menu screen
+has run in any emulator.
+
+| Item | State |
+|---|---|
+| 0 | Done |
+| 1-6 | Committed (`af1a2e4`, `9274214`, `80f17b6`, `a95f87e`, `55e43ce`, `864eacb`). Needs hardware |
+| 7, 11 | Skipped by request. Not started, except the rip's measuring step (item 2) |
+| 8 | Investigated, not buildable as designed (`d8c1e3d`). The redirect works in Mednafen, but the BIOS restarts when it boots a disc and rewrites the vector, and none of our code runs after that. **Your decision**: patch the game's IP, a slave-CPU agent, or leave these games on console memory (recommended). See `firmware/SD_SAVES.md` |
+| 9 step 1 | Done (`85d06ab`): `firmware/fpga/SAVES.md`, "Verified contract" |
+| 9 step 2 | Committed (`4190182`, fix `8e4e34d`). `tb_bk` seeds 1-20 pass. Quartus setup +0.131 ns at slow 85C, a thin margin. Bitstream: `firmware/fpga/out/rtl/SSMaster.rbf`, not installed |
+| 9 step 3 | Committed (`ccc6e11`, review fixes `3f3887f`). `backup = cart`, default off. `fwtest` passes, including power cuts at every sector write. Raw card export skipped; `.BUP` not checked with a PC tool; saves written since the last flush are lost on power-off |
+| 9 step 4 | Yours: hardware bring-up. Needs the new bitstream, `backup = cart` and new `mcuapp`/`ssfirm` |
+| 10 | Test list below. Nothing run |
+
+## Known limits and open points
+
+- `mcuapp.bin` is 64,036 of 65,536 bytes, so 1,500 bytes are left. The rip would
+  not fit as planned.
+- Regression (`firmware/fpga/sim/regress.sh`): all `new_*` and `bk_*` runs pass.
+  `tb_bk` covered seeds 1-20 at `8e4e34d`.
+- Review, not proven: with the window on, `bk_map` stays high one clock after CS0
+  deasserts (`SSMaster.v:750`), swapping the SDRAM address briefly. The CS0/CS1
+  mix in simulation passes. Watch for this if a CS0 fault shows only in backup
+  mode.
+- The long-name overflow fix (`3f3887f`) has no test that fails on the old code,
+  because the emulator doesn't catch that overflow.
+- `firmware/saturn` has uncommitted mascot changes (`Makefile`, `conio.c`,
+  `menu.c`, `gen_mascot.py`, `mascot.h`) that this work did not make or commit. A
+  local `ssfirm.bin` includes them.
+- Save layout, chosen by the orchestrator and open to change: one folder per
+  game, one `.BUP` per save, `/SAROO/BACKUP/<product-id>/NAME.BUP`. A `.BUP`
+  holds exactly one save, so "one `.BUP` file per game" cannot hold a game with
+  several saves. A mounted game would see only its own saves, unlike the shared
+  pool of a real cartridge.
+- Item 9 spike gaps: no game wrote its own save (only the Memory Manager copy
+  ran), multi-block saves are untested, and "Memory available: 8071" after a
+  one-block save is unexplained. CS1 timing on the real A-bus is unmeasured.
+- Item 9 RTL unknowns: CS1 reads now issue one clock later than CS0, and real
+  A-bus timing for CS1 is unmeasured. a stored byte uses `SS_WR0`, matching the CS0 lane wiring.
+  Nothing in the repo shows which strobe the SCU asserts for an odd-address byte
+  write. If it is wrong, formatting the card fails on hardware.
+- For the MCU step: the menu must select cart mode 00 plus `SS_CTRL` bit 14,
+  since it defaults to the 4 MB cart. A flush during play shares the SD card with
+  disc reads.
+- `emu/mednafen/ssrun` with the default `saroo` backend crashes at startup
+  because `MEM_STAT` is unmapped in `hostify.py`. `--backend stock` works.
+- `firmware/saturn/test` (`cdboot_test`) fails to link on undefined `led_bits`.
+  This predates this work and is not fixed.
+- Boot-loop guard (item 4) cannot see a failure after FAD 166.
+- MCU update (item 6): a power cut between the renames leaves the app as
+  `/SAROO/mcuapp.new`. Recover on a PC by renaming it to `mcuapp.bin`. The
+  flashed bootloader binary is not in the repo; this relies on its source and
+  an earlier hardware file swap.
+
+## Hardware checks
+
+**Item 1, run last game**
+- [ ] Empty Recent shows no row. After playing, the row names the game.
+- [ ] A and C boot it. X does nothing. The log row still opens.
+- [ ] L+R at start-up boots the last game. A long name truncates cleanly.
+
+**Item 2, drive diagnostics.** Read the log before the next post-game menu
+start, which rewrites it.
+- [ ] Run with a disc, with no disc, and with the tray open.
+- [ ] `fw_bootlog.txt` has the calibration line near 20000 ticks, "0 wrong" and
+  "restored yes", and the TOC matches the disc.
+- [ ] CD and image boots still work afterwards.
+- [ ] Record the reading: it decides the rip channel if item 7 comes back.
+
+**Item 3, pack message, `cart_boot` both ways**
+- [ ] No pack: no message. Valid pack: message, then the pack is active. Bad
+  pack: message, then an unmodified boot.
+- [ ] ROM and real-disc boots unchanged. Old menu with new MCU still loads a
+  pack. `ff23` is logged. No valid pack was available for an emulator run here.
+
+**Item 4, autostart (`autostart = last`)**
+- [ ] Power-on shows the message, then boots. A button held at power-on, or
+  pressed in the window, gives the menu. L+R boots at once.
+- [ ] Reset in a game gives the menu.
+- [ ] A game that fails, then a power cycle: menu plus a log line.
+- [ ] ROM cart entry, `cart_boot`, empty Recent, and a disc in the drive
+  (autostart wins).
+
+**Item 5, pack picker on Z**
+- [ ] Z opens on game rows and does nothing on other rows.
+- [ ] Pick a pack and boot. None shows no "Checking" message.
+- [ ] `/SAROO/trans.txt` survives a power cycle.
+- [ ] An old `mcuapp` says it needs newer firmware.
+- [ ] Time the listing with a large first file.
+
+**Item 6, MCU and ssfirm updates**
+- [ ] Stage good files in `/SAROO/update`: the rows show sizes.
+- [ ] Update the MCU: `.bak` appears and a power cycle boots. Same for ssfirm.
+- [ ] A truncated file is rejected. A stock MCU shows the "too old" label.
+
+**Item 9, FPGA backup cart.** Install `firmware/fpga/out/rtl/SSMaster.rbf` first,
+and set `backup = cart`. See `firmware/fpga/TESTPLAN.md`, section 6. A format
+failure may mean the wrong write strobe (see the unknowns above).
+- [ ] On the old bitstream with `backup = cart`: saves stay off, one log line.
+- [ ] With `backup = off`, or an explicit `1m`/`4m`/`rom:`: behaviour unchanged.
+- [ ] Games that need the 4 MB cart still run if `backup = cart` is set globally.
+- [ ] Memory Manager shows Cartridge Memory; a blank card says "not prepared";
+  Clear formats it.
+- [ ] A game writes a save and it survives Reset and a power cycle.
+- [ ] A save spanning several blocks round-trips.
+- [ ] A `.BUP` from the SD reads correctly in a PC tool.
+- [ ] Pull power mid-flush: the last good save is intact.
+
+**Item 10, games from `firmware/PATCH_MATRIX.md`.** About 93 of its 102 discs
+are "not tested"; a line count finds 92, so the total is not fully reconciled.
+The list below is compiled from the document, which gives no priority order.
+
+- [ ] ASR/A-bus, new bitstream (some need `cart = 1m` per the matrix): Vampire
+  Savior; Groove on Fight; NOeL 3; Friends; Dungeons & Dragons Collection; Astra
+  Superstars; Magical Night Dreams Cotton 2; Cotton Boomerang; Pocket Fighter;
+  King of Fighters '97; Message Navi; Samurai Spirits Zankurou Musouken; Real
+  Bout Garou Densetsu; Real Bout Garou Densetsu Special; Super Real Mahjong P7;
+  Waku Waku 7; Fighter's History Dynamite; Final Fight Revenge; Marvel Super
+  Heroes; Marvel Super Heroes vs. Street Fighter; Cyberbots; Fighting Vipers;
+  Pia Carrot e Youkoso!! 2.
+- [ ] CD behaviour: In the Hunt; Kaitei Daisensou (listen to the music); Gotha;
+  Terra Cresta 3D; Hebereke's Popoitto; Batman Forever; Game no Tatsujin 2;
+  Shichuu Suimei Pitagraph (hangs in the emulator).
+- [ ] Game bug, cart open-bus: Die Hard Trilogy; Whizz; Kidou Senshi Z Gundam
+  Zenpen Zeta no Kodou; Croc: Legend of the Gobbos (USA).
+- [ ] Unclear: Tamagotchi Park; Heart of Darkness (prototype); Vandal Hearts
+  (JP); Bio Hazard; Manx TT SuperBike; Ultimate Mortal Kombat 3; Phantasy Star
+  Collection.
+- [ ] Other discs of titles already run: Metal Slug (V1.002); King of Fighters
+  '96 (4M, 5M); X-Men vs. Street Fighter (1M, 2M); Fighters Megamix (1M, 2M,
+  Europe, USA RE, USA); Hissatsu Pachinko Collection (original).
+- Blocked: King of Fighters '95 and Ultraman need a ROM dump. Pad Nifty, Habitat
+  II and Dragon's Dream need a modem.
+
+**Issue #341.** `firmware/DESIGN.md` suspects the cross-update between the two
+per-bus caches in `cacheblk.v`, and says this is untested. This experiment is a
+suggestion, not from the document, and whether the CRC loader is on disk was not
+checked.
+- [ ] Control: run the #341 CRC loader on the stock bitstream. If it does not
+  fail, raise the time budget, because otherwise the test says nothing.
+- [ ] Run two scheduler bitstreams that differ only in that cross-update (A
+  keeps it, B removes it), with the same budget and at least two runs each.
+  Record the time to first CRC error and the count.
+- Result: A fails and B does not, repeatably, supports the suspect. Both failing
+  at about the same rate refutes it. No failure in the budget is inconclusive.
