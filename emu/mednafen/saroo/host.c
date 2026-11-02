@@ -30,6 +30,7 @@
 #include <stdarg.h>
 #include <pthread.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "fw_host.h"
 #include "host.h"
@@ -819,5 +820,32 @@ FRESULT f_stat(const TCHAR *path, FILINFO *fno)
 		return FR_NO_FILE;
 	memset(fno, 0, sizeof(*fno));
 	fno->fsize = st.st_size;
+	return FR_OK;
+}
+
+/* The translation pack picker's file work. The host has no /SAROO/TRANS to list. */
+FRESULT f_unlink(const TCHAR *path)
+{
+	return unlink(path)? FR_NO_FILE : FR_OK;
+}
+
+FRESULT f_rename(const TCHAR *from, const TCHAR *to)
+{
+	return rename(from, to)? FR_DENIED : FR_OK;
+}
+
+FRESULT f_opendir(DIR *dp, const TCHAR *path)
+{
+	return FR_NO_PATH;
+}
+
+FRESULT f_readdir(DIR *dp, FILINFO *fno)
+{
+	fno->fname[0] = 0;
+	return FR_OK;
+}
+
+FRESULT f_closedir(DIR *dp)
+{
 	return FR_OK;
 }

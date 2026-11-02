@@ -610,14 +610,14 @@ static void draw_footer(MENU_DESC *menu)
 
 	if(menu->view!=4)
 		x = draw_hint(0, x, MENU_HINT_Y,
-			menu->view==3? "open" : menu->view==6? "select" : "play");
-	if(menu->view!=3 && menu->view!=4 && menu->view!=6)
+			menu->view==3? "open" : menu->view==6? "select" : menu->view==7? "save" : "play");
+	if(menu->view!=3 && menu->view!=4 && menu->view<6)
 		x = draw_hint(2, x, MENU_HINT_Y, "fast");
-	if(menu->view!=3 && menu->view!=4 && menu->view!=6)
+	if(menu->view!=3 && menu->view!=4 && menu->view<6)
 		x = draw_hint(3, x, MENU_HINT_Y, "favorite");
-	if(menu->view!=4 && menu->view!=6)
+	if(menu->view<4 || menu->view==5)
 		x = draw_hint(9, x, MENU_HINT_Y, "menu");
-	if(menu->view==4 || menu->view==5 || menu->view==6)
+	if(menu->view>=4)
 		draw_hint(1, x, MENU_HINT_Y, "back");
 	if(menu->pages[0]){
 		px = 312 - menu_string_width(menu->pages) - 20;
@@ -839,9 +839,9 @@ void draw_menu_frame(MENU_DESC *menu)
 	menu_draw_string(8, 16, STYLE(UI_TEXT,UI_PANEL), menu->title, 8, 311);
 	x = 312 - menu_string_width(menu->tab);
 	menu_draw_string(x, 16, STYLE(UI_TEXT,UI_PANEL), menu->tab, x, 311);
-	if(menu->view==4 || menu->view==6){
+	if(menu->view==4 || menu->view>=6){
 		menu_draw_string(8, 36, STYLE(UI_TEXT,UI_BG),
-			menu->view==4? "LAST BOOT LOG" : "BUILD INFORMATION", 8, 310);
+			menu->view==4? "LAST BOOT LOG" : menu->view==6? "BUILD INFORMATION" : "TRANSLATION PACK", 8, 310);
 	}else{
 		/* Center the tab names, with the shoulder buttons on their outer ends. */
 		int span = -TAB_GAP;

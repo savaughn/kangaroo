@@ -715,6 +715,60 @@ static int autostart_cold(void)
 	return !left;
 }
 
+/* MC_TPICK_LIST and MC_TPICK_SET: the translation pack picker. The list is kept here
+ * for the SET that follows, so the menu's numbers can't mean another game's packs. The
+ * menu shows no mounted game, so the image is opened for the listing and closed again;
+ * if one is mounted the listing is refused, or reads it in place if it is the same. */
+static TPICK tpick;
+static int tpick_idx = -1;
+
+static int tpick_list(int idx)
+{
+	volatile u8 *b = (volatile u8 *)TPICK_ADDR;
+	const char *path;
+	int own = 0, r;
+
+	tpick_idx = -1;
+	if(idx<0 || idx>=ngames)
+		return -4;
+	path = game_path(idx);
+	if(disc_ready){
+		if(strcmp(path, image_path))
+			return -2;
+	}else{
+		if(disc_open(path)<0)
+			return -3;
+		own = 1;
+	}
+	r = trans_pick_list(path, &tpick);
+	if(own)
+		disc_close();
+	if(r)
+		return r;
+	tpick_idx = idx;
+	for(int i=0; i<0x140+TP_MAX*64; i++) b[i] = 0;
+	b[TPK_COUNT] = tpick.n;
+	b[TPK_FLAGS] = tpick.capped;
+	b[TPK_CUR] = tpick.cur;
+	b[TPK_STALE] = tpick.stale;
+	for(int i=0; tpick.id[i]; i++) b[TPK_ID+i] = tpick.id[i];
+	for(int i=0; tpick.ver[i]; i++) b[TPK_VER+i] = tpick.ver[i];
+	for(int i=0; path[i] && i<PATH_LEN-1; i++) b[TPK_PATH+i] = path[i];
+	for(int i=0; i<tpick.n; i++){
+		b[TPK_PACKS+i*64] = tpick.pack[i].kind;
+		for(int j=0; tpick.pack[i].name[j]; j++) b[TPK_PACKS+i*64+1+j] = tpick.pack[i].name[j];
+	}
+	return 0;
+}
+
+static int tpick_set(int arg)
+{
+	int idx = arg & 0x1ff, choice = (arg>>9) & 0x1f;
+	if(idx!=tpick_idx || idx>=ngames)
+		return -2;
+	return trans_pick_save(game_path(idx), &tpick, choice)? -3 : 0;
+}
+
 static int boot(int flags)
 {
 	if(flags&BOOT_REAL_DISC){
@@ -916,6 +970,12 @@ static void svc_thread(void *arg)
 			break;
 		case MC_DIAG:
 			r = diag_append();
+			break;
+		case MC_TPICK_LIST:
+			r = tpick_list(a);
+			break;
+		case MC_TPICK_SET:
+			r = tpick_set(a);
 			break;
 		default:
 			if(cmd)

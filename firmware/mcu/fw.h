@@ -48,6 +48,7 @@
 #define LIST_ADDR     (SDRAM_BASE + 0x080000)  /* game list for the menu */
 #define MSG_ADDR      (SDRAM_BASE + 0x0a0000)  /* Saturn -> MCU text */
 #define INFO_ADDR     (SDRAM_BASE + 0x0a1000)  /* MCU -> Saturn info block */
+#define TPICK_ADDR    (SDRAM_BASE + 0x0a2000)  /* MCU -> Saturn translation pack list (MC_TPICK_LIST), 0x1000 bytes */
 #define PATH_ADDR     (SDRAM_BASE + 0x0c0000)  /* MCU-private image paths */
 #define CLOG_ADDR     (SDRAM_BASE + 0x0b0000)  /* CD-block command log since the last boot */
 #define CLOG_MAX      2300                     /* 28-byte entries after a 16-byte head */
@@ -88,6 +89,17 @@
 #define HELLO_LEDS_OFF 0x0004  /* MC_HELLO reply: the cart LEDs are off */
 #define MC_DIAG       0x010b   /* the menu's drive diagnostics: NUL-terminated text at MSG_ADDR, appended to the boot log; reply: bytes appended, or -1 */
 #define DIAG_MAX      4000     /* longest text MC_DIAG takes (MSG_ADDR has 4 KB) */
+#define MC_TPICK_LIST 0x010d   /* arg: a game index. Lists the packs that match that game at TPICK_ADDR; reply 0, -1 unknown command (old MCU), -2 a pack or other game is mounted, -3 not a Saturn image, -4 bad index */
+#define MC_TPICK_SET  0x010e   /* arg: game index | choice<<9 (0 Automatic, 1 None, 2+i pack i of the last list). Saves it in /SAROO/trans.txt; reply 0, -2 no list for that game, -3 write failed */
+/* The TPICK_ADDR block (little-endian): */
+#define TPK_COUNT      0x00    /* u8 packs listed, at most TP_MAX */
+#define TPK_FLAGS      0x01    /* u8: bit 0 more matched than the cap */
+#define TPK_CUR        0x02    /* u8 saved choice: 0 Automatic, 1 None, 2+i pack i */
+#define TPK_STALE      0x03    /* u8 saved pack not listed: 1 gone, 2 present but not for this disc */
+#define TPK_ID         0x10    /* 16 bytes, product ID, NUL terminated */
+#define TPK_VER        0x20    /* 8 bytes, version, NUL terminated */
+#define TPK_PATH       0x40    /* 256 bytes, the image path */
+#define TPK_PACKS      0x140   /* TP_MAX entries of 64 bytes: kind (1 next to the image, 2 /SAROO/TRANS), name, NUL */
 #define BOOTLOG_PATH  "/SAROO/fw_bootlog.txt"
 #define AUTOSTART_PATH "/SAROO/autostart.try"
 
@@ -169,6 +181,18 @@ extern int console_area;                /* SMPC area code, 0 if unknown */
 void disc_region_arm(void);             /* after trans_load: region-free IP */
 
 /* Translation packs. A failed load leaves the disc path untouched. */
+#define TP_MAX   16     /* packs the picker lists */
+#define TP_ADJ   1      /* TPACK kind: the .eng next to the image */
+#define TP_FILE  2      /* the file in /SAROO/TRANS */
+typedef struct { u8 kind; char name[63]; } TPACK;
+typedef struct {
+	int n, capped, cur;  /* cur: 0 Automatic, 1 None, 2+i pack i */
+	int stale;           /* saved pack: 1 gone (Automatic applies), 2 present but not for this disc */
+	char id[11], ver[7];
+	TPACK pack[TP_MAX];
+} TPICK;
+int  trans_pick_list(const char *image_path, TPICK *t);
+int  trans_pick_save(const char *image_path, const TPICK *t, int choice);
 void trans_reset(void);
 int  trans_load(const char *image_path);
 int  trans_load_file(const char *pack_path);

@@ -20,6 +20,7 @@ MC_HELLO, MC_LIST, MC_MOUNT, MC_BOOT = 0x0102, 0x0103, 0x0104, 0x0105
 MC_DIAG = 0x010B
 MC_PACK = 0x010C
 MOUNT_PACK = 0x0800
+MC_TPICK_LIST, MC_TPICK_SET = 0x010D, 0x010E
 HELLO_AUTO, BOOT_CART_F, BOOT_AUTO = 0x0008, 0x0004, 0x0008
 SD_IMAGE = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "fw.img")
 
@@ -128,7 +129,7 @@ ok, v = ss(MC_HELLO)
 check(ok and v == 0x100, "second hello -> %#x (not cold)" % v)
 ok, n = ss(MC_LIST)
 names = [sdram(0x80010 + i * 128, 128).split(b"\0")[0].decode() for i in range(max(n, 0))]
-check(ok and names == ["Alpha", "Test Game"], "list sorted: %s" % names)
+check(ok and names == ["Alpha", "Test Game", "Zeta"], "list sorted: %s" % names)
 ok, v = ss(MC_MOUNT, 0)
 check(ok and v == 0x2000, "Alpha mounts with cart=1m from saroocfg.txt, no MOUNT_PACK without a pack file (%#x)" % v)
 ok, v = ss(MC_MOUNT, 1)
@@ -458,6 +459,182 @@ check(pack_checks() == n0 + 1, "a new mount clears the MC_PACK flag: the next bo
 
 ok, v = ss(0x01FF)
 check(ok and v == -1, "an unknown command still answers -1 (what an old MCU does for MC_DIAG)")
+
+
+# -- translation pack picker (Z in the menu): MC_TPICK_LIST / MC_TPICK_SET, /SAROO/trans.txt --
+print("translation pack picker")
+
+
+def sd_file(path):
+    """A file of the card's FAT32 volume as the MCU left it, or None."""
+    img = bytes(m.sd)
+    p0 = struct.unpack_from("<I", img, 446 + 8)[0] * 512
+    bps, spc, rsv, nfats = struct.unpack_from("<HBHB", img, p0 + 11)
+    fatsz = struct.unpack_from("<I", img, p0 + 36)[0]
+    cur = struct.unpack_from("<I", img, p0 + 44)[0]
+    fat0 = p0 + rsv * bps
+    data0 = fat0 + nfats * fatsz * bps
+
+    def chain(c):
+        while 2 <= c < 0x0FFFFFF8:
+            yield c
+            c = struct.unpack_from("<I", img, fat0 + 4 * c)[0] & 0x0FFFFFFF
+
+    def read(c):
+        return b"".join(img[data0 + (x - 2) * spc * bps:][:spc * bps] for x in chain(c))
+
+    size = 0
+    for part in path.strip("/").split("/"):
+        base, _, ext = part.upper().partition(".")
+        want = (base.ljust(8) + ext.ljust(3)).encode()
+        data, found = read(cur), None
+        for off in range(0, len(data), 32):
+            e = data[off:off + 32]
+            if e[0] == 0:
+                break
+            if e[0] != 0xE5 and e[11] != 0x0F and e[:11] == want:
+                found = e
+                break
+        if found is None:
+            return None
+        cur = (struct.unpack_from("<H", found, 20)[0] << 16) | struct.unpack_from("<H", found, 26)[0]
+        size = struct.unpack_from("<I", found, 28)[0]
+    return read(cur)[:size] if cur else b""
+
+
+def tp_list(idx, menu=True):
+    """The menu is up (MC_HELLO: nothing mounted) unless menu is False."""
+    if menu:
+        ss(MC_HELLO)
+    ok, v = ss(MC_TPICK_LIST, idx)
+    b = sdram(0xA2000, 0x140 + 16 * 64)
+    z = lambda o, n: b[o:o + n].split(b"\0")[0].decode()
+    packs = [(b[0x140 + i * 64], z(0x141 + i * 64, 63)) for i in range(b[0])]
+    return v, dict(n=b[0], capped=b[1] & 1, cur=b[2], stale=b[3], id=z(0x10, 16), ver=z(0x20, 8),
+                   path=z(0x40, 256), packs=packs)
+
+
+def tp_set(idx, choice):
+    return ss(MC_TPICK_SET, idx | choice << 9)[1]
+
+
+def loaded():
+    run_for(50)
+    return m.console.count(b"trans: loaded")
+
+
+def blob():
+    return sdram(0x800000, 32)
+
+
+def mount_pack(idx, with_pack_cmd=True):
+    """MC_HELLO (the menu is up), MC_MOUNT, MC_PACK; the MOUNT_PACK bit."""
+    ss(MC_HELLO)
+    ok, v = ss(MC_MOUNT, idx)
+    if with_pack_cmd:
+        ss(MC_PACK)
+    run_for(50)
+    return bool(v & MOUNT_PACK)
+
+
+init = [l + "\n" for l in open(os.path.join(HERE, "cards/fw/SAROO/trans.txt")).read().split("\n") if l]
+check(sd_file("/SAROO/trans.txt") == "".join(init).encode() and len("".join(init)) == 8190,
+      "the card reader sees trans.txt as written (8190 bytes, 2 under the bound)")
+ss(MC_HELLO)
+tp_blob0, n_loaded = blob(), loaded()
+
+v, t = tp_list(1)
+check(v == 0 and t["id"] == "T-99999" and t["ver"] == "V1.000" and t["path"] == "/SAROO/ISO/Test Game/test.cue",
+      "listing an unmounted game reports its product ID, version and path: %s" % t)
+check(sorted(n for _, n in t["packs"]) == ["T-99999_V1.000.eng", "alt.eng"] and t["n"] == 2 and not t["capped"],
+      "only packs that match the disc are listed: not test.eng (invalid), other.eng (Alpha's), junk.eng, "
+      "badcrc.eng (first-read CRC), notes.txt (%s)" % t["packs"])
+check(t["cur"] == 0 and t["stale"] == 2,
+      "a malformed later line is ignored; the valid line names a pack that is not for this disc (cur %d, stale %d)" % (t["cur"], t["stale"]))
+check(blob() == tp_blob0 and loaded() == n_loaded, "listing copies no pack and loads nothing")
+ok, v = ss(MC_MOUNT, 1)
+check(ok and v == 0x3000 | MOUNT_PACK, "a normal mount follows a listing (%#x)" % v)
+v0, t0 = tp_list(0, False)
+check(v0 == -2, "with another game mounted, listing is refused (%d)" % v0)
+v1, t1 = tp_list(1, False)
+check(v1 == 0 and t1["n"] == 2, "the mounted game itself lists in place")
+n0 = m.console.count(b"menu: pack check")
+ok, v = ss(MC_PACK)
+run_for(50)
+check(ok and v == 0 and m.console.count(b"menu: pack check") == n0 + 1 and b"trans: ignored /SAROO/TRANS/other.eng" in m.console,
+      "MC_PACK after the listings still runs its check: the saved pack is attempted and rejected, no fallback")
+v, t = tp_list(0)
+check(v == 0 and t["cur"] == 1 and t["n"] == 1 and t["packs"][0][1] == "other.eng", "Alpha: None saved, other.eng matches it")
+v, t = tp_list(2)
+check(v == 0 and t["n"] == 16 and t["capped"] and t["packs"][0] == (1, "Zeta.eng") and t["stale"] == 1 and t["cur"] == 0,
+      "Zeta: capped at 16 (adjacent first), the saved pack is gone: stale 1 (n %d)" % t["n"])
+check(tp_list(99)[0] == -4, "a bad index answers -4")
+
+# Overflow: Alpha's line would grow by 5 bytes, past 8192; the file stays as it was.
+v, t = tp_list(0)
+r = tp_set(0, 2)
+check(r == -3 and sd_file("/SAROO/trans.txt") == "".join(init).encode() and sd_file("/SAROO/trans.tmp") is None,
+      "a save past the size bound fails (%d) and leaves trans.txt as it was" % r)
+v, t = tp_list(1)
+check(tp_set(2, 0) == -2, "a save for a game other than the last listed one is refused")
+check(tp_set(1, 2 + t["n"]) == -3, "a choice past the list is refused")
+
+# Saving a named pack: the game's line is replaced, other lines stay, no temp file is left.
+v, t = tp_list(1)
+names = [n for _, n in t["packs"]]
+r = tp_set(1, 2 + names.index("T-99999_V1.000.eng"))
+want = [l for l in init if not l.startswith("Test Game/")] + ["Test Game/test.cue = T-99999_V1.000.eng\n"]
+check(r == 0 and sd_file("/SAROO/trans.txt") == "".join(want).encode() and sd_file("/SAROO/trans.tmp") is None,
+      "saving a pack replaces the game's lines (malformed one too), keeps the rest in order, leaves no trans.tmp")
+v, t = tp_list(1)
+check(t["cur"] == 2 + names.index("T-99999_V1.000.eng") and t["stale"] == 0, "the list reports the saved choice")
+n0 = loaded()
+check(mount_pack(1) and loaded() == n0 + 1 and blob() == pattern(32, 11), "MC_PACK loads the chosen pack, and its BLOB is in cart SDRAM")
+
+# Replace it with another: still one line.
+v, t = tp_list(1)
+names = [n for _, n in t["packs"]]
+r = tp_set(1, 2 + names.index("alt.eng"))
+txt = sd_file("/SAROO/trans.txt")
+check(r == 0 and txt.count(b"Test Game/test.cue") == 1 and txt.endswith(b"Test Game/test.cue = alt.eng\n"), "a second save replaces, not appends")
+n0 = loaded()
+check(mount_pack(1) and loaded() == n0 + 1 and blob() == pattern(32, 22), "the replaced choice loads alt.eng")
+ss(MC_HELLO)
+ss(MC_MOUNT, 1)
+n0 = loaded()
+ok, v = ss(MC_BOOT, 0)
+check(ok and loaded() == n0 + 1 and blob() == pattern(32, 22), "MC_BOOT without MC_PACK (old menu) honours the choice too")
+
+# None: nothing is attempted, so no MOUNT_PACK and no check message.
+v, t = tp_list(1)
+check(tp_set(1, 1) == 0 and sd_file("/SAROO/trans.txt").endswith(b"Test Game/test.cue = none\n"), "None saves 'none'")
+n0, c0 = loaded(), m.console.count(b"menu: pack check")
+check(not mount_pack(1) and loaded() == n0, "None: MOUNT_PACK is not set and no pack loads")
+check(b"trans: translation off for /SAROO/ISO/Test Game/test.cue" in m.console, "None is logged")
+ss(MC_HELLO)
+ss(MC_MOUNT, 1)
+ss(MC_BOOT, 0)
+check(loaded() == n0, "None: MC_BOOT without MC_PACK loads nothing")
+v, t = tp_list(1)
+check(t["cur"] == 1, "the list reports None")
+
+# Automatic: the line is removed and today's search applies (adjacent test.eng is invalid, so TRANS).
+check(tp_set(1, 0) == 0 and sd_file("/SAROO/trans.txt") == "".join(want[:-1]).encode(), "Automatic removes the game's line")
+v, t = tp_list(1)
+check(t["cur"] == 0 and t["stale"] == 0, "the list reports Automatic")
+n0 = loaded()
+check(mount_pack(1) and loaded() == n0 + 1 and blob() == pattern(32, 11), "Automatic loads by the automatic search again")
+
+# A saved pack that has since gone: Automatic, with a log line.
+n0 = loaded()
+check(mount_pack(2) and loaded() == n0 + 1 and blob() == pattern(32, 44), "Zeta: its saved pack is missing, so the adjacent Zeta.eng loads")
+check(b"trans: chosen pack /SAROO/TRANS/missing.eng is gone, using automatic" in m.console, "the stale choice is logged")
+v, t = tp_list(2)
+check(tp_set(2, 2) == 0 and sd_file("/SAROO/trans.txt").endswith(b"Zeta.iso = adjacent\n"), "the adjacent pack is saved as 'adjacent'")
+v, t = tp_list(2)
+check(t["cur"] == 2 and t["stale"] == 0, "and read back")
+ss(MC_HELLO)
+check(sd_file("/SAROO/trans.tmp") is None, "no temp file at the end")
 
 print("autostart off")
 ok, v = ss(MC_MOUNT, 1)

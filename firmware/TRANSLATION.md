@@ -8,7 +8,8 @@ A normal Kangaroo firmware build does not build or require translation packs.
 
 ## Current behavior
 
-The loader supports games booted from SD-card images. It finds a pack next
+The loader supports games booted from SD-card images. Unless the game has a
+saved choice (below), it finds a pack next
 to the selected `.cue` or `.iso`, using the same base name and `.eng`
 extension. If that pack is absent or rejected, it tries
 `/SAROO/TRANS/<product-id>_<version>.eng`, removing spaces from the product
@@ -25,12 +26,60 @@ per-game hooks. Those hooks and rendering choices are not part of firmware.
 
 Optional pack sections provide movie/audio cue signals and replacement
 sectors. Invalid or mismatched packs are not activated. No-pack boot follows
-the normal drive path. Real-disc translation boot, other language extensions,
-and a menu switch for pack selection are not implemented by this loader.
+the normal drive path. Real-disc translation boot and other language
+extensions are not implemented by this loader.
 
 Implementation: [mcu/trans.c](mcu/trans.c), its declarations in
 [mcu/fw.h](mcu/fw.h), and the existing boot/read/play integration in the MCU.
 The headless Mednafen runner supports `--eng` to test a supplied pack.
+
+## Choosing a pack per game
+
+Z on a game in the menu opens a picker (see [README.md](README.md)). The MCU
+lists the packs that match the game, and the choice is saved in
+`/SAROO/trans.txt`, one line per game:
+
+    <image path below /SAROO/ISO> = none | adjacent | <pack file name>
+
+For example `Test Game/test.cue = alt.eng`. `none` loads no pack and the
+menu shows no pack check. `adjacent` means the `.eng` next to the image, and a
+bare name means that file in `/SAROO/TRANS/`. The name must end in `.eng`, with no
+path, and be at most 62 bytes. A game with no line, or with a malformed one,
+is Automatic: the search above. The last valid line for a game wins. Blank lines
+are dropped when the file is rewritten; comments and lines for other games
+stay as written.
+
+A chosen pack is the only one tried: if it is rejected, no other pack is loaded.
+If the chosen file is gone, the loader logs `trans: chosen pack <path> is gone,
+using automatic` and searches as for Automatic. `trans.txt` is read up to
+8192 bytes, and the picker refuses to save a file that would pass that. The
+picker writes the new file as `/SAROO/trans.tmp`, then removes `trans.txt`
+and renames the temp file over it, because FatFs's `f_rename` does not
+replace. If power fails between those two steps, only `trans.tmp` is left, and
+the loader reads it when `trans.txt` is missing.
+
+**Which packs are listed.** The picker runs the loader's own checks on each
+candidate (`trans_open` with `list_only`): the header and sections, the `CUES`
+and `FILE`/`FMAP` tables, then the product/version, IP CRC, first-read CRC and
+entry bytes against the game's disc. It does not read the replacement sectors
+or copy `BLOB`, so a listed pack can still be rejected at load if a
+replacement sector is damaged. The IP and first-read CRCs are computed once per
+listing, because packs for one disc share them; the first-read check reads the
+game's first file, so a listing takes a few seconds for a large file.
+Candidates are the adjacent `.eng` and the `.eng` files in `/SAROO/TRANS/`.
+The list stops at 16 (adjacent first). If a saved pack is not listed
+because of the cap, it replaces the last entry so the saved choice is shown.
+
+A game that is not mounted is opened for the listing and closed again. If a
+different game is mounted, or a pack is active, the MCU refuses the listing.
+The menu has no game mounted when it shows the picker.
+
+The MCU commands are `MC_TPICK_LIST` (0x010d, game index, reply at
+`TPICK_ADDR`, Saturn `0x220a2000`, layout in `mcu/fw.h`) and `MC_TPICK_SET`
+(0x010e, index | choice << 9: 0 Automatic, 1 None, 2+i the i-th listed pack of
+the last listing). `fwtest.py` covers listing, saving, replacing, None,
+Automatic, the stale and mismatched pack, the cap and the size bound, with
+valid minimal packs built by `emu/mkfwdisc.py` (`make_pack`).
 
 ## Format contract (versions 1 and 2)
 

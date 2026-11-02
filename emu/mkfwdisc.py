@@ -4,6 +4,8 @@
 cards/fw/SAROO/ISO/
   Test Game/test.cue   multi-file cue: ISO9660 MODE1/2048 data + AUDIO .bin
   Alpha.iso            loose .iso (checks list sorting and bare files)
+  Zeta.iso, Zeta.eng   a third game with an adjacent pack
+  TRANS/, trans.txt    translation packs and saved choices, for the picker
 
 The data track is a real ISO9660 image (hdiutil makehybrid) with an IP.BIN
 header in sector 0. The audio track stores its 2 s pregap (INDEX 00) and every
@@ -17,6 +19,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cards", "fw")
 
@@ -48,6 +51,31 @@ def pattern(n, seed):
     return bytes((seed + i * 7) & 0xFF for i in range(n))
 
 
+def make_pack(iso, first, seed, bad_first_crc=False):
+    """A real, minimal version 1 pack for the disc image iso: MTCH, ENTR and a 32-byte BLOB.
+    first is the data of a file on the disc that is at least three sectors or at least
+    112 bytes; the pack patches 12 bytes at offset 100 of its first sector (or the second,
+    if it has one). Everything is the loader's own check (trans.c identity_ok)."""
+    img = open(iso, "rb").read()
+    at = img.find(first)
+    assert at > 0 and at % 2048 == 0
+    first_fad = 150 + at // 2048
+    entry_fad = first_fad + (1 if len(first) > 2048 else 0)
+    entry_off = 100
+    orig = img[(entry_fad - 150) * 2048 + entry_off:][:12]
+    mtch = img[0x20:0x30] + struct.pack("<IIII", zlib.crc32(img[:16 * 2048]),
+        zlib.crc32(first) ^ (1 if bad_first_crc else 0), first_fad, len(first))
+    entr = struct.pack("<IHHI", entry_fad, entry_off, 0, 0x06004000) + orig
+    blob = struct.pack("<II", 0x02800000, 32) + pattern(32, seed)
+    off = 12 + 3 * 12
+    secs = [(b"MTCH", mtch), (b"ENTR", entr), (b"BLOB", blob)]
+    out = b"SRTR" + struct.pack("<HHI", 1, len(secs), off + sum(len(d) for _, d in secs))
+    for tag, d in secs:
+        out += tag + struct.pack("<II", off, len(d))
+        off += len(d)
+    return out + b"".join(d for _, d in secs)
+
+
 def main():
     shutil.rmtree(ROOT, ignore_errors=True)
     game = os.path.join(ROOT, "SAROO", "ISO", "Test Game")
@@ -75,7 +103,46 @@ def main():
     with open(os.path.join(game, "test.eng"), "wb") as f:
         f.write(b"not a pack")
 
-    make_iso(os.path.join(ROOT, "SAROO", "ISO", "Alpha.iso"), "T-11111", {"A.TXT": b"alpha"})
+    iso = os.path.join(ROOT, "SAROO", "ISO")
+    make_iso(os.path.join(iso, "Alpha.iso"), "T-11111", {"A.TXT": pattern(300, 4)})
+    make_iso(os.path.join(iso, "Zeta.iso"), "T-22222", {"Z.BIN": pattern(3000, 5)})
+
+    # Translation packs, for the picker (Z). Valid ones differ in their BLOB (seed).
+    # Test Game: its automatic name in TRANS and alt.eng; a pack for another disc
+    # (Alpha's), garbage, a matching pack with a wrong first-read CRC, and a non-pack
+    # extension must not be listed. Zeta: an adjacent pack and 17 more, over the cap of 16.
+    trans = os.path.join(ROOT, "SAROO", "TRANS")
+    os.makedirs(trans)
+    dat = os.path.join(game, "data.iso")
+    first0 = pattern(5000, 1)
+
+    def put(path, data):
+        with open(path, "wb") as f:
+            f.write(data)
+
+    put(os.path.join(trans, "T-99999_V1.000.eng"), make_pack(dat, first0, 11))
+    put(os.path.join(trans, "alt.eng"), make_pack(dat, first0, 22))
+    put(os.path.join(trans, "other.eng"), make_pack(os.path.join(iso, "Alpha.iso"), pattern(300, 4), 33))
+    put(os.path.join(trans, "junk.eng"), b"junk")
+    put(os.path.join(trans, "badcrc.eng"), make_pack(dat, first0, 55, True))
+    put(os.path.join(trans, "notes.txt"), b"not a pack")
+    zeta = os.path.join(iso, "Zeta.iso")
+    put(os.path.join(iso, "Zeta.eng"), make_pack(zeta, pattern(3000, 5), 44))
+    for i in range(17):
+        put(os.path.join(trans, "zeta_%02d.eng" % i), make_pack(zeta, pattern(3000, 5), 60 + i))
+
+    # The saved choices: unrelated lines stay, a malformed value is ignored (the valid
+    # other.eng line is in force: it exists but isn't for this disc), a pack that is
+    # gone, and padding to 8190 of the picker's 8192-byte bound so that one save overflows.
+    lines = ["# fwtest: the picker's file\n",
+             "Alpha.iso = none\n",
+             "this line is not a choice\n",
+             "Test Game/test.cue = other.eng\n",
+             "Test Game/test.cue = ../evil.eng\n",
+             "Zeta.iso = missing.eng\n"]
+    pad = 8190 - sum(len(l) for l in lines)
+    lines.insert(1, "#" + "x" * (pad - 2) + "\n")
+    put(os.path.join(ROOT, "SAROO", "trans.txt"), "".join(lines).encode())
 
     shutil.copy(sys.argv[1], os.path.join(ROOT, "SAROO", "ssfirm.bin"))
     with open(os.path.join(ROOT, "SAROO", "saroocfg.txt"), "w") as f:

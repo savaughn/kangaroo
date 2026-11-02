@@ -157,12 +157,57 @@ static int run_find(u32 fad)
 	return -1;
 }
 
-/* Called with a concrete pack name, also by the emulator's --eng path. */
-int trans_load_file(const char *path)
+/* The checks that need the disc but no replacement sector or BLOB byte: the
+ * product/version, IP CRC, first-read CRC and the entry bytes. A load and the
+ * picker's listing both run exactly this. The listing passes cache=1, so packs
+ * for one disc share the IP and first-read reads. */
+typedef struct { u32 fad; u16 off; u32 addr; u8 orig[12]; } ENTRY;
+static struct { int ip_ok, first_ok; u32 ip, first_fad, first_size, first; } icache;
+
+static int identity_ok(const u8 *m, const u8 *e, ENTRY *en, int cache)
+{
+	u32 file_fad, first_size, crc;
+	if(!disc.id[0] || disc_read(150, sector)) return 0;
+	u8 *ip=sector+(sector[15]==2?24:16);
+	if(memcmp(m, ip+0x20, 16)) return 0;
+	en->fad = le32(e);
+	en->off = le16(e+4);
+	en->addr = le32(e+8);
+	memcpy(en->orig, e+12, 12);
+	file_fad = le32(m+24);
+	first_size = le32(m+28);
+	if(!first_size || first_size>0x2000000u || en->fad<file_fad ||
+	   en->fad>=file_fad+(first_size+2047)/2048 ||
+	   en->off>2036 || (en->addr&1) ||
+	   en->addr<0x06000000u || en->addr>=0x06100000u) return 0;
+	if(!cache || !icache.ip_ok){
+		crc = ip_crc();
+		if(cache){ icache.ip=crc; icache.ip_ok=1; }
+	}else
+		crc = icache.ip;
+	if(crc!=le32(m+16)) return 0;
+	if(cache && icache.first_ok && icache.first_fad==file_fad && icache.first_size==first_size)
+		crc = icache.first;
+	else{
+		crc = first_crc(file_fad, first_size);
+		if(cache){
+			icache.first_ok=1; icache.first_fad=file_fad; icache.first_size=first_size; icache.first=crc;
+		}
+	}
+	if(crc!=le32(m+20)) return 0;
+	if(disc_read(en->fad, sector)) return 0;
+	u8 *data = sector+(sector[15]==2?24:16);
+	return !memcmp(data+en->off, en->orig, 12);
+}
+
+/* The whole load, or with list_only the same checks without the replacement
+ * sectors and the BLOB copy: nothing stays open or armed afterwards. */
+static int trans_open(const char *path, int list_only)
 {
 	u32 started=now_us();
 	u8 hdr[12], row[12], m[32], e[24], b[8], cr[8];
-	u32 file_size, count, version, file_fad, first_size, blob_size;
+	u32 file_size, count, version, blob_size;
+	ENTRY en;
 	int ok = -1;
 	trans_reset();
 	if(!path || strlen(path)>=PATH_LEN) return -1;
@@ -247,24 +292,15 @@ int trans_load_file(const char *path)
 			run_count=i+1;
 		}
 	}
-	if(!disc.id[0] || disc_read(150, sector)) goto done;
-	u8 *ip=sector+(sector[15]==2?24:16);
-	if(memcmp(m, ip+0x20, 16)) goto done;
-	entry_fad = le32(e);
-	entry_off = le16(e+4);
-	entry_addr = le32(e+8);
-	memcpy(original, e+12, 12);
-	file_fad = le32(m+24);
-	first_size = le32(m+28);
-	if(!first_size || first_size>0x2000000u || entry_fad<file_fad ||
-	   entry_fad>=file_fad+(first_size+2047)/2048 ||
-	   entry_off>2036 || (entry_addr&1) ||
-	   entry_addr<0x06000000u || entry_addr>=0x06100000u) goto done;
-	if(ip_crc()!=le32(m+16) || first_crc(file_fad, first_size)!=le32(m+20))
+	if(!identity_ok(m, e, &en, list_only)) goto done;
+	entry_fad = en.fad;
+	entry_off = en.off;
+	entry_addr = en.addr;
+	memcpy(original, en.orig, 12);
+	if(list_only){
+		ok = 0;
 		goto done;
-	if(disc_read(entry_fad, sector)) goto done;
-	u8 *data = sector+(sector[15]==2?24:16);
-	if(memcmp(data+entry_off, original, 12)) goto done;
+	}
 	sector_total=0;
 	for(u32 i=0; i<file_count; i++){
 		FILE_REC r;
@@ -287,8 +323,16 @@ done:
 		fs_lock(); f_close(&pack_fp); fs_unlock();
 		pack_open=0;
 	}
-	if(ok) { trans_reset(); printk("trans: ignored %s (invalid or wrong disc)\n", path); }
+	if(list_only)
+		trans_reset();
+	else if(ok) { trans_reset(); printk("trans: ignored %s (invalid or wrong disc)\n", path); }
 	return ok;
+}
+
+/* Called with a concrete pack name, also by the emulator's --eng path. */
+int trans_load_file(const char *path)
+{
+	return trans_open(path, 0);
 }
 
 /* The SD-card fallback name: product ID and exact IP version. */
@@ -318,21 +362,227 @@ static int image_pack_path(const char *image_path, char *path)
 	return 0;
 }
 
+/* The saved choice for each game: /SAROO/trans.txt, one "key = value" line per
+ * game. The key is the image path below /SAROO/ISO/. The value is "none", "adjacent"
+ * (the .eng next to the image) or the name of a pack in /SAROO/TRANS/. A game with no
+ * valid line is Automatic. Malformed lines are ignored and kept when the file is
+ * rewritten. The file is written whole to trans.tmp and renamed over trans.txt. */
+#define CHOICE_PATH "/SAROO/trans.txt"
+#define CHOICE_TMP  "/SAROO/trans.tmp"
+#define CHOICE_MAX  8192
+#define ISO_PREFIX  "/SAROO/ISO/"
+#define PACK_DIR    "/SAROO/TRANS/"
+#define PACK_NAME   62   /* longest pack file name the picker handles */
+
+enum { CH_AUTO, CH_NONE, CH_ADJ, CH_NAMED };
+
+static char choice_text[CHOICE_MAX+1];
+static int choice_len, choice_big;
+static FIL choice_fp;
+
+static void choice_read(void)
+{
+	FRESULT r;
+	UINT rd = 0;
+	choice_len = 0;
+	choice_big = 0;
+	fs_lock();
+	r = f_open(&choice_fp, CHOICE_PATH, FA_READ);
+	/* A power loss between the unlink and the rename leaves only the complete temp file. */
+	if(r!=FR_OK) r = f_open(&choice_fp, CHOICE_TMP, FA_READ);
+	if(r==FR_OK){
+		choice_big = f_size(&choice_fp)>CHOICE_MAX;
+		if(f_read(&choice_fp, choice_text, CHOICE_MAX, &rd)!=FR_OK) rd = 0;
+		f_close(&choice_fp);
+	}
+	fs_unlock();
+	choice_len = rd;
+	/* A file over the bound loses its last, cut line. */
+	while(choice_big && choice_len && choice_text[choice_len-1]!='\n')
+		choice_len--;
+	choice_text[choice_len] = 0;
+}
+
+/* The next line from p, as s..e without its end-of-line; NULL at the end. */
+static const char *choice_line(const char *p, const char **s, const char **e)
+{
+	if(!*p) return NULL;
+	*s = p;
+	while(*p && *p!='\n' && *p!='\r') p++;
+	*e = p;
+	while(*p=='\n' || *p=='\r') p++;
+	return p;
+}
+
+/* "key = value", split at the last '=' so a key may contain one. */
+static int choice_split(const char *s, const char *e, const char **k, int *kl, const char **v, int *vl)
+{
+	const char *eq = NULL, *ke, *vs, *ve;
+	while(s<e && (*s==' ' || *s=='\t')) s++;
+	if(s>=e || *s=='#' || *s==';') return 0;
+	for(const char *p=s; p<e; p++)
+		if(*p=='=') eq = p;
+	if(!eq) return 0;
+	ke = eq;
+	while(ke>s && (ke[-1]==' ' || ke[-1]=='\t')) ke--;
+	vs = eq+1;
+	while(vs<e && (*vs==' ' || *vs=='\t')) vs++;
+	ve = e;
+	while(ve>vs && (ve[-1]==' ' || ve[-1]=='\t')) ve--;
+	*k = s; *kl = ke-s; *v = vs; *vl = ve-vs;
+	return *kl>0;
+}
+
+static int ieq(const char *a, int al, const char *lit)
+{
+	int n = strlen(lit);
+	if(al!=n) return 0;
+	for(int i=0; i<n; i++){
+		char c = a[i];
+		if(c>='A' && c<='Z') c += 32;
+		if(c!=lit[i]) return 0;
+	}
+	return 1;
+}
+
+static int ends_eng(const char *n, int len)
+{
+	return len>4 && ieq(n+len-4, 4, ".eng");
+}
+
+/* A value's kind, with a pack name copied to name; -1 if it isn't valid. */
+static int choice_kind(const char *v, int vl, char *name)
+{
+	if(ieq(v, vl, "none")) return CH_NONE;
+	if(ieq(v, vl, "adjacent")) return CH_ADJ;
+	if(vl>PACK_NAME || !ends_eng(v, vl) || v[0]=='.') return -1;
+	for(int i=0; i<vl; i++)
+		if((u8)v[i]<0x20 || v[i]=='/' || v[i]=='\\' || v[i]==':' || v[i]=='=') return -1;
+	memcpy(name, v, vl);
+	name[vl] = 0;
+	return CH_NAMED;
+}
+
+/* The key of an image path, or NULL for an image outside /SAROO/ISO. */
+static const char *choice_key(const char *image_path)
+{
+	int n = strlen(ISO_PREFIX);
+	return memcmp(image_path, ISO_PREFIX, n)==0 && image_path[n]? image_path+n : NULL;
+}
+
+/* The last valid line for the game; name gets a pack's file name. */
+static int choice_lookup(const char *image_path, char *name)
+{
+	const char *key = choice_key(image_path), *p, *s, *e, *k, *v;
+	int kl, vl, c, found = CH_AUTO, n;
+	char nm[PACK_NAME+1];
+	if(!key) return CH_AUTO;
+	n = strlen(key);
+	choice_read();
+	for(p=choice_text; (p=choice_line(p, &s, &e)); ){
+		if(!choice_split(s, e, &k, &kl, &v, &vl) || kl!=n || memcmp(k, key, n)) continue;
+		c = choice_kind(v, vl, nm);
+		if(c<0) continue;
+		found = c;
+		strcpy(name, nm);
+	}
+	return found;
+}
+
+/* Writes the game's line (value NULL: no line, Automatic) with every other line as it
+ * was. The new file is complete before it replaces the old one. 0, or -1 if the file
+ * can't be written or would pass the bound. */
+static int choice_write(const char *image_path, const char *value)
+{
+	static char nl[PATH_LEN+PACK_NAME+8];
+	const char *key = choice_key(image_path), *p, *s, *e, *k, *v;
+	int kl, vl, n, total = 0, ok = 1;
+	UINT w;
+	if(!key) return -1;
+	n = strlen(key);
+	choice_read();
+	if(choice_big) return -1;
+	nl[0] = 0;
+	if(value){
+		strcpy(nl, key);
+		strcat(nl, " = ");
+		strcat(nl, value);
+		strcat(nl, "\n");
+	}
+	total = strlen(nl);
+	for(p=choice_text; (p=choice_line(p, &s, &e)); ){
+		if(choice_split(s, e, &k, &kl, &v, &vl) && kl==n && !memcmp(k, key, n)) continue;
+		total += (e-s)+1;
+	}
+	if(total>CHOICE_MAX) return -1;
+	fs_lock();
+	if(f_open(&choice_fp, CHOICE_TMP, FA_WRITE|FA_CREATE_ALWAYS)!=FR_OK){
+		fs_unlock();
+		return -1;
+	}
+	for(p=choice_text; ok && (p=choice_line(p, &s, &e)); ){
+		if(choice_split(s, e, &k, &kl, &v, &vl) && kl==n && !memcmp(k, key, n)) continue;
+		ok = f_write(&choice_fp, s, e-s, &w)==FR_OK && (int)w==e-s &&
+			f_write(&choice_fp, "\n", 1, &w)==FR_OK && w==1;
+	}
+	if(ok && nl[0]){
+		n = strlen(nl);
+		ok = f_write(&choice_fp, nl, n, &w)==FR_OK && (int)w==n;
+	}
+	if(f_close(&choice_fp)!=FR_OK) ok = 0;
+	if(ok){
+		f_unlink(CHOICE_PATH);
+		ok = f_rename(CHOICE_TMP, CHOICE_PATH)==FR_OK;
+	}
+	fs_unlock();
+	return ok? 0 : -1;
+}
+
+/* What trans_load will attempt: 0 nothing (None), 1 the one pack now in path, 2 the
+ * automatic search. A chosen pack that is gone is the automatic search, with a log line. */
+static int plan(const char *image_path, char *path, int log)
+{
+	char name[PACK_NAME+1];
+	FILINFO fno;
+	int c = choice_lookup(image_path, name), r;
+	if(c==CH_AUTO) return 2;
+	if(c==CH_NONE) return 0;
+	if(c==CH_ADJ){
+		if(image_pack_path(image_path, path)) return 2;
+	}else{
+		strcpy(path, PACK_DIR);
+		strcat(path, name);
+	}
+	fs_lock();
+	r = f_stat(path, &fno)==FR_OK;
+	fs_unlock();
+	if(r) return 1;
+	if(log) printk("trans: chosen pack %s is gone, using automatic\n", path);
+	return 2;
+}
+
 int trans_load(const char *image_path)
 {
 	char path[PATH_LEN];
+	int p = plan(image_path, path, 1);
+	if(p==0){
+		printk("trans: translation off for %s\n", image_path);
+		return -1;
+	}
+	if(p==1) return trans_load_file(path);
 	if(!image_pack_path(image_path, path) && trans_load_file(path)==0) return 0;
 	if(sd_pack_path(path)) return -1;
 	return trans_load_file(path);
 }
 
-/* Whether trans_load would find a pack file at either name (not whether it
-   is valid). Opens nothing, so a game without a pack costs two f_stat calls. */
+/* Whether trans_load would attempt a pack file (not whether it is valid): never with
+   None. Opens nothing, so a game without a pack costs a few f_stat calls. */
 int trans_pack_exists(const char *image_path)
 {
 	char path[PATH_LEN];
 	FILINFO fno;
-	int r=0;
+	int r=0, p=plan(image_path, path, 0);
+	if(p!=2) return p;
 	fs_lock();
 	if(!image_pack_path(image_path, path) && f_stat(path, &fno)==FR_OK) r=1;
 	fs_unlock();
@@ -341,6 +591,120 @@ int trans_pack_exists(const char *image_path)
 	fs_lock();
 	r=f_stat(path, &fno)==FR_OK;
 	fs_unlock();
+	return r;
+}
+
+/* The picker: the packs that pass the load's own checks for the mounted disc (all but
+ * the replacement sectors and the BLOB), the saved choice among them. Needs a mounted
+ * disc and no active pack. 0, -2 busy, -3 not a Saturn disc. */
+static int pick_add(TPICK *t, int kind, const char *name)
+{
+	if(t->n>=TP_MAX){
+		t->capped = 1;
+		return 0;
+	}
+	int len = 0;
+	while(name[len] && len<PACK_NAME) len++;
+	/* Don't leave half a UTF-8 character at a cut. */
+	if(name[len]){
+		while(len>0 && ((u8)name[len]&0xc0)==0x80) len--;
+		if(len>0 && ((u8)name[len-1]&0x80)) len--;
+	}
+	t->pack[t->n].kind = kind;
+	memcpy(t->pack[t->n].name, name, len);
+	t->pack[t->n].name[len] = 0;
+	t->n++;
+	return 1;
+}
+
+static int pick_find(const TPICK *t, int kind, const char *name)
+{
+	for(int i=0; i<t->n; i++)
+		if(t->pack[i].kind==kind && (kind==TP_ADJ || !strcmp(t->pack[i].name, name))) return i;
+	return -1;
+}
+
+int trans_pick_list(const char *image_path, TPICK *t)
+{
+	static char path[PATH_LEN], saved[PACK_NAME+1];
+	static FILINFO lf;
+	DIR d;
+	FILINFO fno;
+	int c, i, have;
+	if(active || pack_open) return -2;
+	if(!disc.id[0] || disc_read(150, sector)) return -3;
+	memset(t, 0, sizeof(*t));
+	u8 *ip=sector+(sector[15]==2?24:16);
+	memcpy(t->id, ip+0x20, 10);
+	memcpy(t->ver, ip+0x2a, 6);
+	for(i=9; i>=0 && t->id[i]==' '; i--) t->id[i]=0;
+	for(i=5; i>=0 && t->ver[i]==' '; i--) t->ver[i]=0;
+	memset(&icache, 0, sizeof(icache));
+
+	if(!image_pack_path(image_path, path)){
+		fs_lock();
+		have = f_stat(path, &fno)==FR_OK;
+		fs_unlock();
+		if(have && trans_open(path, 1)==0){
+			const char *base = strrchr(path, '/')+1;
+			pick_add(t, TP_ADJ, base);
+		}
+	}
+	fs_lock();
+	have = f_opendir(&d, "/SAROO/TRANS")==FR_OK;
+	fs_unlock();
+	while(have && !t->capped){
+		fs_lock();
+		i = f_readdir(&d, &lf)==FR_OK && lf.fname[0];
+		fs_unlock();
+		if(!i) break;
+		int len = strlen(lf.fname);
+		if((lf.fattrib&AM_DIR) || !ends_eng(lf.fname, len) || len>PACK_NAME) continue;
+		strcpy(path, PACK_DIR);
+		strcat(path, lf.fname);
+		if(trans_open(path, 1)==0)
+			pick_add(t, TP_FILE, lf.fname);
+	}
+	if(have){
+		fs_lock(); f_closedir(&d); fs_unlock();
+	}
+
+	c = choice_lookup(image_path, saved);
+	if(c==CH_NONE) t->cur = 1;
+	else if(c==CH_ADJ || c==CH_NAMED){
+		i = c==CH_ADJ? pick_find(t, TP_ADJ, "") : pick_find(t, TP_FILE, saved);
+		if(i>=0) t->cur = 2+i;
+		else{
+			/* Not listed: the file is gone (Automatic applies) or it doesn't match (no pack loads). */
+			if(c==CH_ADJ) image_pack_path(image_path, path);
+			else{ strcpy(path, PACK_DIR); strcat(path, saved); }
+			fs_lock();
+			have = f_stat(path, &fno)==FR_OK;
+			fs_unlock();
+			t->stale = have? 2 : 1;
+			/* Past the cap but valid: it takes the last slot, so the saved choice shows. */
+			if(have && t->capped && trans_open(path, 1)==0){
+				t->n--;
+				pick_add(t, c==CH_ADJ? TP_ADJ : TP_FILE, c==CH_ADJ? strrchr(path, '/')+1 : saved);
+				t->cur = 1+t->n;
+				t->stale = 0;
+			}
+		}
+	}
+	printk("trans: picker for %s: %d packs%s, choice %d, stale %d\n", image_path, t->n,
+		t->capped? " (capped)" : "", t->cur, t->stale);
+	return 0;
+}
+
+/* Saves choice 0 Automatic, 1 None, 2+i the i-th pack of the list just made. */
+int trans_pick_save(const char *image_path, const TPICK *t, int choice)
+{
+	int r;
+	if(choice<0 || choice>=2+t->n) return -1;
+	if(choice==0) r = choice_write(image_path, NULL);
+	else if(choice==1) r = choice_write(image_path, "none");
+	else r = choice_write(image_path, t->pack[choice-2].kind==TP_ADJ? "adjacent" : t->pack[choice-2].name);
+	printk("trans: saved choice %d for %s: %s\n", choice, image_path, r? "failed" : "ok");
 	return r;
 }
 

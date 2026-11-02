@@ -22,6 +22,8 @@
 #define MC_LEDS 0x010a
 #define MC_DIAG 0x010b
 #define MC_PACK 0x010c
+#define MC_TPICK_LIST 0x010d
+#define MC_TPICK_SET 0x010e
 #define HELLO_LEDS_OFF 0x0004
 #define BOOT_REAL_DISC 1
 #define BOOT_LOADER 2
@@ -37,6 +39,17 @@
 #define LIST_ADDR  0x22080000
 #define MSG_ADDR   0x220a0000
 #define INFO_ADDR  0x220a1000
+#define TPICK_ADDR 0x220a2000
+/* Offsets in the MCU's pack list block (mcu/fw.h). */
+#define TPK_COUNT  0x00
+#define TPK_FLAGS  0x01
+#define TPK_CUR    0x02
+#define TPK_STALE  0x03
+#define TPK_ID     0x10
+#define TPK_VER    0x20
+#define TPK_PATH   0x40
+#define TPK_PACKS  0x140
+#define TP_MAX     16
 /* Offsets in the MCU's info block (mcu/fw.h). */
 #define INFO_FPGA_ID   0x04
 #define INFO_FPGA_VER  0x06
@@ -662,7 +675,7 @@ static void flash_fpga(void)
  *
  * The cart-SDRAM scratch is Saturn 0x22200000 (window offset 0x200000, in the
  * ROM-cart half, past ssfirm.bin and its font which end at 0x76000). Nothing in
- * mcu/ uses it: LIST/META/MSG/INFO/CLOG/PATH sit at 0x80000-0xc7000 (fw.h), the
+ * mcu/ uses it: LIST/META/MSG/INFO/TPICK/CLOG/PATH sit at 0x80000-0xc7000 (fw.h), the
  * RAM cart at 0x400000-0x7fffff and translation packs at 0x800000-0xffffff;
  * only load_rom() reaches over it, and that replaces the menu. The test
  * saves and restores what it overwrites anyway.
@@ -983,6 +996,160 @@ static void info_fill(void)
 	add_menu_item(&info, "Drive diagnostics (A: run, about 10 s)");   /* INFO_DIAG */
 }
 
+/*
+ * Z: the translation pack choice for a game. The MCU lists the packs that match
+ * the game's disc (MC_TPICK_LIST, at TPICK_ADDR); A saves the highlighted choice
+ * in /SAROO/trans.txt (MC_TPICK_SET), B leaves it. The first rows are the image
+ * and its product ID and version; only the choices after them can be selected.
+ */
+#define TP_HEAD 3                       /* path, ID and version, note */
+#define TP_ROWS (MENU_ITEMS-TP_HEAD)
+
+static MENU_DESC tp;
+static int tp_handle(int ctrl);
+static int tp_game, tp_n, tp_top, tp_cur, tp_saved, tp_stale, tp_capped;
+static char tp_name[TP_MAX][64], tp_id[24], tp_path[256];
+static u8 tp_kind[TP_MAX];
+
+static void tp_pages(void)
+{
+	snprintf(tp.pages, sizeof(tp.pages), "%d/%d", tp_cur+1, tp_n+2);
+}
+
+static void tp_fill(void)
+{
+	char tmp[96];
+
+	memset(&tp, 0, sizeof(tp));
+	tp.view = 7;
+	tp.handle = tp_handle;
+	tp.version = version;
+	snprintf(tp.title, sizeof(tp.title), "Translation pack");
+	if(tp_capped)
+		snprintf(tp.tab, sizeof(tp.tab), "first %d packs only", TP_MAX);
+	utf8_copy(tmp, tp_path, 95);
+	add_menu_item(&tp, tmp);
+	add_menu_item(&tp, tp_id);
+	if(tp_stale==1)
+		add_menu_item(&tp, "Saved pack is gone: Automatic is used");
+	else if(tp_stale==2)
+		add_menu_item(&tp, "Saved pack isn't for this disc: none loads");
+	else if(tp_n==0)
+		add_menu_item(&tp, "No matching packs found");
+	else{
+		snprintf(tmp, sizeof(tmp), "%d matching pack%s", tp_n, tp_n==1? "" : "s");
+		add_menu_item(&tp, tmp);
+	}
+	for(int i=tp_top; i<tp_top+TP_ROWS && i<tp_n+2; i++){
+		if(i==0)
+			add_menu_item(&tp, "Automatic");
+		else if(i==1)
+			add_menu_item(&tp, "None (no translation)");
+		else{
+			snprintf(tmp, sizeof(tmp), "%s%s", tp_name[i-2], tp_kind[i-2]==1? "  (next to the image)" : "");
+			add_menu_item(&tp, tmp);
+		}
+		tp.marks[tp.num-1] = i==tp_saved;
+	}
+	tp.current = TP_HEAD + tp_cur - tp_top;
+	tp_pages();
+}
+
+static void modal_wait(void)
+{
+	u32 ctrl;
+	do{
+		ctrl = conio_getc();
+		msleep(20);
+	}while(!BUTTON_DOWN(ctrl, PAD_A) && !BUTTON_DOWN(ctrl, PAD_B));
+}
+
+static int tp_handle(int ctrl)
+{
+	if(BUTTON_DOWN(ctrl, PAD_B))
+		return MENU_EXIT;
+	if(BUTTON_DOWN(ctrl, PAD_A)){
+		char *failed[] = { "Couldn't save the choice", "(is the SD card writable?)", "A or B: back" };
+		if(ss_call(MC_TPICK_SET, tp_game | (tp_cur<<9))==0)
+			return MENU_EXIT;
+		menu_modal(failed, 3);
+		modal_wait();
+		return MENU_RESTART;
+	}
+	if(BUTTON_DOWN(ctrl, PAD_UP) && tp_cur>0){
+		tp_cur--;
+		if(tp_cur<tp_top){
+			tp_top = tp_cur;
+			tp_fill();
+			return MENU_RESTART;
+		}
+		tp_pages();
+		menu_update(&tp, tp.current-1);
+		return 0;
+	}
+	if(BUTTON_DOWN(ctrl, PAD_DOWN) && tp_cur<tp_n+1){
+		tp_cur++;
+		if(tp_cur>=tp_top+TP_ROWS){
+			tp_top = tp_cur-TP_ROWS+1;
+			tp_fill();
+			return MENU_RESTART;
+		}
+		tp_pages();
+		menu_update(&tp, tp.current+1);
+		return 0;
+	}
+	return 0;
+}
+
+static void tpick_run(int idx)
+{
+	char *working[] = { "Translation packs", "Checking the packs for this game ..." };
+	char *old[] = { "Choosing a translation pack needs", "newer MCU firmware (mcuapp)", "A or B: back" };
+	char *busy[] = { "Can't list the packs now:", "a game is mounted", "A or B: back" };
+	char *bad[] = { "Can't list the packs:", "not a Saturn image?", "A or B: back" };
+	char *other[] = { "Can't list the packs", "", "A or B: back" };
+	char err[32];
+	u8 *b = (u8 *)TPICK_ADDR;
+	int r;
+
+	menu_modal(working, 2);
+	r = ss_call(MC_TPICK_LIST, idx);
+	if(r<0){
+		if(r==-1) menu_modal(old, 3);
+		else if(r==-2) menu_modal(busy, 3);
+		else if(r==-3) menu_modal(bad, 3);
+		else{
+			snprintf(err, sizeof(err), "(error %d)", r);
+			other[1] = err;
+			menu_modal(other, 3);
+		}
+		modal_wait();
+		return;
+	}
+	tp_game = idx;
+	tp_n = b[TPK_COUNT];
+	if(tp_n>TP_MAX) tp_n = TP_MAX;
+	tp_capped = b[TPK_FLAGS]&1;
+	tp_cur = b[TPK_CUR];
+	if(tp_cur>tp_n+1) tp_cur = 0;
+	tp_stale = b[TPK_STALE];
+	/* Stale 2: no pack loads, so no row is the saved one. */
+	tp_saved = tp_stale==2? -1 : tp_cur;
+	tp_top = tp_cur>=TP_ROWS? tp_cur-TP_ROWS+1 : 0;
+	snprintf(tp_id, sizeof(tp_id), "%.10s  %.6s", (char *)(b+TPK_ID), (char *)(b+TPK_VER));
+	b[TPK_PATH+255] = 0;
+	strncpy(tp_path, (char *)(b+TPK_PATH)+(strncmp((char *)(b+TPK_PATH), "/SAROO/ISO/", 11)==0? 11 : 0), 255);
+	tp_path[255] = 0;
+	for(int i=0; i<tp_n; i++){
+		u8 *e = b+TPK_PACKS+i*64;
+		tp_kind[i] = e[0];
+		memcpy(tp_name[i], e+1, 63);
+		tp_name[i][63] = 0;
+	}
+	tp_fill();
+	menu_run(&tp);
+}
+
 /* The game a row boots: the last-game row boots the last game played. */
 static int row_game(int idx)
 {
@@ -1017,6 +1184,15 @@ static int handle(int ctrl)
 				fill_page();
 				return MENU_RESTART;
 			}
+		}
+		return 0;
+	}
+
+	if(BUTTON_DOWN(ctrl, PAD_Z)){
+		int idx = entry_map[menu.current];
+		if(idx>=0 && idx<ngames && (view!=3 || category_open)){
+			tpick_run(idx);
+			return MENU_RESTART;
 		}
 		return 0;
 	}

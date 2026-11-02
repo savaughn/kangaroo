@@ -50,7 +50,20 @@ blanks the screen, so the pack check (seconds for a large pack) runs under a
 reply has `MOUNT_PACK` (0x0800) when a pack file exists, and only then does the
 menu show the line. `MC_PACK` is sent for every game, so the region arm still
 runs. `MC_BOOT` loads the pack itself if `MC_PACK` did not run since the mount
-(an older menu). Not run on hardware.
+(an older menu). With a saved choice of None, `MOUNT_PACK` is not set and no
+pack is attempted. Not run on hardware.
+
+**Translation pack choice (Z).** Z on a game row, in any view, opens a panel
+with the image path, the product ID and version, and a list: **Automatic**
+(today's search), **None**, and each pack that matches the game's disc: the
+`.eng` next to the image and the files in `/SAROO/TRANS/`. Up and Down move,
+A saves the highlighted choice and closes, B closes without saving. A `*` marks
+the saved choice. At most 16 packs are listed; when more match, the panel says
+"first 16 packs only". Z does nothing on the CD, last-game, boot-log and
+category rows. The panel needs the new MCU (`MC_TPICK_LIST`, `MC_TPICK_SET`): an
+older one answers -1 and the menu says it needs newer firmware. The choice is
+in `/SAROO/trans.txt`, described in [TRANSLATION.md](TRANSLATION.md). Not run
+on hardware.
 
 **Booting through the cartridge (opt-in, `cart_boot = 1`).** The steps above
 leave the Saturn's own CD drive powered and ticking for the whole game: the
@@ -214,6 +227,7 @@ boot log shows **page** and **back**.
 | Start | open the Start page (build information, FPGA update, cart LEDs); press Start again, or B, to close it |
 | C | boot with fast loading (no seek or sector timing) |
 | X | add or remove the selected game from Favorites |
+| Z | choose a translation pack for the selected game (below) |
 | L / R | switch All, Favorites, Recent, Categories |
 | Left / Right | page within the current list |
 | Up / Down | move through the list |
