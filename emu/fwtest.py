@@ -1295,16 +1295,36 @@ while status()[0] == 0:
 cdc("init", [0x0401, 0, 0, 0x040F], quiet=True)
 cdc("reset_selector", [0x48FC, 0, 0, 0], quiet=True)
 cdc("set_cdev", [0x3000, 0, 0, 0], quiet=True)
-cdc("play data", play_fad(150, 440), quiet=True)
+cdc("play data", play_fad(150, 4000), quiet=True)
 run_for(100)
 saturn_set_card(model_card([FIX[0]]))
-run_for(1500)
+for _ in range(75):                            # the Saturn takes what arrives: the drive never parks on a full buffer
+    run_for(20)
+    cdc("reset_selector", [0x48FC, 0, 0, 0], quiet=True)
 check(card_file("SAROO/BACKUP/T-99999/SONIC001.BUP") is None and not wait_hirq(0x10000, 1) and f.bk_dirty,
       "data sectors streaming: the idle flush waits (nothing on the SD card after 1.5 s)")
 cdc("pause", [0x11FF, 0xFFFF, 0, 0], quiet=True)
 run_for(1500)
 check(card_file("SAROO/BACKUP/T-99999/SONIC001.BUP") == K.bup("SONIC001", "sonic", 1, 0x11223344, d_sonic),
       "the drive paused: the flush runs after the quiet time")
+
+# A buffer full of data the Saturn doesn't take parks the drive (BFUL): it reads nothing then, so the flush isn't deferred.
+v = bk_on(card_cfg(base, "backup = cart"), 1)
+ok, v = ss(MC_BOOT, 0)
+run_for(300)
+f.saturn_clear_hirq(0xFFFF)
+while status()[0] == 0:
+    run_for(10)
+cdc("init", [0x0401, 0, 0, 0x040F], quiet=True)
+cdc("reset_selector", [0x48FC, 0, 0, 0], quiet=True)
+cdc("set_cdev", [0x3000, 0, 0, 0], quiet=True)
+cdc("play data", play_fad(150, 4000), quiet=True)
+bful = wait_hirq(0x0008, 30000)
+run_for(100)
+saturn_set_card(model_card([FIX[0]]))
+run_for(1500)
+check(bful and card_file("SAROO/BACKUP/T-99999/SONIC001.BUP") == K.bup("SONIC001", "sonic", 1, 0x11223344, d_sonic),
+      "the buffer is full and the drive parked (BFUL): the idle flush runs (bful=%s)" % bful)
 
 # A save the stock BIOS wrote itself (Mednafen, Memory Manager "Copy Item to Cartridge" of an internal 3000-byte
 # save; blocks 0-7 of the cartridge, kept in bios_copy_chain.bin: only the save's synthetic bytes, no BIOS code).
@@ -1317,6 +1337,103 @@ check(bup_file("BIGSAVE0001") == K.bup("BIGSAVE0001", "big one", 2, 0x12345678, 
 v = bk_on(bytes(m.sd), 2)
 check(loaded_saves() == {"BIGSAVE0001": pattern(3000, 1)} and card_img()[:8 * 512] == bios_card,
       "...and loading that .BUP back builds the BIOS's own block layout byte for byte")
+
+# A long file name in the game's folder must not hurt the mount (it can't be ours), and the saves still load.
+def put_long(fat, path, data, longname, short):
+    """A file with a long name: its entry is moved to the end of the folder behind the LFN entries."""
+    fat.put(path.rsplit("/", 1)[0] + "/" + short, data)
+    c, _ = fat.walk(path)
+    e = fat.find(c, short)
+    sfn = bytes(fat.img[e:e + 11])
+    ck = 0
+    for ch in sfn:
+        ck = (((ck & 1) << 7) | (ck >> 1)) + ch & 0xFF
+    u = longname.encode("utf-16-le") + b"\0\0"
+    u = u.ljust(-(-len(u) // 26) * 26, b"\xff")
+    n = len(u) // 26
+    ents = []
+    for i in range(n, 0, -1):
+        part = u[(i - 1) * 26:i * 26]
+        ents.append(bytes([i | (0x40 if i == n else 0)]) + part[:10] + b"\x0f\0" + bytes([ck]) + part[10:22] + b"\0\0" + part[22:])
+    ents.append(bytes(fat.img[e:e + 32]))
+    fat.img[e] = 0xE5
+    for d in fat.chain(c):
+        for o in range(0, fat.cs, 32):
+            x = fat.off(d) + o
+            if o + 32 * len(ents) <= fat.cs and all(fat.img[x + k * 32] == 0 for k in range(len(ents))):
+                fat.img[x:x + 32 * len(ents)] = b"".join(ents)
+                return
+
+
+fatl = Fat(bytearray(fw_card(fixture_files(FIX[:1]))))
+put_long(fatl, BK_FOLDER + "/x", b"A" * 700, "L" * 100 + ".BUP", "LONGA~1.BUP")
+put_long(fatl, BK_FOLDER + "/x", b"B" * 700, "M" * 40 + ".bup", "LONGB~1.BUP")
+v = bk_on(fatl.img, 2)
+check(loaded_saves() == {"SONIC001": d_sonic} and b"1 saves" in m.console and v == 0x0400 | MOUNT_PACK,
+      "long file names (104 and 44 characters) in the game's folder: the mount survives, the real save loads (%#x)" % v)
+saturn_set_card(model_card([("SONIC001", "sonic", 1, 0x11223344, d_sonic[:50] + pattern(50, 1))]))
+ss(MC_HELLO)
+check(card_file(BK_FOLDER + "/" + "L" * 100 + ".BUP") == b"A" * 700 and b"backup: wrote SONIC001" in m.console,
+      "...and a flush still works, the long-named files are untouched")
+
+
+# Names that FAT folds together (A B and A_B, Abc and ABC) are separate saves with separate files.
+def clash_saves(extra=()):
+    c = K.new_card(512, 1024)
+    for n, cm, lang, date, d in CLASH + list(extra):
+        K.put_save(c, 512, n, cm, lang, date, d)
+    return bytes(c)
+
+
+CLASH = [("A B", "ab", 0, 1, pattern(300, 1)), ("A_B", "a_b", 0, 2, pattern(700, 2)),
+         ("Abc", "abc", 0, 3, pattern(100, 3)), ("ABC", "ABC", 0, 4, pattern(900, 4))]
+v = bk_on(base, 2)
+saturn_set_card(clash_saves())
+ss(MC_HELLO)
+names = ls(BK_FOLDER)
+check(len(names) == 4 and sorted(names.values(), key=len) == sorted((K.bup(n, c, l, dt, d) for n, c, l, dt, d in CLASH), key=len),
+      "A B / A_B / Abc / ABC: four files, one per save (%s)" % sorted(names))
+v = bk_on(bytes(m.sd), 2)
+check(loaded_saves() == {n: d for n, _, _, _, d in CLASH}, "...and they all load back by their real names")
+sd_clash = ls(BK_FOLDER)
+n_wrote = console_count(b"backup: wrote")
+saturn_set_card(clash_saves())
+f.saturn_bk_write(0x6000, 0)
+ss(MC_HELLO)
+check(console_count(b"backup: wrote") == n_wrote and ls(BK_FOLDER) == sd_clash, "...an unchanged flush rewrites nothing and makes no .bak")
+CLASH[1] = ("A_B", "a_b", 0, 5, pattern(700, 7))
+v = bk_on(bytes(m.sd), 2)
+saturn_set_card(clash_saves())
+ss(MC_HELLO)
+now_c = ls(BK_FOLDER)
+check(sum(k.endswith(".BAK") for k in now_c) == 1 and sorted(v for k, v in now_c.items() if not k.endswith(".BAK")) ==
+      sorted(K.bup(n, c, l, dt, d) for n, c, l, dt, d in CLASH), "a change to one of them replaces only its own file")
+v = bk_on(bytes(m.sd), 2)
+saturn_set_card(model_card([CLASH[0], CLASH[2], CLASH[3]]))
+ss(MC_HELLO)
+v = bk_on(bytes(m.sd), 2)
+check(loaded_saves() == {n: d for n, _, _, _, d in (CLASH[0], CLASH[2], CLASH[3])},
+      "removing A_B leaves A B, Abc and ABC as they were")
+
+# A file load_file left alone is never overwritten or moved: the game's save of that name goes to another file.
+bad_size = K.bup("SONIC001", "odd", 0, 9, d_sonic) + b"!"
+junk = {BK_FOLDER + "/SONIC001.BUP": bad_size}
+v = bk_on(fw_card(junk), 2)
+check(loaded_saves() == {} and b"SONIC001.BUP left alone" in m.console, "a wrong-sized SONIC001.BUP is left alone at mount")
+saturn_set_card(model_card([FIX[0]]))
+ss(MC_HELLO)
+fl = ls(BK_FOLDER)
+check(fl.get("SONIC001.BUP") == bad_size and K.bup("SONIC001", "sonic", 1, 0x11223344, d_sonic) in fl.values() and
+      not any(k.endswith(".BAK") for k in fl), "the game's SONIC001 is saved under another name, the odd file stays as it was")
+v = bk_on(bytes(m.sd), 2)
+saturn_set_card(model_card([("SONIC001", "sonic", 1, 0x11223344, d_sonic[:50] + pattern(50, 1))]))
+ss(MC_HELLO)
+v = bk_on(bytes(m.sd), 2)
+saturn_set_card(model_card([]))
+ss(MC_HELLO)
+fl = ls(BK_FOLDER)
+check(fl.get("SONIC001.BUP") == bad_size and sum(k.endswith(".BUP") for k in fl) == 1 and len(fl) == 2,
+      "...through a later change and a removal too (%s)" % sorted(fl))
 
 # Power cuts: every sector write of a flush is a possible cut. After each, the card must mount, and the save
 # must be whole, old or new.
@@ -1413,6 +1530,21 @@ recover_case("a half-written journal (no newline) names nothing",
 recover_case("a stale partial .tmp with no journal is ignored",
              {F + "/SONIC001.BUP": other, F + "/RING0002.BUP": old_b, F + "/RING0002.tmp": new_b[:100]}, (),
              old_b, d_ring, tmp_left=True)
+
+
+# A cut in the middle of write_tmp leaves a partial .tmp. Then the game deletes that save and the delete is cut
+# too: the partial must never be promoted (the old save comes back or is the .bak).
+print("backup cart: stale .tmp")
+sd_stale = fw_card({F + "/SONIC001.BUP": other, F + "/RING0002.BUP": old_b, F + "/RING0002.tmp": new_b[:1500]})
+
+
+def stale_ok(img, got):
+    fat = Fat(bytearray(m.sd))                # after the remount, which runs recover()
+    live = fat.get(F + "/RING0002.BUP")
+    return live in (None, old_b) and (live is not None or fat.get(F + "/RING0002.bak") == old_b)
+
+
+sweep("removed save with a stale partial .tmp", sd_stale, model_card([FIX[0]]), [{"SONIC001": d_sonic}, old_set], stale_ok)
 
 
 print("\n%s (%d failures)" % ("PASS" if not fails else "FAIL", len(fails)))

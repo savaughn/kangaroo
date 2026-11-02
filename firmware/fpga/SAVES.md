@@ -575,7 +575,8 @@ Files: `mcu/backup.c` (new), `mcu/main.c` (config, mount, menu return, poll),
 - **Detect and flush.** `bk_poll` runs every 10 ms from the main loop: when
   `0x30` is set and `0x32` has not changed for 0.3 s it flushes, unless data
   sectors are streaming (`drive_streaming()`: the drive reading a data track),
-  in which case it waits; CDDA playback does not defer. `bk_off` flushes at the
+  in which case it waits; CDDA playback does not defer, and neither does a drive parked on a
+  full buffer (`BFUL`), which reads nothing. `bk_off` flushes at the
   menu return (`MC_HELLO`) and before the next mount, then the card is off.
   One mutex keeps the two threads out of each other; the file system lock is
   taken per FatFs call or per chunk, so the drive thread's sector reads go on
@@ -589,12 +590,18 @@ Files: `mcu/backup.c` (new), `mcu/main.c` (config, mount, menu return, poll),
   goes. A save whose first block carries a name but whose chain is bad is left
   as it is. A saved name no longer on the card has its file renamed to `.bak`.
   With no signature in block 0 nothing is flushed. Names: the 11-character
-  save name, sanitised as above. Two saves whose names sanitise alike
-  (`A B`, `A_B`) would share one file: each flush of one replaces the file of
-  the other, which stays as `.bak`. Not handled further.
+  save name, sanitised as above, is the file stem. If that stem is already
+  another save's (compared without case: `A B` and `A_B`, `Abc` and `ABC`) or
+  a file in the folder that mount left alone, a new save takes `~1` to `~9`
+  after it (`A_B~1.BUP`, 17 characters at most). Mount reverses it: a file
+  loads if its stem is the sanitised header name with or without one `~digit`;
+  the real name is in the header, and two files with the same header name load
+  only once. The suffix stays with the save while it is on the card, so no
+  file is rewritten for it. A file left alone is never overwritten or moved.
+  A name longer than 17 characters is left alone at once.
 - **Journal.** At mount, a `FLUSH.JNL` ending in a newline names a save: if its
-  `.tmp` exists (it was complete, the journal is written after it) the swap is
-  finished (`BUP` to `bak`, `tmp` to `BUP`); with no `.tmp` and no `.BUP`
+  `.tmp` exists (it was complete, the journal is written after it; a removal
+  unlinks any `.tmp` before its journal) the swap is finished (`BUP` to `bak`, `tmp` to `BUP`); with no `.tmp` and no `.BUP`
   the `.bak` goes back. A journal without the newline is ignored. A stray
   partial `.tmp` is left in the folder, not loaded, and rewritten by the next
   flush of that save. The dirty region is one save, i.e. one file.
@@ -618,6 +625,6 @@ Files: `mcu/backup.c` (new), `mcu/main.c` (config, mount, menu return, poll),
   FatFs on the host and Mednafen's backup cart to feed the FPGA flag, so the
   end-to-end check is by file: the MCU's card layout loads in Mednafen's BIOS
   (above), and the BIOS's chain flushes in `fwtest.py`.
-- **Size.** `mcuapp.bin` is 63,572 of 65,536 bytes (was 59,420; the limit is in
-  `mcu-gcc/app.ld`), 1,964 free. `backup.c` is about 3.6 KB of that; the 63,000
+- **Size.** `mcuapp.bin` is 64,036 of 65,536 bytes (was 59,420; the limit is in
+  `mcu-gcc/app.ld`), 1,500 free. `backup.c` is about 3.6 KB of that; the 63,000
   aim for item 8's headroom was missed by 572. RAM: about 3 KB of DTCM.

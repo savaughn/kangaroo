@@ -216,9 +216,10 @@ they would a real one. The MCU builds it when the game is mounted from
 `/SAROO/BACKUP/<product id>/`: one `NAME.BUP` per save (the 64-byte header
 PC tools use, then the data), the folder named by the game's product ID with
 anything FAT dislikes turned into `_`. A game sees only its own folder. A
-save's file name is its 11-character name; a `.BUP` whose name differs, that
-duplicates a name, or that doesn't parse is left alone and not loaded
-(UART log: "backup: X left alone").
+save's file name is its 11-character name (`NAME~1.BUP` if two names would
+share a file, or if a file of that name is there and was left alone); a `.BUP`
+whose name differs, that duplicates a name, or that doesn't parse is left alone
+and not loaded, and never overwritten (UART log: "backup: X left alone").
 
 When the Saturn writes the card the MCU notices, waits for 0.3 s without a
 write (and for data sectors to stop streaming, since the SD card is also the

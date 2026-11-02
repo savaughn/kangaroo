@@ -47,7 +47,7 @@ static u32 bk_t;
 static u16 bk_c;
 static osMutexId_t bk_mtx;
 
-typedef struct { char name[12]; u32 crc; u8 seen; } ENT;
+typedef struct { char name[12]; u32 crc; u8 seen, sfx; } ENT;
 typedef struct { u32 first, n, dsize; } SAVE;
 static ENT ent[BK_MAXS];
 static int nent;
@@ -191,28 +191,34 @@ static char *fname(char *o, const char *name, const char *ext)
 	return o;
 }
 
-static char *mkpath(char *p, const char *name, const char *ext)
+/* The file stem of a save: fname() of its name, then ~sfx if another file
+ * has the name already (A B and A_B, Abc and ABC, or a file we left alone). */
+static char *stem(char *o, const ENT *e)
 {
-	strcat(strcpy(p, dir), "/");
-	fname(p + strlen(p), name, ext);
-	return p;
+	char x[3] = {'~', e->sfx, 0};
+	return fname(o, e->name, e->sfx? x : "");
+}
+
+static char *mkpath(char *p, const char *st, const char *ext)
+{
+	return strcat(strcat(strcat(strcpy(p, dir), "/"), st), ext);
 }
 
 /* The next three need the file system lock. */
-static int rename_ext(const char *name, const char *a, const char *b)
+static int rename_ext(const char *st, const char *a, const char *b)
 {
 	char p[48], q[48];
-	return f_rename(mkpath(p, name, a), mkpath(q, name, b));
+	return f_rename(mkpath(p, st, a), mkpath(q, st, b));
 }
 
-static void unlink_ext(const char *name, const char *ext)
+static void unlink_ext(const char *st, const char *ext)
 {
 	char p[48];
-	f_unlink(mkpath(p, name, ext));
+	f_unlink(mkpath(p, st, ext));
 }
 
 /* Writes the .BUP of s to NAME.tmp; ok only if the file closed with all of it. */
-static int write_tmp(const char *name, const SAVE *s)
+static int write_tmp(const char *st, const SAVE *s)
 {
 	char p[48];
 	FILINFO fi;
@@ -220,7 +226,7 @@ static int write_tmp(const char *name, const SAVE *s)
 	u32 off, total = 64 + s->dsize;
 	int ok = 1;
 
-	mkpath(p, name, ".tmp");
+	mkpath(p, st, ".tmp");
 	if(LK(f_open(&fp, p, FA_WRITE|FA_CREATE_ALWAYS)))
 		return -1;
 	for(off=0; ok && off<total; off+=n){
@@ -237,37 +243,40 @@ static int write_tmp(const char *name, const SAVE *s)
 /* Puts s in place of NAME.BUP (s NULL: takes the file away). The old one
  * stays as NAME.bak. FLUSH.JNL is there from before the first change to the
  * live file until the last. */
-static int put_file(const char *name, const SAVE *s)
+static int put_file(const ENT *en, const SAVE *s)
 {
-	char p[48];
+	char p[48], st[16];
 	FILINFO fi;
 	UINT w;
 	int had, r = -1;
 
-	if(s && write_tmp(name, s))
+	stem(st, en);
+	if(s && write_tmp(st, s))
 		return -1;
 	fs_lock();
-	had = f_stat(mkpath(p, name, ".BUP"), &fi)==FR_OK;
+	if(!s)
+		unlink_ext(st, ".tmp");              /* a partial one must not look complete to recover() */
+	had = f_stat(mkpath(p, st, ".BUP"), &fi)==FR_OK;
 	if(f_open(&fp, mkpath(p, "FLUSH", ".JNL"), FA_WRITE|FA_CREATE_ALWAYS)==FR_OK){
-		f_write(&fp, name, strlen(name), &w);
+		f_write(&fp, st, strlen(st), &w);
 		f_write(&fp, "\n", 1, &w);
 		f_close(&fp);
 	}
 	if(had){
-		unlink_ext(name, ".bak");
-		if(rename_ext(name, ".BUP", ".bak"))
+		unlink_ext(st, ".bak");
+		if(rename_ext(st, ".BUP", ".bak"))
 			goto out;
 	}
-	if(s && rename_ext(name, ".tmp", ".BUP")){
+	if(s && rename_ext(st, ".tmp", ".BUP")){
 		if(had)
-			rename_ext(name, ".bak", ".BUP");
+			rename_ext(st, ".bak", ".BUP");
 		goto out;
 	}
 	r = 0;
 out:
 	f_unlink(mkpath(p, "FLUSH", ".JNL"));
 	if(r && s)
-		unlink_ext(name, ".tmp");
+		unlink_ext(st, ".tmp");
 	fs_unlock();
 	return r;
 }
@@ -281,9 +290,9 @@ static void recover(void)
 	UINT r = 0;
 
 	if(f_open(&fp, mkpath(p, "FLUSH", ".JNL"), FA_READ)==FR_OK){
-		f_read(&fp, nm, 14, &r);
+		f_read(&fp, nm, 15, &r);
 		f_close(&fp);
-		if(r>1 && r<13 && nm[r-1]=='\n'){
+		if(r>1 && r<=14 && nm[r-1]=='\n'){
 			nm[r-1] = 0;
 			if(f_stat(mkpath(p, nm, ".tmp"), &fi)==FR_OK){
 				if(f_stat(mkpath(p, nm, ".BUP"), &fi)==FR_OK){
@@ -316,15 +325,36 @@ static int same_name(const char *a, const char *b)
 	return *a == *b;
 }
 
+/* The suffix of save name's file fn: 0 none, '1'-'9', or -1 if fn is not its file. */
+static int fn_sfx(const char *fn, const char *name)
+{
+	char w[20];
+	ENT t;
+	int i;
+
+	memcpy(t.name, name, 12);
+	for(i=0; i<10; i++){
+		t.sfx = i? '0'+i : 0;
+		if(same_name(fn, strcat(stem(w, &t), ".BUP")))
+			return t.sfx;
+	}
+	return -1;
+}
+
 /* Reads file fn of the folder into the card (the lock is held). 0: loaded
  * or left alone, -1: an I/O error, so the folder cannot be trusted. */
 static int load_file(const char *fn)
 {
-	char p[48], want[24];
+	char p[48];
 	UINT r;
 	u32 dsize, n, b, first, k, i, j, nfree = 0, off;
+	int sfx = -1;
 	SAVE s;
 
+	if(strlen(fn) > 17){                   /* NAME~1.BUP at most: not ours, and too long for p */
+		printk("backup: %s left alone\n", fn);
+		return 0;
+	}
 	if(f_open(&fp, strcat(strcat(strcpy(p, dir), "/"), fn), FA_READ))
 		return -1;
 	if(f_read(&fp, hd, 64, &r)!=FR_OK || r!=64){
@@ -339,8 +369,8 @@ static int load_file(const char *fn)
 	for(b=2; b<BK_NBLK; b++)
 		nfree += !tst(b);
 	n = blocks_for(dsize);
-	if(memcmp(hd, "Vmem", 4) || f_size(&fp)!=64+dsize || !same_name(fn, fname(want, (char *)hd+0x10, ".BUP"))
-	   || nent==BK_MAXS || !n || n>nfree){
+	if(memcmp(hd, "Vmem", 4) || f_size(&fp)!=64+dsize || (sfx = fn_sfx(fn, (char *)hd+0x10))<0
+	   || ent_find(hd+0x10)>=0 || nent==BK_MAXS || !n || n>nfree){
 		f_close(&fp);
 		printk("backup: %s left alone\n", fn);
 		return 0;
@@ -350,6 +380,7 @@ static int load_file(const char *fn)
 	k = first*BK_BLK;
 	CARD(k) = 0x80;
 	memcpy(ent[nent].name, hd+0x10, 12);
+	ent[nent].sfx = sfx;
 	for(i=0; i<5; i++)
 		for(j=0; j<fld[i][2]; j++)
 			CARD(k + fld[i][0] + j) = hd[fld[i][1]+j];
@@ -440,6 +471,28 @@ int bk_mount(const char *id)
 	return 0;
 }
 
+/* Gives the new save n a file stem no other save has and no file in the folder
+ * (one we left alone, say) is using. 0: done, -1: all ten are taken. */
+static int pick_sfx(ENT *n)
+{
+	char a[20], b[48];
+	int i, k;
+
+	for(i=0; i<10; i++){
+		n->sfx = i? '0'+i : 0;
+		strcat(stem(a, n), ".BUP");
+		for(k=0; k<nent; k++)
+			if(same_name(a, strcat(stem(b, &ent[k]), ".BUP")))
+				break;
+		if(k==nent && LK(f_stat(strcat(strcat(strcpy(b, dir), "/"), a), &fno))!=FR_OK){
+			if(i)
+				printk("backup: name taken, %s goes to %s\n", n->name, a);
+			return 0;
+		}
+	}
+	return -1;
+}
+
 /* Writes what changed on the card to the folder. */
 static void flush_locked(void)
 {
@@ -483,19 +536,24 @@ static void flush_locked(void)
 		if(e<0){
 			if(nent==BK_MAXS)
 				continue;
-			e = nent++;
+			e = nent;
 			memcpy(ent[e].name, hd+0x10, 12);
+			if(pick_sfx(&ent[e])){
+				printk("backup: %s NOT written (no free file name)\n", ent[e].name);
+				continue;
+			}
+			nent++;
 			ent[e].seen = 1;
 			ent[e].crc = ~crc;               /* until it is written */
 		}
-		if(put_file(ent[e].name, &s)==0){
+		if(put_file(&ent[e], &s)==0){
 			ent[e].crc = crc;
 			printk("backup: wrote %s\n", ent[e].name);
 		}else
 			printk("backup: %s NOT written\n", ent[e].name);
 	}
 	for(i=0; i<nent; i++){
-		if(ent[i].seen || put_file(ent[i].name, NULL))
+		if(ent[i].seen || put_file(&ent[i], NULL))
 			continue;
 		printk("backup: %s removed (.bak kept)\n", ent[i].name);
 		ent[i--] = ent[--nent];
