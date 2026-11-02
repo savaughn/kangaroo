@@ -44,6 +44,14 @@ about 80 entries). This firmware does neither:
 5. Once the BIOS reads past the IP area, the MCU puts the header back, so
    Reset returns to the menu.
 
+**Translation pack check.** After `MC_MOUNT` the menu sends `MC_PACK` before it
+blanks the screen, so the pack check (seconds for a large pack) runs under a
+"Checking translation pack ..." line instead of a black screen. `MC_MOUNT`'s
+reply has `MOUNT_PACK` (0x0800) when a pack file exists, and only then does the
+menu show the line. `MC_PACK` is sent for every game, so the region arm still
+runs. `MC_BOOT` loads the pack itself if `MC_PACK` did not run since the mount
+(an older menu). Not run on hardware.
+
 **Booting through the cartridge (opt-in, `cart_boot = 1`).** The steps above
 leave the Saturn's own CD drive powered and ticking for the whole game: the
 BIOS's init after SYSRES turns it on again, and nothing turns it off. With

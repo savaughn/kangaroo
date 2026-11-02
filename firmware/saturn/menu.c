@@ -21,6 +21,7 @@
 #define MC_FPGA_UPDATE 0x0109
 #define MC_LEDS 0x010a
 #define MC_DIAG 0x010b
+#define MC_PACK 0x010c
 #define HELLO_LEDS_OFF 0x0004
 #define BOOT_REAL_DISC 1
 #define BOOT_LOADER 2
@@ -29,6 +30,7 @@
 #define HELLO_GAME 2
 #define MOUNT_FAST 0x8000
 #define MOUNT_CARTBOOT 0x4000
+#define MOUNT_PACK 0x0800
 
 #define LIST_ADDR  0x22080000
 #define MSG_ADDR   0x220a0000
@@ -523,6 +525,12 @@ static void boot_index(int idx, int fast)
 		menu_status(&menu, "Can't open this image");
 		return;
 	}
+	/* The pack check takes seconds for a big pack: do it here, while the menu
+	 * can still say so. Without a pack (or on an old MCU, which answers -1)
+	 * it only arms the region patch. */
+	if(cart & MOUNT_PACK)
+		menu_status(&menu, "Checking translation pack ...");
+	ss_call(MC_PACK, 0);
 	if(cart & MOUNT_CARTBOOT){
 		/* Through the cartridge: the BIOS runs ssfirm again, and _main boots
 		 * the game (game_boot). The BIOS sees the same RAM cartridge as at

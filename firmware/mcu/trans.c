@@ -291,16 +291,9 @@ done:
 	return ok;
 }
 
-int trans_load(const char *image_path)
+/* The SD-card fallback name: product ID and exact IP version. */
+static int sd_pack_path(char *path)
 {
-	char path[PATH_LEN];
-	int n=strlen(image_path);
-	if(n>4 && n+1<PATH_LEN){
-		strcpy(path, image_path);
-		strcpy(path+n-4, ".eng");
-		if(trans_load_file(path)==0) return 0;
-	}
-	/* SD-card fallback: product ID and exact IP version. */
 	if(!disc.id[0]) return -1;
 	if(disc_read(150, sector)) return -1;
 	u8 *ip=sector+(sector[15]==2?24:16);
@@ -313,7 +306,42 @@ int trans_load(const char *image_path)
 	for(int i=0; i<6 && p<PATH_LEN-5; i++)
 		if(ip[0x2a+i]!=' ') path[p++]=ip[0x2a+i];
 	strcpy(path+p, ".eng");
+	return 0;
+}
+
+static int image_pack_path(const char *image_path, char *path)
+{
+	int n=strlen(image_path);
+	if(n<=4 || n+1>=PATH_LEN) return -1;
+	strcpy(path, image_path);
+	strcpy(path+n-4, ".eng");
+	return 0;
+}
+
+int trans_load(const char *image_path)
+{
+	char path[PATH_LEN];
+	if(!image_pack_path(image_path, path) && trans_load_file(path)==0) return 0;
+	if(sd_pack_path(path)) return -1;
 	return trans_load_file(path);
+}
+
+/* Whether trans_load would find a pack file at either name (not whether it
+   is valid). Opens nothing, so a game without a pack costs two f_stat calls. */
+int trans_pack_exists(const char *image_path)
+{
+	char path[PATH_LEN];
+	FILINFO fno;
+	int r=0;
+	fs_lock();
+	if(!image_pack_path(image_path, path) && f_stat(path, &fno)==FR_OK) r=1;
+	fs_unlock();
+	if(r) return 1;
+	if(sd_pack_path(path)) return 0;
+	fs_lock();
+	r=f_stat(path, &fno)==FR_OK;
+	fs_unlock();
+	return r;
 }
 
 void trans_patch_sector(u32 fad, u8 *raw)

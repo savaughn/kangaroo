@@ -63,6 +63,7 @@
 #define MC_LIST       0x0103
 #define MC_MOUNT      0x0104
 #define MC_BOOT       0x0105
+#define MC_PACK       0x010c   /* load the mounted game's translation pack and arm the region patch now, with the menu still on screen; reply 0 */
 
 #define BOOT_REAL_DISC 0x0001
 #define BOOT_LOADER    0x0002   /* the menu boots the disc itself: no reset */
@@ -71,6 +72,7 @@
 #define HELLO_GAME     0x0002   /* MC_HELLO reply: a game is pending (reported once); bits 12-13 are its cart mode */
 #define MOUNT_FAST     0x8000   /* MC_MOUNT: force fast timing */
 #define MOUNT_CARTBOOT 0x4000   /* MC_MOUNT reply: this game may boot through the cartridge */
+#define MOUNT_PACK     0x0800   /* MC_MOUNT reply: a pack file exists for this game (the check runs in MC_PACK) */
 
 #define LIST_MAX      512
 #define LIST_NAME     128    /* bytes per entry in LIST_ADDR, NUL terminated */
@@ -167,6 +169,7 @@ void disc_region_arm(void);             /* after trans_load: region-free IP */
 void trans_reset(void);
 int  trans_load(const char *image_path);
 int  trans_load_file(const char *pack_path);
+int  trans_pack_exists(const char *image_path);
 int  trans_replaced(void);
 void trans_patch_sector(u32 fad, u8 *raw);
 void trans_cue_play(u32 fad);

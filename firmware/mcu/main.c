@@ -558,6 +558,10 @@ static int scan_games(void)
 #define CART_1M    0x2000
 #define CART_4M    0x3000
 
+/* MC_PACK ran since the last mount: boot() must not load the pack again. */
+static int pack_done;
+static u32 pack_us;
+
 static int mount_game(int arg)
 {
 	char val[PATH_LEN];
@@ -568,6 +572,8 @@ static int mount_game(int arg)
 
 	drive_stop_all();
 	trans_reset();
+	pack_done = 0;
+	pack_us = 0;
 	if(disc_open(game_path(idx))<0)
 		return -1;
 	strcpy(image_path, game_path(idx));
@@ -603,7 +609,8 @@ static int mount_game(int arg)
 	recent_add(idx);
 	/* A ROM cartridge replaces ssfirm at CS0, so it can't boot this way. */
 	game_cart = cart;
-	return cart | ((cart_boot && cart!=CART_ROM)? MOUNT_CARTBOOT : 0);
+	return cart | ((cart_boot && cart!=CART_ROM)? MOUNT_CARTBOOT : 0) |
+		((cart!=CART_ROM && trans_pack_exists(image_path))? MOUNT_PACK : 0);
 }
 
 static int load_rom(void)
@@ -628,12 +635,29 @@ static int load_rom(void)
 static u16 trace[TRACE_MAX];
 static int ntrace;
 
+/* MC_PACK: the pack check and the region arm, run by the menu before it blanks
+   the screen. Loading is all-or-nothing; an absent or invalid pack is inert.
+   Not for a ROM cartridge game, which replaces the menu instead. */
+static int pack_run(void)
+{
+	if(rom_path[0] || !image_path[0])
+		return 0;
+	pack_us = now_us();
+	trans_load(image_path);
+	pack_us = now_us()-pack_us;
+	disc_region_arm();
+	pack_done = 1;
+	printk("menu: pack check %u ms, %d sectors replaced\n", pack_us/1000, trans_replaced());
+	return 0;
+}
+
 static int boot(int flags)
 {
-	u32 pack_us = 0;
 	if(flags&BOOT_REAL_DISC){
 		drive_stop_all();
 		trans_reset();
+		pack_done = 0;
+		pack_us = 0;
 		disc_close();
 		/* With BOOT_LOADER the Saturn isn't reset, so the header stays. */
 		if(!(flags&BOOT_LOADER))
@@ -646,20 +670,14 @@ static int boot(int flags)
 	}else if(flags&BOOT_CART){
 		/* The header stays: the BIOS runs ssfirm, which asks for the game with
 		 * MC_HELLO and boots it itself. Nothing else is touched until then. */
-		pack_us = now_us();
-		trans_load(image_path);
-		pack_us = now_us()-pack_us;
-		disc_region_arm();
+		if(!pack_done) pack_run();
 		hdr_hidden = 0;
 		hdr_wait_fad = 0;
 		game_pending = 1;
 		game_deadline = now_us() + 30000000;
 	}else{
-		/* Loading is all-or-nothing; an absent or invalid pack is inert. */
-		pack_us = now_us();
-		trans_load(image_path);
-		pack_us = now_us()-pack_us;
-		disc_region_arm();
+		/* An old menu never sends MC_PACK: load it here, as before. */
+		if(!pack_done) pack_run();
 		header_hide(30000);
 		hdr_wait_fad = 1;
 	}
@@ -671,6 +689,8 @@ static int boot(int flags)
 	for(int i=0; i<ntrace; i+=3)
 		cdb_event(0x21, trace[i], i+1<ntrace? trace[i+1] : 0, i+2<ntrace? trace[i+2] : 0);
 	ntrace = 0;
+	pack_done = 0;
+	pack_us = 0;
 	cdb_power_on();
 	printk("menu: boot %s\n", (flags&BOOT_REAL_DISC)? "real disc" : "image");
 	return 0;
@@ -768,6 +788,8 @@ static void svc_thread(void *arg)
 			header_restore();
 			drive_stop_all();
 			trans_reset();
+			pack_done = 0;
+			pack_us = 0;
 			disc_close();
 			cdb_init();
 			drive_disc_changed();
@@ -795,6 +817,9 @@ static void svc_thread(void *arg)
 			break;
 		case MC_BOOT:
 			r = boot(a);
+			break;
+		case MC_PACK:
+			r = pack_run();
 			break;
 		case MC_AREA:
 			console_area = a&0x0f;

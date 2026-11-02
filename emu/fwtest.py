@@ -18,6 +18,8 @@ STATUS = {0: "BUSY", 1: "PAUSE", 2: "STANDBY", 3: "PLAY", 4: "SEEK", 5: "SCAN",
           6: "OPEN", 7: "NODISC", 0xFF: "REJECT"}
 MC_HELLO, MC_LIST, MC_MOUNT, MC_BOOT = 0x0102, 0x0103, 0x0104, 0x0105
 MC_DIAG = 0x010B
+MC_PACK = 0x010C
+MOUNT_PACK = 0x0800
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 layout = dict(l.split() for l in open(os.path.join(HERE, "cards/fw/layout.txt")))
@@ -126,13 +128,23 @@ ok, n = ss(MC_LIST)
 names = [sdram(0x80010 + i * 128, 128).split(b"\0")[0].decode() for i in range(max(n, 0))]
 check(ok and names == ["Alpha", "Test Game"], "list sorted: %s" % names)
 ok, v = ss(MC_MOUNT, 0)
-check(ok and v == 0x2000, "Alpha mounts with cart=1m from saroocfg.txt (%#x)" % v)
+check(ok and v == 0x2000, "Alpha mounts with cart=1m from saroocfg.txt, no MOUNT_PACK without a pack file (%#x)" % v)
 ok, v = ss(MC_MOUNT, 1)
-check(ok and v == 0x3000, "Test Game mounts with the default 4 MB cart (%#x)" % v)
+check(ok and v == 0x3000 | MOUNT_PACK, "Test Game mounts with the default 4 MB cart and MOUNT_PACK for its .eng (%#x)" % v)
 check(f.hirq & DCHG, "disc change raised")
 
+
+def pack_checks():
+    run_for(50)                            # let the console drain
+    return m.console.count(b"menu: pack check")
+
+
+n0 = pack_checks()
+ok, v = ss(MC_PACK)
+check(ok and v == 0 and pack_checks() == n0 + 1, "MC_PACK runs the pack check once (%d)" % (pack_checks() - n0))
 ok, v = ss(MC_BOOT, 0)
 check(ok and v == 0, "boot handover")
+check(pack_checks() == n0 + 1, "MC_BOOT after MC_PACK does not load the pack again (%d)" % (pack_checks() - n0))
 check(sdram(0, 16) == bytes(16), "cartridge header hidden for the BIOS")
 check(f.resp == [ord('C'), 0x4442, 0x4c4f, 0x434b], "power-on CDBLOCK signature")
 f.saturn_clear_hirq(0xFFFF)
@@ -425,6 +437,23 @@ head = img.find(b"entries. n  time_s")
 at = img.find(b"# drive diagnostics (menu, test)")
 check(head >= 0 and at > head and b"track  1: ctl/adr 41 (data) FAD 150" in img[at:at + 400],
       "boot log keeps its entries and the diagnostics follow them on the card")
+print("pack check fallback")
+ok, v = ss(MC_MOUNT, 1)
+n0 = pack_checks()
+ok, v = ss(MC_BOOT, 0)
+check(ok and v == 0 and pack_checks() == n0 + 1, "MC_BOOT without MC_PACK (old menu) loads the pack itself, once (%d)" % (pack_checks() - n0))
+ok, v = ss(MC_MOUNT, 1)
+n0 = pack_checks()
+ok, v = ss(MC_PACK)
+ok2, v2 = ss(MC_BOOT, BOOT_CART := 4)
+check(ok and ok2 and pack_checks() == n0 + 1, "MC_PACK then MC_BOOT(BOOT_CART) loads once (%d)" % (pack_checks() - n0))
+ok, v = ss(MC_HELLO)
+check(ok and v == (0x0100 | 2 | 0x3000), "MC_HELLO after the cart boot reports the game pending (%#x)" % v)
+n0 = pack_checks()
+ok, v = ss(MC_MOUNT, 1)
+ok, v = ss(MC_BOOT, 0)
+check(pack_checks() == n0 + 1, "a new mount clears the MC_PACK flag: the next boot without MC_PACK loads again (%d)" % (pack_checks() - n0))
+
 ok, v = ss(0x01FF)
 check(ok and v == -1, "an unknown command still answers -1 (what an old MCU does for MC_DIAG)")
 

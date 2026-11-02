@@ -70,6 +70,11 @@ def main():
                 'FILE "audio.bin" BINARY\n'
                 '  TRACK 02 AUDIO\n    INDEX 00 00:00:00\n    INDEX 01 00:02:00\n')
 
+    # A file at the cue's name with .eng: MC_MOUNT sets MOUNT_PACK for it. It isn't a
+    # valid pack, so trans_load ignores it; only the lookup and call counts are tested.
+    with open(os.path.join(game, "test.eng"), "wb") as f:
+        f.write(b"not a pack")
+
     make_iso(os.path.join(ROOT, "SAROO", "ISO", "Alpha.iso"), "T-11111", {"A.TXT": b"alpha"})
 
     shutil.copy(sys.argv[1], os.path.join(ROOT, "SAROO", "ssfirm.bin"))
