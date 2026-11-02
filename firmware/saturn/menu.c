@@ -781,7 +781,11 @@ int _main(void)
 	ss_call(MC_AREA, console_area);
 	trace(6, hello);
 	trace(7, console_area);
-	if(hello & HELLO_COLD)
+	/* Holding L and R at start-up boots the last game played, and skips the
+	 * disc check below. */
+	int pad = pad_read();
+	int quick = BUTTON_DOWN(pad, PAD_LT) && BUTTON_DOWN(pad, PAD_RT);
+	if((hello & HELLO_COLD) && !quick)
 		autoboot();
 
 	/* From here on the FPGA answers the CD-block registers. */
@@ -803,6 +807,18 @@ int _main(void)
 	menu.version = version;
 	page = 0;
 	fill_page();
+
+	if(quick){
+		/* The Recent view's first entry is the last game played. */
+		view = 2;
+		build_view();
+		int last = view_count>0? view_indices[0] : -1;
+		view = 0;
+		build_view();
+		fill_page();
+		if(last>=0)
+			boot_index(last, 0);
+	}
 
 	while(1)
 		menu_run(&menu);
