@@ -259,6 +259,34 @@ Reset rewrites that log). A game that crashes after FAD 166 is not detected;
 hold a button at power-on. The card is read and written only when the setting
 is on.
 
+**Manage saves.** The Start page's **Manage saves** row gets console-memory
+saves (the ones a game wrote to the Saturn's internal memory, with no
+`backup = cart`) onto the SD card and back, for any game, including those in
+`1m`, `4m` or `rom:` cart mode that [SD_SAVES.md](SD_SAVES.md) could not reach.
+The menu shows what to do, then `MC_MANAGER` (0x0112) makes the MCU build the
+card, exactly as for a game, from the fixed folder `/SAROO/BACKUP/CONSOLE/`
+with no game mounted, and the menu resets the console with no disc, cart mode
+`00` plus `SS_CTRL` bit 14. The BIOS then stops at its CD player screen, from
+which you open the Memory Manager (Up, A, as on a console), copy saves between
+System Memory and Cartridge Memory, and press Reset to return to the menu. The
+Reset flushes the card and turns it off, as after a game. The load, the 0.3 s
+flush, the journal and the left-alone rules are the game's; the files keep the
+BIOS names (`NAME.BUP`), and a save you remove or format away is kept as
+`NAME.bak`. A game's folder is unaffected, and so is Recent, autostart (no marker,
+no HELLO_AUTO), the boot log rules and translation packs: nothing of this is a
+game boot. **Wait a moment after a copy before switching off**: a power-off
+within about 0.3 s loses an unflushed save, as for a game.
+
+The drive: the console's own CD block is not consulted, because the FPGA
+answers the CD-block registers for the whole session (the same as for a game),
+and the MCU's emulated block has no disc. A disc in the tray is therefore not
+booted and the screen doesn't mention it. Not tested on a console, and not run
+in an emulator through the menu: only the MCU command is tested (`emu/fwtest.py`)
+and the BIOS's behaviour on an audio disc in Mednafen with a card loaded from
+this folder's saves. Whether the BIOS stops at its CD player when the emulated
+block reports no disc, and whether the SMPC leaves the real drive spinning, have
+not been seen on a console.
+
 The cart LEDs are switched from the menu's Info page. Their state is kept in
 `/SAROO/leds.txt` (`on` or `off`), not in `saroocfg.txt`, so a power cycle
 keeps the choice. A missing file means on.
@@ -275,7 +303,7 @@ boot log shows **page** and **back**.
 | Button | Action |
 |---|---|
 | A | boot with the configured timing |
-| Start | open the Start page (build information, FPGA, MCU app and ssfirm updates, cart LEDs); press Start again, or B, to close it |
+| Start | open the Start page (build information, FPGA, MCU app and ssfirm updates, cart LEDs, drive diagnostics, Manage saves); press Start again, or B, to close it |
 | C | boot with fast loading (no seek or sector timing) |
 | X | add or remove the selected game from Favorites |
 | Z | choose a translation pack for the selected game (below) |
@@ -292,8 +320,8 @@ icons from ElvGames' *Controller Buttons 16x16 Pixelart* pack. Its missing C
 button and Saturn L/R labels were drawn to match the supplied sprites.
 Credit: ElvGames.
 
-The Start page shows the menu, FPGA and MCU versions and whether an FPGA file
-is staged in `/SAROO/update`. **Update FPGA now** asks for a second A press,
+The Start page shows the menu, FPGA and MCU versions. **Update FPGA** (its row
+says whether a file is staged in `/SAROO/update`) asks for a second A press,
 then shows a "Don't turn off the console" modal while the MCU flashes the
 bitstream. On success it asks for a power cycle; on failure it says no update
 was written. **Update MCU app** and **Update ssfirm** do the same for
@@ -312,6 +340,12 @@ append the full text (timings, each track's control/ADR and FAD) to
 card, and leaves the drive off as **Boot the CD in the drive** does. The next
 boot's log, written when the menu starts after a game, replaces the file. It is
 untested on hardware.
+
+**Manage saves** (A, then A again on its screen; B cancels) opens the BIOS's
+own Memory Manager over the SD-backed backup card for any game's saves, with no
+patch and nothing resident: see "Manage saves" under "Saves on the SD card". It
+needs the new bitstream and MCU app. On the stock bitstream the row says "needs
+the new FPGA" and does nothing; on an old MCU, "needs newer firmware".
 
 After the games, All lists **Boot the CD in the drive** (the FPGA hands the
 bus back to the real CD block, then the console resets), then **Run last game:
@@ -384,6 +418,9 @@ not been on hardware yet.
   `backup = cart`. The emulated backup cart ([fpga/SAVES.md](fpga/SAVES.md)) is
   the main route: the FPGA window is simulated and the MCU side passes the
   emulator test, but none of it has run on a console, and it needs the new
-  bitstream. Games in `1m`, `4m` or `rom:` cart mode keep the console's memory:
-  the BIOS hook route that was meant for them can't be installed on a real
-  boot ([SD_SAVES.md](SD_SAVES.md)).
+  bitstream. Games in `1m`, `4m` or `rom:` cart mode keep the console's memory
+  while they run: the BIOS hook route that was meant for them can't be installed
+  on a real boot ([SD_SAVES.md](SD_SAVES.md)). Their saves can be copied to and
+  from the SD card by hand with Manage saves (Start page), also unrun on a console.
+- `mcuapp.bin` is 64,116 of 65,536 bytes: 1,420 are left (see the rip
+  note above).

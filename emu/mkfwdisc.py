@@ -7,7 +7,7 @@ cards/fw/SAROO/ISO/
   Zeta.iso, Zeta.eng   a third game with an adjacent pack
   TRANS/, trans.txt    translation packs and saved choices, for the picker
   mcuapp_saroo.bin, ssfirm_saroo.bin  stand-ins for install.sh's copies of SAROO's files
-cards/fw/SAROO/BACKUP/T-22222/ is empty (the backup cart tests add saves with their own card edits).
+cards/fw/SAROO/BACKUP/T-22222/ and CONSOLE/ (Manage saves) are empty (the backup cart tests add saves with their own card edits).
 cards/fw/SAROO/update/ is left empty: fwtest.py stages firmware files there itself.
 
 The data track is a real ISO9660 image (hdiutil makehybrid) with an IP.BIN
@@ -156,6 +156,7 @@ def main():
                 "[T-22222]\nbackup = cart\n\n[T-99999]\n;backup = off\n")
     # An empty save folder for Zeta (T-22222): the backup cart's load of a folder with nothing in it.
     os.makedirs(os.path.join(ROOT, "SAROO", "BACKUP", "T-22222"))
+    os.makedirs(os.path.join(ROOT, "SAROO", "BACKUP", "CONSOLE"))
 
     info = {"data_sectors": nsec, "audio_index0": audio_fad0, "audio_index1": audio_fad0 + 150,
             "audio_end": audio_fad0 + 150 + na}

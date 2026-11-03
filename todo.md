@@ -211,7 +211,7 @@ has run in any emulator.
 | 0 | Done |
 | 1-6 | Committed (`af1a2e4`, `9274214`, `80f17b6`, `a95f87e`, `55e43ce`, `864eacb`). Needs hardware |
 | 7, 11 | Skipped by request. Not started, except the rip's measuring step (item 2) |
-| 8 | Investigated, not buildable as designed (`d8c1e3d`). The redirect works in Mednafen, but the BIOS restarts when it boots a disc and rewrites the vector, and none of our code runs after that. **Your decision**: patch the game's IP, a slave-CPU agent, or leave these games on console memory (recommended). See `firmware/SD_SAVES.md` |
+| 8 | Investigated, not buildable as designed (`d8c1e3d`). The redirect works in Mednafen, but the BIOS restarts when it boots a disc and rewrites the vector, and none of our code runs after that. **Your decision**: patch the game's IP, a slave-CPU agent, or leave these games on console memory (recommended). See `firmware/SD_SAVES.md`. For manual copies of console-memory saves, **Manage saves** on the Start page replaces it: the BIOS Memory Manager over the SD-backed card in `/SAROO/BACKUP/CONSOLE/`, no patch, no resident code. Written and tested in `fwtest` and Mednafen's BIOS (copy both ways); the menu screen and a console have not run it. The hook stays not built |
 | 9 step 1 | Done (`85d06ab`): `firmware/fpga/SAVES.md`, "Verified contract" |
 | 9 step 2 | Committed (`4190182`, fix `8e4e34d`). `tb_bk` seeds 1-20 pass. Quartus setup +0.131 ns at slow 85C, a thin margin. Bitstream: `firmware/fpga/out/rtl/SSMaster.rbf`, not installed |
 | 9 step 3 | Committed (`ccc6e11`, review fixes `3f3887f`). `backup = cart`, default off. `fwtest` passes, including power cuts at every sector write. Raw card export skipped; `.BUP` not checked with a PC tool; saves written since the last flush are lost on power-off |
@@ -311,6 +311,16 @@ failure may mean the wrong write strobe (see the unknowns above).
 - [ ] A save spanning several blocks round-trips.
 - [ ] A `.BUP` from the SD reads correctly in a PC tool.
 - [ ] Pull power mid-flush: the last good save is intact.
+
+**Item 8, Manage saves (Start page).** Needs the new bitstream, MCU app and
+ssfirm. See `firmware/fpga/TESTPLAN.md`, section 6.
+- [ ] The row opens the BIOS Memory Manager (BIOS stops at the CD player, then
+  Up, A); Cartridge Memory shows.
+- [ ] Copy internal to cartridge: `/SAROO/BACKUP/CONSOLE/NAME.BUP` appears.
+- [ ] Copy cartridge to internal restores a save a game can load.
+- [ ] Reset returns to the menu; Recent, autostart and the last game are unchanged.
+- [ ] Old bitstream: the row says "needs the new FPGA". Old MCU: "needs newer firmware".
+- [ ] With a disc in the tray (game, audio CD): it is ignored, the CD player screen shows.
 
 **Item 10, games from `firmware/PATCH_MATRIX.md`.** About 93 of its 102 discs
 are "not tested"; a line count finds 92, so the total is not fully reconciled.

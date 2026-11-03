@@ -197,6 +197,25 @@ A game that saves:
 - A `.BUP` copied from the SD card to a PC save tool reads and matches the
   Memory Manager's name, comment and size.
 
+Manage saves (Start page; needs the new bitstream, MCU app and ssfirm; the
+menu screen has not run in any emulator):
+
+- Start page, **Manage saves**, A: the screen lists what to do; B cancels and
+  nothing changes. A: the console resets and the BIOS stops at its CD player
+  screen, with no disc running. Up, A opens the Memory Manager.
+- Cartridge Memory is listed and formatted. With a `.BUP` in
+  `/SAROO/BACKUP/CONSOLE/` it shows that save.
+- Copy an internal save to the cartridge, wait 1 s: UART "backup: wrote NAME",
+  `/SAROO/BACKUP/CONSOLE/NAME.BUP` is on the SD card.
+- Copy a save from the cartridge to System Memory: it is restored, and a game
+  that uses it finds it.
+- Press Reset: the menu comes back; the log shows the flush and Recent, the
+  autostart marker and the last game are unchanged.
+- Stock bitstream: the row says "needs the new FPGA" and does nothing. Old MCU
+  app with the new menu: "needs newer firmware".
+- With a disc in the tray (a Saturn game, and an audio CD): the console is
+  expected to ignore it and stay at the CD player screen. Note what it does.
+
 Power loss during a flush (the part the emulator can only model by sector):
 
 - Pull the card or the power with the UART showing "backup: wrote" in progress

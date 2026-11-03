@@ -108,6 +108,7 @@
 #define TPK_PACKS      0x140   /* TP_MAX entries of 64 bytes: kind (1 next to the image, 2 /SAROO/TRANS), name, NUL */
 #define MC_FW_CHECK   0x010f   /* validate the staged mcuapp.bin and ssfirm.bin and fill their INFO_FW_* fields; reply 0, -1 unknown command (old MCU) */
 #define MC_FW_UPDATE  0x0111   /* arg: 1 mcuapp, 2 ssfirm. Replace /SAROO/<name>.bin with its staged file (firmware/FIRMWARE_UPDATE.md); reply 0, or -FW_ERR_*, -1 unknown command */
+#define MC_MANAGER    0x0112   /* arg 0: is the card available (reply 0, -2 old bitstream). Arg 1: mount /SAROO/BACKUP/CONSOLE with no game; reply MOUNT_BACKUP, -2 old bitstream, -3 failed. The menu then hands over with no disc (mode 00 + bit 14); -1 unknown command (old MCU) */
 #define FW_APP        1
 #define FW_SS         2
 #define FW_OK         0

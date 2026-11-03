@@ -22,6 +22,7 @@ MC_PACK = 0x010C
 MOUNT_PACK = 0x0800
 MC_TPICK_LIST, MC_TPICK_SET = 0x010D, 0x010E
 MC_FW_CHECK, MC_FW_UPDATE = 0x010F, 0x0111
+MC_MANAGER = 0x0112
 HELLO_AUTO, BOOT_CART_F, BOOT_AUTO = 0x0008, 0x0004, 0x0008
 SD_IMAGE = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "fw.img")
 
@@ -1546,6 +1547,96 @@ def stale_ok(img, got):
 
 sweep("removed save with a stale partial .tmp", sd_stale, model_card([FIX[0]]), [{"SONIC001": d_sonic}, old_set], stale_ok)
 
+
+# -- Manage saves (MC_MANAGER): the card from /SAROO/BACKUP/CONSOLE with no game --
+print("manage saves")
+CON = "SAROO/BACKUP/CONSOLE"
+con_files = {"%s/%s.BUP" % (CON, n): K.bup(n, c, lang, date, d) for n, c, lang, date, d in FIX[:2]}
+sd_plain = bytes(fw_card(con_files))
+sd_con = sd_plain.replace(b";autostart = last", b" autostart = last", 1)
+check(sd_con != sd_plain, "(setup) the card has autostart = last switched on")
+
+
+def sar_files():
+    """The files directly in /SAROO (collections file, autostart marker ...), without the boot log."""
+    return {k: v for k, v in ls("SAROO").items() if not k.upper().startswith("FW_BOO")}
+
+
+power_on(sd_con)
+ok, v = ss(MC_HELLO)
+check(ok and v == 0x101 | HELLO_AUTO, "(setup) the cold hello arms autostart (%#x)" % v)
+f.bk_present = True
+ss(MC_LIST)
+ok, v = ss(MC_MOUNT, 2)                          # a game with a pack, mounted and booted once, then the menu again
+ss(MC_PACK)
+ok, v = ss(MC_BOOT, 0)
+run_for(50)
+ss(MC_HELLO)
+sar0 = sar_files()
+packs0, mounts0 = console_count(b"menu: pack check"), console_count(b"menu: mounted")
+card0, w0 = card_img(), f.bk_writes              # Zeta's card, still in SDRAM
+ok, v = ss(MC_MANAGER, 0)
+check(ok and v == 0 and card_img() == card0 and f.bk_writes == w0, "probe: 0 with the bitstream, nothing mounted or written (%d)" % v)
+ok, v = ss(MC_MANAGER, 1)
+run_for(50)
+check(ok and v == 0x0400, "mount: mode 00 + MOUNT_BACKUP, no pack or cart-boot bits (%#x)" % v)
+check(card_img() == model_card(FIX[:2]) and b"BACKUP/CONSOLE: 2 saves" in m.console,
+      "the card is bkmodel's image of the two saves in /SAROO/BACKUP/CONSOLE")
+check(not f.bk_dirty, "mount leaves the written flag clear")
+ok, v = ss(MC_BOOT, 0)                           # the menu's boot stub: no flags, no game
+run_for(50)
+check(ok and v == 0 and b"menu: boot image" in m.console, "the handover is an image boot with no flags (%d)" % v)
+check(console_count(b"menu: pack check") == packs0 and console_count(b"menu: mounted") == mounts0,
+      "the handover runs no pack check and mounts no game")
+t0 = ms()
+while status()[0] == 0 and ms() - t0 < 1000:
+    run_for(10)
+st = status()[0]
+check(st == 7, "the emulated CD block reports NODISC (%s)" % STATUS.get(st, st))
+
+# Load and flush in that folder: a change is written after the quiet time, the old file kept as .bak.
+d_ring3 = d_ring[:100] + pattern(30, 11) + d_ring[130:]
+saturn_set_card(model_card([FIX[0], ("RING0002", "ring", 2, 0x11223345, d_ring3)]))
+check(run_until(lambda: b"backup: wrote RING0002" in m.console, 2000), "flushed after the quiet time")
+run_for(50)
+check(bup_file("RING0002", "BUP", CON) == K.bup("RING0002", "ring", 2, 0x11223345, d_ring3) and
+      bup_file("RING0002", "bak", CON) == K.bup("RING0002", "ring", 2, 0x11223345, d_ring) and
+      bup_file("RING0002", "tmp", CON) is None and bup_file("FLUSH", "JNL", CON) is None,
+      "RING0002.BUP in CONSOLE is the new save, the old one is .bak, no .tmp or journal")
+check(bup_file("SONIC001", "BUP", CON) == con_files[CON + "/SONIC001.BUP"] and bup_file("SONIC001", "bak", CON) is None,
+      "the unchanged save is not touched")
+# A save the Manager copies in is written under its BIOS name; one it removes is kept as .bak.
+d_cp = pattern(900, 13)
+cp = bytearray(card_img())
+K.put_save(cp, 512, "COPIED_GAME", "from ram", 1, 0x33445566, d_cp)
+cp[2 * 512:2 * 512 + 4] = bytes(4)               # SONIC001 removed on the card
+saturn_set_card(bytes(cp))
+ok, v = ss(MC_HELLO)                             # the user's Reset: flushes at once, card off
+check(ok and v == 0x100, "Reset: a plain hello, not cold, no HELLO_GAME, no HELLO_AUTO (%#x)" % v)
+check(bup_file("COPIED_GAME", "BUP", CON) == K.bup("COPIED_GAME", "from ram", 1, 0x33445566, d_cp),
+      "a save copied in is written at the Reset under its BIOS name")
+check(bup_file("SONIC001", "BUP", CON) is None and bup_file("SONIC001", "bak", CON) is not None,
+      "a save removed in the Manager is kept as .bak")
+n_wrote = console_count(b"backup: wrote")
+f.saturn_bk_write(0x4000, 0x55)
+run_for(1000)
+check(console_count(b"backup: wrote") == n_wrote, "after the Reset the card is off: later stores aren't flushed")
+check(sar_files() == sar0 and console_count(b"menu: mounted") == mounts0 and b"autostart: marker" not in m.console,
+      "Recent, the autostart marker and the rest of /SAROO are as before the Manager (%s)" % sorted(sar_files()))
+ok, v = ss(MC_HELLO)
+check(ok and v == 0x100, "a second hello is plain too (%#x)" % v)
+
+# Old bitstream: refused, nothing mounted or written. An unknown command answers -1 (what the menu reads as an old MCU).
+power_on(sd_con)
+f.bk_present = False
+ss(MC_HELLO)
+w0 = f.bk_writes
+ok, v = ss(MC_MANAGER, 0)
+ok2, v2 = ss(MC_MANAGER, 1)
+check(ok and ok2 and v == -2 and v2 == -2 and sdram(0x100000, 0x1000) == bytes(0x1000) and f.bk_writes == w0,
+      "old bitstream: probe and mount answer -2, no card, register 0x30 not written (%d, %d)" % (v, v2))
+ok, v = ss(0x0113)
+check(ok and v == -1, "a command the MCU doesn't know answers -1 (%d)" % v)
 
 print("\n%s (%d failures)" % ("PASS" if not fails else "FAIL", len(fails)))
 if fails:

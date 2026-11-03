@@ -26,6 +26,7 @@
 #define MC_PACK 0x010c
 #define MC_TPICK_LIST 0x010d
 #define MC_TPICK_SET 0x010e
+#define MC_MANAGER 0x0112
 #define HELLO_LEDS_OFF 0x0004
 #define BOOT_REAL_DISC 1
 #define BOOT_LOADER 2
@@ -620,11 +621,12 @@ static int handle_log(int ctrl)
 
 /* Start: build information, and the FPGA, MCU app and ssfirm updates from
  * /SAROO/update. */
-#define INFO_FLASH 4   /* the "Update FPGA" row */
-#define INFO_APP   5   /* the "Update MCU app" row; the ssfirm row follows */
-#define INFO_SS    6
-#define INFO_LEDS  7   /* the "Turn the cart LEDs off" row */
-#define INFO_DIAG  8   /* the "Drive diagnostics" row */
+#define INFO_FLASH 3   /* the "Update FPGA" row */
+#define INFO_APP   4   /* the "Update MCU app" row; the ssfirm row follows */
+#define INFO_SS    5
+#define INFO_LEDS  6   /* the "Turn the cart LEDs off" row */
+#define INFO_DIAG  7   /* the "Drive diagnostics" row */
+#define INFO_MGR   8   /* the "Manage saves" row */
 
 static MENU_DESC info;
 static int info_staged, info_confirm;   /* info_confirm: the row waiting for a second A, or 0 */
@@ -632,6 +634,7 @@ static int info_staged, info_confirm;   /* info_confirm: the row waiting for a s
 static int fw_known;
 static u32 fw_size[2];
 static int fw_why[2];
+static u32 info_staged_n;
 static char info_note[96];
 
 static void date_str(u32 bcd, char *out, int size)
@@ -646,8 +649,10 @@ static void info_flash_label(void)
 {
 	if(info_confirm==INFO_FLASH)
 		snprintf(info.items[INFO_FLASH], 96, "Press A again to flash the FPGA");
+	else if(info_note[0])
+		snprintf(info.items[INFO_FLASH], 96, "%s", info_note);
 	else if(info_staged)
-		snprintf(info.items[INFO_FLASH], 96, "Update FPGA from /SAROO/update");
+		snprintf(info.items[INFO_FLASH], 96, "Update FPGA: %u bytes staged", info_staged_n);
 	else
 		snprintf(info.items[INFO_FLASH], 96, "Update FPGA (no file in /SAROO/update)");
 }
@@ -1031,10 +1036,60 @@ static void info_led_label(void)
 	snprintf(info.items[INFO_LEDS], 96, "Cart LED: %s", leds_on? "on" : "off");
 }
 
+/* Waits for A or B, then for both to be let go (as modal_wait). 1 for A. */
+static int ab_wait(void)
+{
+	u32 ctrl;
+	int p;
+	do{
+		ctrl = conio_getc();
+	}while(!BUTTON_DOWN(ctrl, PAD_A) && !BUTTON_DOWN(ctrl, PAD_B));
+	do{
+		p = pad_read();
+	}while(p!=-1 && (p & (PAD_A|PAD_B)));
+	return BUTTON_DOWN(ctrl, PAD_A)? 1 : 0;
+}
+
+/* Manage saves: the BIOS's Memory Manager, with the SD-backed backup card from
+ * /SAROO/BACKUP/CONSOLE and no disc. The handover is the usual one (SYSRES with
+ * the emulated CD block answering, mode 00 plus bit 14); the MCU has no game
+ * mounted, so the BIOS stops at its CD player. Returns only if it can't. */
+static void manage_saves(void)
+{
+	char *old[] = { "Manage saves needs newer firmware", "(update the MCU app)" };
+	char *fpga[] = { "Manage saves needs the new FPGA", "(the backup cartridge is not in it)" };
+	char *fail[] = { "Can't open the backup card" };
+	char *how[] = { "Memory Manager",
+		"Copy saves to or from the cartridge.",
+		"It is kept in /SAROO/BACKUP/CONSOLE.",
+		"Reset returns to this menu.",
+		"Wait a moment after copying before",
+		"you switch off, or a save can be lost.",
+		"A: start   B: cancel" };
+	int r = ss_call(MC_MANAGER, 0);
+
+	if(r==0){
+		menu_modal(how, 7);
+		if(!ab_wait())
+			return;
+		r = ss_call(MC_MANAGER, 1);
+		if(r==MOUNT_BACKUP)
+			handover(0, SAROO_EN | CS0_BACKUP);
+	}
+	if(r==-1) menu_modal(old, 2);
+	else if(r==-2) menu_modal(fpga, 2);
+	else menu_modal(fail, 1);
+	ab_wait();
+}
+
 static int info_handle(int ctrl)
 {
 	if(BUTTON_DOWN(ctrl, PAD_B) || BUTTON_DOWN(ctrl, PAD_START))
 		return MENU_EXIT;
+	if(BUTTON_DOWN(ctrl, PAD_A) && info.current==INFO_MGR){
+		manage_saves();
+		return MENU_RESTART;
+	}
 	if(BUTTON_DOWN(ctrl, PAD_A) && info.current==INFO_DIAG){
 		diag_run();
 		return MENU_RESTART;
@@ -1110,13 +1165,7 @@ static void info_fill(void)
 	add_menu_item(&info, tmp);
 
 	info_staged = staged!=0xffffffff;
-	if(info_note[0])
-		add_menu_item(&info, info_note);
-	else if(info_staged){
-		snprintf(tmp, sizeof(tmp), "FPGA update staged: %u bytes", staged);
-		add_menu_item(&info, tmp);
-	}else
-		add_menu_item(&info, "FPGA update: none staged");
+	info_staged_n = staged;
 	add_menu_item(&info, "");   /* INFO_FLASH, set by info_flash_label() */
 	add_menu_item(&info, "");   /* INFO_APP and INFO_SS, set by info_fw_label() */
 	add_menu_item(&info, "");
@@ -1124,6 +1173,7 @@ static void info_fill(void)
 	add_menu_item(&info, "");   /* INFO_LEDS, set by info_led_label() */
 	info_led_label();
 	add_menu_item(&info, "Drive diagnostics (A: run, about 10 s)");   /* INFO_DIAG */
+	add_menu_item(&info, "Manage saves (BIOS Memory Manager, A: open)");   /* INFO_MGR */
 }
 
 /*

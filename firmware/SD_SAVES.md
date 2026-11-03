@@ -1,6 +1,10 @@
 # Saving to the SD card through the BIOS backup library (route B; investigated, not buildable)
 
-Status: not built. The route was meant for games in `1m`, `4m` or `rom:` cart
+Status: not built. For copying console-memory saves to the SD card by hand,
+for any game, this route is replaced by **Manage saves** on the Start page: it
+opens the BIOS Memory Manager over the emulated backup card, loaded from
+`/SAROO/BACKUP/CONSOLE/` (`firmware/README.md`, "Manage saves"; not run on a
+console). The hook itself, which would save automatically, stays not built. The route was meant for games in `1m`, `4m` or `rom:` cart
 mode, where the RAM or ROM cart holds the slot and the emulated backup cart
 (`fpga/SAVES.md`, item 9) can't be used. The BIOS backup library can be pointed
 at an SD-backed card image from the Saturn side, and that works (Mednafen,

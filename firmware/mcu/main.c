@@ -644,6 +644,31 @@ static int mount_game(int arg)
 		((cart!=CART_ROM && trans_pack_exists(image_path))? MOUNT_PACK : 0);
 }
 
+/* MC_MANAGER: arg 0 asks whether the bitstream has the card (0, or -2); arg 1
+ * mounts the console's card, /SAROO/BACKUP/CONSOLE, with no game (the menu then
+ * hands over with no disc, to the BIOS's Memory Manager). Nothing of a boot is
+ * armed: no Recent entry, no pack, no game_pending, and the old image and ROM
+ * names go, so boot() has none to act on. Reply MOUNT_BACKUP: mode 00 plus bit 14. */
+static int manager_mount(int mount)
+{
+	if(!bk_supported())
+		return -2;
+	if(!mount)
+		return 0;
+	drive_stop_all();
+	trans_reset();
+	pack_done = 0;
+	pack_us = 0;
+	bk_off();
+	disc_close();
+	image_path[0] = rom_path[0] = 0;
+	cdb_init();
+	drive_disc_changed();
+	if(bk_mount("CONSOLE"))
+		return -3;
+	return MOUNT_BACKUP;
+}
+
 static int load_rom(void)
 {
 	FIL fp;
@@ -956,6 +981,9 @@ static void svc_thread(void *arg)
 			break;
 		case MC_MOUNT:
 			r = mount_game(a);
+			break;
+		case MC_MANAGER:
+			r = manager_mount(a);
 			break;
 		case MC_FAVORITE:
 			if(a<0 || a>=ngames) r = -1;
