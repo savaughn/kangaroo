@@ -319,6 +319,9 @@ ssfirm. See `firmware/fpga/TESTPLAN.md`, section 6.
 - [ ] Copy internal to cartridge: `/SAROO/BACKUP/CONSOLE/NAME.BUP` appears.
 - [ ] Copy cartridge to internal restores a save a game can load.
 - [ ] Reset returns to the menu; Recent, autostart and the last game are unchanged.
+- [ ] Reset within 30 s of opening it: from the code, the cart header is still
+  hidden (`header_hide(30000)`), so the BIOS should come back rather than the
+  menu. Reset again after 30 s. Check the card still shows and no save is lost.
 - [ ] Old bitstream: the row says "needs the new FPGA". Old MCU: "needs newer firmware".
 - [ ] With a disc in the tray (game, audio CD): it is ignored, the CD player screen shows.
 
