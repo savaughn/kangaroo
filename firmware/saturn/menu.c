@@ -730,6 +730,25 @@ static void info_fw_read(void)
 	fw_why[1] = le16(INFO_ADDR+INFO_FW_SS_ST);
 }
 
+/* Waits for A or B to close a modal, then for both to be let go. Without the
+ * second wait, a button still held after the close is seen by the menu
+ * underneath, which can repeat the action that opened the modal or leave the
+ * page. pad_read() returns -1 when no data is ready, which is not a press.
+ * No msleep here: msleep() resets the timer that conio_getc() uses to debounce
+ * the pad, so a press would never settle and A and B would be ignored. The
+ * menu loop polls the same way, without a delay. */
+static void modal_wait(void)
+{
+	int p;
+	u32 ctrl;
+	do{
+		ctrl = conio_getc();
+	}while(!BUTTON_DOWN(ctrl, PAD_A) && !BUTTON_DOWN(ctrl, PAD_B));
+	do{
+		p = pad_read();
+	}while(p!=-1 && (p & (PAD_A|PAD_B)));
+}
+
 /* Replaces /SAROO/mcuapp.bin or ssfirm.bin with its staged file. The MCU
  * checks the file first and keeps the old one as .bak. Like the FPGA write,
  * success never returns: the console has to be power-cycled. */
@@ -738,7 +757,6 @@ static void update_fw(int w)
 	char *name = w? "ssfirm" : "MCU app";
 	char *working[2], *done[3], *failed[3];
 	char l0[40], l1[40], l2[40];
-	u32 ctrl;
 	int r;
 
 	snprintf(l0, sizeof(l0), "Updating %s", name);
@@ -761,10 +779,7 @@ static void update_fw(int w)
 	snprintf(l2, sizeof(l2), "The old file was kept.");
 	failed[2] = l2;
 	menu_modal(failed, 3);
-	do{
-		ctrl = conio_getc();
-		msleep(20);
-	}while(!BUTTON_DOWN(ctrl, PAD_A) && !BUTTON_DOWN(ctrl, PAD_B));
+	modal_wait();
 	info_fw_read();
 }
 
@@ -778,7 +793,6 @@ static void flash_fpga(void)
 		"Please turn the console off and back on",
 		"again to complete the update." };
 	char *failed[] = { "No update written", "(file missing from /SAROO/update?)" };
-	u32 ctrl;
 
 	menu_modal(working, 2);
 	if(ss_call(MC_FPGA_UPDATE, 0)==0){
@@ -787,10 +801,7 @@ static void flash_fpga(void)
 			msleep(100);
 	}
 	menu_modal(failed, 2);
-	do{
-		ctrl = conio_getc();
-		msleep(20);
-	}while(!BUTTON_DOWN(ctrl, PAD_A) && !BUTTON_DOWN(ctrl, PAD_B));
+	modal_wait();
 	snprintf(info_note, sizeof(info_note), "No update written (file missing?)");
 }
 
@@ -909,7 +920,7 @@ static void diag_run(void)
 {
 	char *working[] = { "Drive diagnostics", "Measuring (about 10 s) ..." };
 	char *sl[10];
-	u32 ctrl, t_cal, t_mb, t_rd, t_wr, t_ck, t_wait, t_toc;
+	u32 t_cal, t_mb, t_rd, t_wr, t_ck, t_wait, t_toc;
 	int i, bad, rest = 0, n = 0, s, toc_r = -9, log;
 	volatile u16 *sc = (volatile u16 *)DIAG_SCRATCH;
 	int (*rd)(volatile u16 *, int, int) = (void *)(DIAG_HRAM + (int)burst_rd - (int)burst_rd);
@@ -1038,10 +1049,7 @@ static void diag_run(void)
 	for(i=0; i<8; i++)
 		sl[i] = diag_sum[i];
 	menu_modal(sl, 8);
-	do{
-		ctrl = conio_getc();
-		msleep(20);
-	}while(!BUTTON_DOWN(ctrl, PAD_A) && !BUTTON_DOWN(ctrl, PAD_B));
+	modal_wait();
 }
 
 static void info_led_label(void)
@@ -1255,15 +1263,6 @@ static void tp_fill(void)
 	}
 	tp.current = TP_HEAD + tp_cur - tp_top;
 	tp_pages();
-}
-
-static void modal_wait(void)
-{
-	u32 ctrl;
-	do{
-		ctrl = conio_getc();
-		msleep(20);
-	}while(!BUTTON_DOWN(ctrl, PAD_A) && !BUTTON_DOWN(ctrl, PAD_B));
 }
 
 static int tp_handle(int ctrl)
