@@ -128,8 +128,11 @@ around the loader (auto-boot, button hold, the SYSRES split) has not been
 run on hardware yet.
 
 Saves go to the console's own backup memory, as with a real disc, unless the
-game has `backup = cart` (see `saroocfg.txt` and "Saves on the SD card" below).
-SAROO's SD-card save files are not used.
+game has `backup = cart` or its Z panel row is set to "Saves: SD card" (see
+`saroocfg.txt`, "Saves on the SD card" and "Emulated system memory" below). The
+second gives system memory on SAROO's `SS_SAVE.BIN`, so SAROO's save files are
+found there, and also the emulated backup cart. The `backup = cart` route does
+not use `SS_SAVE.BIN`.
 
 ## What is different from SAROO's MCU firmware
 
@@ -205,13 +208,14 @@ It needs the FPGA bitstream with the backup window: on the stock one (register
 log says "backup: off (old FPGA)".
 
 There is no `backup = sd`. Games in `1m`, `4m` or `rom:` mode keep the console's
-own memory ([SD_SAVES.md](SD_SAVES.md) says why).
+own memory, unless the Z panel's SD-card setting is on for them
+("Emulated system memory" below).
 
 ## Saves on the SD card
 
 Written and tested in the emulator only, with a bitstream that has not run on a
-console (`fpga/SAVES.md`). A game with `backup = cart` finds a 512 KB backup
-cartridge, which the stock BIOS's Memory Manager and `BUP_*` library use as
+console (`fpga/SAVES.md`). A game with `backup = cart`, or with the Z panel's SD card
+setting and no cart mode named, finds a 512 KB backup cartridge, which the stock BIOS's Memory Manager and `BUP_*` library use as
 they would a real one. The MCU builds it when the game is mounted from
 `/SAROO/BACKUP/<product id>/`: one `NAME.BUP` per save (the 64-byte header
 PC tools use, then the data), the folder named by the game's product ID with
@@ -291,6 +295,44 @@ The cart LEDs are switched from the menu's Info page. Their state is kept in
 `/SAROO/leds.txt` (`on` or `off`), not in `saroocfg.txt`, so a power cycle
 keeps the choice. A missing file means on.
 
+## Emulated system memory
+
+Written and tested in `fwtest` and Mednafen's BIOS; on a console, OutRun (Japan)
+has run with system memory only. A game whose Z panel row reads "Saves: console memory (X: SD card)" can be switched to
+the SD card: X toggles at once, creating or removing the flag file
+`/SAROO/SDSAVE/<product id>`. The default is console memory. The row is not
+offered for `rom:` cart games, or on a BIOS whose word at `0x06000288` isn't
+`0x18a8` (BIOS 1.03); the row says so.
+
+With the flag on, the game gets two devices:
+
+- Device 0, system memory: a 64 KB image at SDRAM `0x200000`, loaded at mount
+  from a slot of `/SAROO/SS_SAVE.BIN` and written back after every change
+  (`MC_SV_FLUSH`, 0x0114; the game waits for it). `MC_SV_SET` is 0x0113,
+  `HELLO_SAVEMEM` 0x20, `TPK_SAVES` 0x04. The file and its format are stock
+  SAROO's, so a save made with stock SAROO is found (slots are matched on the
+  first 8 bytes of the product ID) and old game slots work.
+- Device 1, the emulated backup cart: 512 KB, one `NAME.BUP` per save in
+  `/SAROO/BACKUP/<product id>/`, flushed about 0.3 s after the last write
+  (see "Saves on the SD card" above).
+
+The cart comes with the flag unless `saroocfg.txt` names a cart mode for the
+game (`cart = 4m`, say), or the FPGA is too old for it; then the game gets
+system memory only. So a game that needs the 4 MB RAM cart must have
+`cart = 4m` set before the flag is turned on. Otherwise the flag gives it cart
+mode 00 and no RAM cart.
+
+Date functions and all non-0 devices go through the BIOS's own backup library:
+`BUP_Init` runs first, then the device 0 entries in the table are replaced. The
+flag forces booting through the cartridge (`saturn/savemem.c`, see
+[SD_SAVES.md](SD_SAVES.md)), which skips the BIOS's disc checks, including the
+area check. A `SS_SAVE.BIN` that doesn't parse is left alone and the game gets
+console memory (UART log).
+
+Limits: a flush rewrites the game's 64 KB slot in place and is not atomic, so a
+power cut during one can damage that game's slot only. Stock SAROO's 8 MB
+`SS_MEMS.BIN` cart is not used, so saves on that cart aren't visible.
+
 ## Menu
 
 The 320×240 screen keeps the title 16 pixels below the top edge and the
@@ -306,7 +348,7 @@ boot log shows **page** and **back**.
 | Start | open the Start page (build information, FPGA, MCU app and ssfirm updates, cart LEDs, drive diagnostics, Manage saves); press Start again, or B, to close it |
 | C | boot with fast loading (no seek or sector timing) |
 | X | add or remove the selected game from Favorites |
-| Z | choose a translation pack for the selected game (below) |
+| Z | open the selected game's panel: choose a translation pack, and (X) switch its saves between console memory and the SD card ("Emulated system memory" below) |
 | L / R | switch All, Favorites, Recent, Categories |
 | Left / Right | page within the current list |
 | Up / Down | move through the list |
@@ -415,12 +457,13 @@ not been on hardware yet.
   diagnostics) is written, and nothing in it is tested on
   hardware. The rest is on hold.
 - Saves on the SD card. Saves go to console memory unless a game has
-  `backup = cart`. The emulated backup cart ([fpga/SAVES.md](fpga/SAVES.md)) is
+  `backup = cart` or the Z panel's SD-card setting ("Emulated system memory",
+  tested in `fwtest` and Mednafen's BIOS, and on a console with OutRun (Japan) and
+  Dragon Force (USA), which saved to both). The emulated backup cart ([fpga/SAVES.md](fpga/SAVES.md)) is
   the main route: the FPGA window is simulated and the MCU side passes the
-  emulator test, but none of it has run on a console, and it needs the new
+  emulator test. On a console it has only run through the Z panel setting, and it needs the new
   bitstream. Games in `1m`, `4m` or `rom:` cart mode keep the console's memory
-  while they run: the BIOS hook route that was meant for them can't be installed
-  on a real boot ([SD_SAVES.md](SD_SAVES.md)). Their saves can be copied to and
+  while they run, unless the Z panel setting is on for them. Their saves can be copied to and
   from the SD card by hand with Manage saves (Start page), also unrun on a console.
 - `mcuapp.bin` is 64,116 of 65,536 bytes: 1,420 are left (see the rip
   note above).

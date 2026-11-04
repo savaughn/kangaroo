@@ -828,10 +828,11 @@ class Fat:
             self.setnxt(x, 0)
         self.img[e] = 0xE5
 
-    def put(self, path, data):
-        self.delete(path)
-        c, n = self.walk(path)
-        need = max(1, -(-len(data) // self.cs))
+    def alloc(self, data):
+        """Write data into free clusters; the first cluster (0 for no data)."""
+        if not data:
+            return 0
+        need = -(-len(data) // self.cs)
         free, x = [], 3
         while len(free) < need:
             if self.nxt(x) == 0:
@@ -841,6 +842,9 @@ class Fat:
             self.setnxt(x, free[i + 1] if i + 1 < len(free) else 0x0FFFFFFF)
             chunk = data[i * self.cs:(i + 1) * self.cs]
             self.img[self.off(x):self.off(x) + self.cs] = chunk.ljust(self.cs, b"\0")
+        return free[0]
+
+    def addent(self, c, n, attr, first, size):
         slot = None
         for d in self.chain(c):
             for o in range(0, self.cs, 32):
@@ -853,11 +857,31 @@ class Fat:
         assert slot is not None, "directory full"
         ent = bytearray(32)
         ent[:11] = self.name11(n)
-        ent[11] = 0x20
-        struct.pack_into("<H", ent, 20, free[0] >> 16)
-        struct.pack_into("<H", ent, 26, free[0] & 0xFFFF)
-        struct.pack_into("<I", ent, 28, len(data))
+        ent[11] = attr
+        struct.pack_into("<H", ent, 20, first >> 16)
+        struct.pack_into("<H", ent, 26, first & 0xFFFF)
+        struct.pack_into("<I", ent, 28, size)
         self.img[slot:slot + 32] = ent
+
+    def mkdirs(self, path):
+        """Make the folders of path (a folder path), as needed; the cluster of the last."""
+        c = self.root
+        for d in path.strip("/").split("/"):
+            e = self.find(c, d)
+            if e is None:
+                first = self.alloc(b"\0")
+                self.img[self.off(first):self.off(first) + self.cs] = bytes(self.cs)
+                self.addent(c, d, 0x10, first, 0)
+                e = self.find(c, d)
+            c = (struct.unpack_from("<H", self.img, e + 20)[0] << 16) | struct.unpack_from("<H", self.img, e + 26)[0]
+        return c
+
+    def put(self, path, data):
+        self.delete(path)
+        if "/" in path.strip("/"):
+            self.mkdirs(path.strip("/").rpartition("/")[0])
+        c, n = self.walk(path)
+        self.addent(c, n, 0x20, self.alloc(data), len(data))
 
 
 def fw_card(files, drop=()):
@@ -1635,8 +1659,174 @@ ok, v = ss(MC_MANAGER, 0)
 ok2, v2 = ss(MC_MANAGER, 1)
 check(ok and ok2 and v == -2 and v2 == -2 and sdram(0x100000, 0x1000) == bytes(0x1000) and f.bk_writes == w0,
       "old bitstream: probe and mount answer -2, no card, register 0x30 not written (%d, %d)" % (v, v2))
-ok, v = ss(0x0113)
+ok, v = ss(0x0115)
 check(ok and v == -1, "a command the MCU doesn't know answers -1 (%d)" % v)
+
+# -- Emulated system memory (saturn/savemem.c): the Z panel's flag, slots of /SAROO/SS_SAVE.BIN --
+print("emulated system memory")
+MC_SV_SET, MC_SV_FLUSH = 0x0113, 0x0114
+HELLO_SAVEMEM, MOUNT_CARTBOOT = 0x20, 0x4000
+SVF, SLOT = "SAROO/SS_SAVE.BIN", 0x10000
+
+
+def sv_saves():
+    return sdram(0xA2004, 1)[0]
+
+
+def sv_file(entries):
+    """A SAROO save file: entries is a list of (16-byte id, slot contents)."""
+    b = bytearray(SLOT * (len(entries) + 1))
+    b[:15] = b"Saroo Save File"
+    for i, (e, d) in enumerate(entries):
+        b[16 * (i + 1):16 * (i + 2)] = e
+        b[SLOT * (i + 1):SLOT * (i + 1) + len(d)] = d
+    return bytes(b)
+
+
+power_on(fw_card({}))
+ss(MC_HELLO)
+ss(MC_LIST)
+v, t = tp_list(2, menu=False)
+sv_id = t["id"]
+key = sv_id.encode().ljust(10) + b"V1.000"
+other = bytes(range(256)) * 256
+mine = bytes((i * 3) & 255 for i in range(SLOT))
+sd_sv = fw_card({SVF: sv_file([(b"GS-9013   V1.000", other), (key, mine)])})
+power_on(sd_sv)
+ss(MC_HELLO)
+ss(MC_LIST)
+v, t = tp_list(2, menu=False)
+check(v == 0 and sv_saves() == 0, "a game starts on console memory (%d, %d)" % (v, sv_saves()))
+ok, v = ss(MC_SV_SET, 3 | 1 << 9)
+check(ok and v == -2, "the flag needs that game's list (%d)" % v)
+ok, v = ss(MC_MOUNT, 2)
+check(ok and sdram(0x200000, SLOT) != mine, "no flag: mounted, slot not loaded")
+ok, v = ss(MC_HELLO)
+tp_list(2, menu=False)
+ok, v = ss(MC_SV_SET, 2 | 1 << 9)
+check(ok and v == 0 and sd_file("SAROO/SDSAVE/" + sv_id) == b"", "X writes the flag file (%d)" % v)
+tp_list(2)
+check(sv_saves() == 1, "the panel shows SD card")
+ok, v = ss(MC_MOUNT, 2)
+check(ok and v >= 0 and v & MOUNT_CARTBOOT, "mount: boots through the cartridge (%#x)" % v)
+check(sdram(0x200000, SLOT) == mine, "mount finds a stock SAROO slot and loads it")
+ss(MC_PACK)
+ok, v = ss(MC_BOOT, 4)
+ok, v = ss(MC_HELLO)
+check(ok and v & 2 and v & HELLO_SAVEMEM, "the game's hello asks for this boot (%#x)" % v)
+chg = bytes(reversed(mine))
+m.uc.mem_write(0x61200000, chg)
+ok, v = ss(MC_SV_FLUSH)
+d = sd_file(SVF)
+check(ok and v == 0 and d[2 * SLOT:3 * SLOT] == chg, "flush writes the slot (%d)" % v)
+check(d[SLOT:2 * SLOT] == other and d[:32] == sv_file([(b"GS-9013   V1.000", b"")])[:32] and len(d) == 3 * SLOT,
+      "flush leaves the other slot, the list and the size alone")
+ok, v = ss(MC_HELLO)
+check(ok and not v & 2, "back at the menu: a plain hello (%#x)" % v)
+ok, v = ss(MC_SV_FLUSH)
+check(ok and v == -1 and sd_file(SVF)[2 * SLOT:3 * SLOT] == chg, "no game: flush refused (%d)" % v)
+tp_list(2, menu=False)
+ok, v = ss(MC_SV_SET, 2)
+check(ok and v == 0 and sd_file("SAROO/SDSAVE/" + sv_id) is None, "X again removes the flag (%d)" % v)
+ok, v = ss(MC_MOUNT, 2)
+ss(MC_PACK)
+ss(MC_BOOT, 4)
+ok, v = ss(MC_HELLO)
+check(ok and not v & HELLO_SAVEMEM, "flag off: the plain boot (%#x)" % v)
+
+# The backup cart beside it: the library runs too, so the emulated card is mounted as well unless the
+# game names a cart mode in saroocfg.txt or the bitstream lacks it.
+MOUNT_BACKUP, HELLO_BACKUP = 0x0400, 0x10
+FLAG = "SAROO/SDSAVE/" + sv_id
+
+
+def sv_boot(files, present=True, cfg=None):
+    """Power on a card with the flag and a slot, mount Zeta (index 2), boot it: (mount reply, hello)."""
+    fl = dict(files)
+    if cfg is not None:
+        fl["SAROO/saroocfg.txt"] = cfg
+    power_on(fw_card(fl))
+    f.bk_present = present
+    ss(MC_HELLO)
+    ss(MC_LIST)
+    ok, v = ss(MC_MOUNT, 2)
+    ss(MC_PACK)
+    ok2, v2 = ss(MC_BOOT, 4)
+    ok3, h = ss(MC_HELLO)
+    assert ok and ok2 and ok3
+    return v, h
+
+
+base_files = {SVF: sv_file([(key, mine)]), FLAG: b""}
+v, h = sv_boot(base_files)
+check(v >= 0 and v & MOUNT_BACKUP and v & MOUNT_CARTBOOT and not v & 0x3000,
+      "flag + bitstream: mount replies MOUNT_BACKUP | MOUNT_CARTBOOT, cart bits clear (%#x)" % v)
+check(h & 0x100 and h & 2 and h & HELLO_BACKUP and h & HELLO_SAVEMEM and not h & 0x3000,
+      "... and the game's hello has HELLO_GAME, HELLO_BACKUP, HELLO_SAVEMEM (%#x)" % h)
+check(sdram(0x200000, SLOT) == mine, "... the slot loads at 0x200000")
+check(card_img() == model_card([]), "... an empty folder gives a formatted empty card")
+chg2 = bytes(reversed(mine))
+m.uc.mem_write(0x61200000, chg2)
+ok, r = ss(MC_SV_FLUSH)
+check(ok and r == 0 and sd_file(SVF)[SLOT:2 * SLOT] == chg2, "a flush still writes the slot while the card is mounted (%d)" % r)
+
+one_bup = "%s/SONIC001.BUP" % BK_FOLDER
+v, h = sv_boot({SVF: sv_file([(key, mine)]), FLAG: b"", one_bup: fixture_files(FIX[:1])[one_bup]})
+check(v & MOUNT_BACKUP and h & HELLO_BACKUP and h & HELLO_SAVEMEM, "a save file in the folder: still both (%#x, %#x)" % (v, h))
+check(card_img() == model_card(FIX[:1]), "... the save loads to the card, as bkmodel's image of it")
+check(sdram(0x200000, SLOT) == mine, "... while the slot loads at 0x200000")
+m.uc.mem_write(0x61200000, chg2)
+ok, r = ss(MC_SV_FLUSH)
+check(ok and r == 0 and sd_file(SVF)[SLOT:2 * SLOT] == chg2, "... a flush with a loaded card writes the slot (%d)" % r)
+
+v, h = sv_boot(base_files, present=False)
+check(v >= 0 and not v & MOUNT_BACKUP and v & MOUNT_CARTBOOT and v & 0x3000 == 0x3000,
+      "no bitstream support: mount has no MOUNT_BACKUP and keeps cart 4M (%#x)" % v)
+check(h & 2 and h & HELLO_SAVEMEM and not h & HELLO_BACKUP and h & 0x3000 == 0x3000,
+      "... the hello has SAVEMEM, no BACKUP, cart 4M (%#x)" % h)
+check(sdram(0x200000, SLOT) == mine, "... the slot still loads")
+
+cfg0 = card_file("SAROO/saroocfg.txt")
+sect = b"[T-22222]\nbackup = cart\n"
+check(sect in cfg0, "(setup) Zeta's config section as mkfwdisc.py writes it")
+v, h = sv_boot(base_files, cfg=cfg0.replace(sect, b"[T-22222]\ncart = 4m\n"))
+check(v >= 0 and not v & MOUNT_BACKUP and v & MOUNT_CARTBOOT and v & 0x3000 == 0x3000,
+      "cart = 4m in the game's section: no MOUNT_BACKUP, cart 4M (%#x)" % v)
+check(h & HELLO_SAVEMEM and not h & HELLO_BACKUP and h & 0x3000 == 0x3000 and sdram(0x200000, SLOT) == mine,
+      "... SAVEMEM stays, the slot loads, no BACKUP (%#x)" % h)
+
+# A game with no slot: a new one after the last, and the same on a second mount.
+power_on(fw_card({SVF: sv_file([(b"GS-9013   V1.000", other)]), "SAROO/SDSAVE/" + sv_id: b""}))
+ss(MC_HELLO)
+ss(MC_LIST)
+m.uc.mem_write(0x61200000, b"\xaa" * 64)
+ok, v = ss(MC_MOUNT, 2)
+d = sd_file(SVF)
+check(ok and v >= 0 and sdram(0x200000, 64) == bytes(64), "new slot: the image starts empty")
+check(len(d) == 3 * SLOT and d[32:48].startswith(sv_id.encode()) and d[SLOT:2 * SLOT] == other, "new slot: list entry and an empty slot added")
+m.uc.mem_write(0x61200000, b"SaroSave")
+ss(MC_SV_FLUSH)
+ss(MC_HELLO)
+ok, v = ss(MC_MOUNT, 2)
+d = sd_file(SVF)
+check(sdram(0x200000, 8) == b"SaroSave" and len(d) == 3 * SLOT, "the second mount finds that slot")
+
+# No file: made, with stock's magic. A file that isn't one: left alone, console memory.
+power_on(fw_card({"SAROO/SDSAVE/" + sv_id: b""}, drop=[SVF]))
+ss(MC_HELLO)
+ss(MC_LIST)
+ok, v = ss(MC_MOUNT, 2)
+d = sd_file(SVF)
+check(ok and v >= 0 and d[:16] == b"Saroo Save File\0" and len(d) == 2 * SLOT and d[16:32].startswith(sv_id.encode()), "no file: created")
+bad = b"not a save file".ljust(SLOT, b"x")
+power_on(fw_card({SVF: bad, "SAROO/SDSAVE/" + sv_id: b""}))
+ss(MC_HELLO)
+ss(MC_LIST)
+ok, v = ss(MC_MOUNT, 2)
+ss(MC_PACK)
+ss(MC_BOOT, 4)
+ok, v2 = ss(MC_HELLO)
+check(ok and v >= 0 and not v2 & HELLO_SAVEMEM and sd_file(SVF) == bad, "a bad file: untouched, and the game boots on console memory (%#x)" % v2)
 
 print("\n%s (%d failures)" % ("PASS" if not fails else "FAIL", len(fails)))
 if fails:

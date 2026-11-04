@@ -48,3 +48,9 @@ firmware/fpga/sim/out/
 /firmware/saturn/test/bupsd_test.elf
 /firmware/saturn/test/bupsd_boot.bin
 /firmware/saturn/test/bupsd_boot.elf
+/firmware/saturn/test/bupboot.bin
+/firmware/saturn/test/bupboot.elf
+/firmware/saturn/test/bupboot_hook.bin
+/firmware/saturn/test/bupboot_hook.elf
+/firmware/saturn/test/bupboot_cart.bin
+/firmware/saturn/test/bupboot_cart.elf

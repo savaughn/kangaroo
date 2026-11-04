@@ -16,7 +16,7 @@ SIZE    = $(CROSS)size
 
 RTX = $(DEPS)/CMSIS_5/CMSIS/RTOS2/RTX
 
-FW_SRC = main.c cdb.c drive.c disc.c audio.c trans.c fwupdate.c backup.c \
+FW_SRC = main.c cdb.c drive.c disc.c audio.c trans.c fwupdate.c backup.c savemem.c \
 	fatfs/ff.c fatfs/ffunicode.c fatfs/diskio.c
 
 DRV_SRC = $(SAROO)/Main/printk.c $(SAROO)/Main/uart4.c $(SAROO)/Main/sdio_h7.c \

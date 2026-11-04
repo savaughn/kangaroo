@@ -195,6 +195,8 @@ int bios_cd_cmd(int type);
 int cdc_read_sector(int fad, int size, u8 *buf);
 void my_cdplayer(void);
 
+int savemem_supported(void);
+int savemem_boot(void);
 void bup_init(u8 *lib_addr, u8 *work_addr, void *cfg);
 extern void (*sys_bup_init)(u8*, u8*, void*);
 extern int use_sys_bup;

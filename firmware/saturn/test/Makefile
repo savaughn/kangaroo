@@ -53,3 +53,38 @@ obj/bupsd_w.o: ../bupsd.c ../main.h | obj
 
 clean:
 	rm -rf obj cdboot_test.elf cdboot_test.bin bupsd_test.elf bupsd_test.bin bupsd_boot.elf bupsd_boot.bin
+
+# bupboot.bin / bupboot_hook.bin: console memory filled, then the BIOS boot or savemem.c's (see bupboot.c).
+bupboot.bin: bupboot.elf
+	$(OBJCOPY) -O binary -j .text -j .rodata $< $@
+	dd if=/dev/zero bs=1 count=0 seek=262144 of=$@ 2>/dev/null
+
+bupboot_hook.bin: bupboot_hook.elf
+	$(OBJCOPY) -O binary -j .text -j .rodata $< $@
+	dd if=/dev/zero bs=1 count=0 seek=262144 of=$@ 2>/dev/null
+
+bupboot.elf: obj/crt0.o obj/sysid.o obj/bupboot0.o obj/savemem_t.o obj/cdboot.o obj/hal.o obj/string.o ldscript.bupsd_boot
+	$(CC) -nostartfiles -T ldscript.bupsd_boot $(filter %.o,$^) -lgcc -o $@
+
+bupboot_hook.elf: obj/crt0.o obj/sysid.o obj/bupboot1.o obj/savemem_t.o obj/cdboot.o obj/hal.o obj/string.o ldscript.bupsd_boot
+	$(CC) -nostartfiles -T ldscript.bupsd_boot $(filter %.o,$^) -lgcc -o $@
+
+obj/bupboot0.o: bupboot.c ../main.h | obj
+	$(CC) -c $< -o $@ $(CFLAGS) -DHOOK=0
+obj/bupboot1.o: bupboot.c ../main.h | obj
+	$(CC) -c $< -o $@ $(CFLAGS) -DHOOK=1
+obj/savemem_t.o: ../savemem.c ../main.h | obj
+	$(CC) -c $< -o $@ $(CFLAGS) -DSAVEMEM_NO_MCU -DMEM_ADDR=0x22810000   # 0x22200000 is the cartridge ROM here
+
+# bupboot_cart.bin: the same with a backup cart image at 0x22a00000, formatted by bupboot.c.
+bupboot_cart.bin: bupboot_cart.elf
+	$(OBJCOPY) -O binary -j .text -j .rodata $< $@
+	dd if=/dev/zero bs=1 count=0 seek=262144 of=$@ 2>/dev/null
+
+bupboot_cart.elf: obj/crt0.o obj/sysid.o obj/bupboot2.o obj/savemem_c.o obj/cdboot.o obj/hal.o obj/string.o ldscript.bupsd_boot
+	$(CC) -nostartfiles -T ldscript.bupsd_boot $(filter %.o,$^) -lgcc -o $@
+
+obj/bupboot2.o: bupboot.c ../main.h | obj
+	$(CC) -c $< -o $@ $(CFLAGS) -DHOOK=1 -DTEST_CART=0x22a00000
+obj/savemem_c.o: ../savemem.c ../main.h | obj
+	$(CC) -c $< -o $@ $(CFLAGS) -DSAVEMEM_NO_MCU -DMEM_ADDR=0x22810000 -DSAVEMEM_TEST_CART=0x22a00000

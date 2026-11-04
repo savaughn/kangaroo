@@ -1,6 +1,6 @@
-# Saving to the SD card through the BIOS backup library (route B; investigated, not buildable)
+# Saving to the SD card through the BIOS backup library (route B; built with SAROO's boot)
 
-Status: not built. For copying console-memory saves to the SD card by hand,
+Status: built the way "Update 2026-11-03" below describes, as the per-game "Saves: SD card" setting (`saturn/savemem.c`, `mcu/savemem.c`). Each such game gets two devices: system memory (device 0) and the emulated backup cart (device 1), unless `saroocfg.txt` names a cart mode for it (`cart = 4m` keeps its RAM cart). Tested in `fwtest` and Mednafen's BIOS; on a console, OutRun (Japan) with system memory only. The sections before the update record why it was first judged not buildable, through the BIOS's own boot. For copying console-memory saves to the SD card by hand,
 for any game, this route is replaced by **Manage saves** on the Start page: it
 opens the BIOS Memory Manager over the emulated backup card, loaded from
 `/SAROO/BACKUP/CONSOLE/` (`firmware/README.md`, "Manage saves"; not run on a
@@ -133,6 +133,44 @@ an explicit `1m`/`4m` cart, booted through the cartridge), the same mount and
 flush, with the Saturn's counter byte at `BK_ADDR` standing in for the FPGA's
 written flag, and a reply bit for the menu. It was built once: +164 bytes on
 `mcuapp.bin` (63,572 to 63,736 of 65,536). It was not tested and was removed.
+
+## Update 2026-11-03: the hook can be installed, with SAROO's boot
+
+The "why it can't be installed" section above holds for a boot through the BIOS's
+`loadcd_boot`. SAROO's own boot avoids that restart, and needs no per-game patch.
+Built as `saturn/savemem.c`; `saturn/test/bupboot.c` is its test cartridge in
+Mednafen, with our CD-block code. It follows `SAROO/Firm_Saturn/game_load.c` (`bios_cd_cmd`, `read_1st`) and
+leaves out `patch_game`.
+
+How it works: read the IP, then instead of `loadcd_boot`, copy the IP header
+fields, start the read of file 2 and enter the BIOS at `0x18d2`, past its checks.
+Before that it changes the IP's security code in RAM: the literal at `0x06002270`
+points to `read_1st`, and `0x0600220c` becomes a nop. `read_1st` runs the BIOS's
+first-read step, then sets `0x06000358` to `bup_init`. So our code runs after the
+BIOS's initialisation and before the game. The security code is the same on every
+disc, so these addresses don't depend on the game.
+
+Results, console memory filled to 16 free blocks:
+
+| Run | Result |
+|---|---|
+| Dragon Force USA, BIOS boot (US BIOS) | The game's "not enough free backup RAM" screen |
+| Dragon Force USA, this boot (US BIOS) | No warning; New Game, country select, story scenes |
+| Dragon Force USA, this boot (JP 1.01 BIOS) | Reaches the intro at 70 s, no warning seen |
+| OutRun, Amagi Shien, Batsugun, Sol Divide, Battle Garegga, Virtua Cop (JP BIOS) | All reach intro or title by 70 s, and all use the emulated memory |
+| Batsugun, second boot with the first run's memory image loaded | Not reformatted, its save kept. 3 bytes differ, not explained |
+
+Later reruns of `saturn/savemem.c` gave the same: Dragon Force reached its Bestow Awards screen without writing a save, and OutRun, Amagi Shien, Batsugun and Battle Garegga wrote theirs. The test cartridge keeps its image at `0x22810000`, because `0x22200000` is ROM in Mednafen's Action Replay cartridge.
+
+Not shown: Dragon Force writing a save (the run stopped in the story scenes),
+a console (only OutRun, Japan, with system memory, as in the status line), BIOS 1.00 (SAROO uses `0x18d2` for every version,
+unchecked), and ssfirm in cart SDRAM. The MCU side now exists
+(`mcu/savemem.c`: `SS_SAVE.BIN` loading and `MC_SV_FLUSH`) and is tested in
+`fwtest`, not on hardware. SAROO's A-bus timing after the BIOS's clock change
+(`0x060006b8`) and its VDP1 clear are in `saturn/savemem.c`; the test cartridge
+(`bupboot.c`) still skips both. A BIOS whose word at `0x06000288` isn't `0x18a8`
+(1.03) is refused, not booted this way. This boot skips the BIOS's disc checks,
+including the area check.
 
 ## What would need testing on hardware, if it is ever built
 

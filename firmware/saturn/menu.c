@@ -26,6 +26,7 @@
 #define MC_PACK 0x010c
 #define MC_TPICK_LIST 0x010d
 #define MC_TPICK_SET 0x010e
+#define MC_SV_SET 0x0113
 #define MC_MANAGER 0x0112
 #define HELLO_LEDS_OFF 0x0004
 #define BOOT_REAL_DISC 1
@@ -40,6 +41,7 @@
 #define MOUNT_PACK 0x0800
 #define MOUNT_BACKUP 0x0400
 #define HELLO_BACKUP 0x0010
+#define HELLO_SAVEMEM 0x0020
 
 #define LIST_ADDR  0x22080000
 #define MSG_ADDR   0x220a0000
@@ -50,6 +52,7 @@
 #define TPK_FLAGS  0x01
 #define TPK_CUR    0x02
 #define TPK_STALE  0x03
+#define TPK_SAVES  0x04
 #define TPK_ID     0x10
 #define TPK_VER    0x20
 #define TPK_PATH   0x40
@@ -480,7 +483,7 @@ static char *drive_boot(int cancel)
  * rewrote the area in the IP it serves (MC_AREA), so none is passed here.
  * Returns only on error, with the message.
  */
-static char *game_boot(int cart)
+static char *game_boot(int cart, int savemem)
 {
 	/* The real drive is off; the FPGA answers the CD-block registers. */
 	smpc_cmd(CDOFF);
@@ -498,7 +501,8 @@ static char *game_boot(int cart)
 		snprintf(err, sizeof(err), "Can't read the game's IP (%d)", r);
 		return err;
 	}
-	r = cdboot_boot(0);
+	/* The Z panel doesn't offer it on a BIOS without this boot. */
+	r = savemem && savemem_supported()? savemem_boot() : cdboot_boot(0);
 	static char err[48];
 	snprintf(err, sizeof(err), "The BIOS refused the game (%d)", r);
 	return err;
@@ -1181,13 +1185,14 @@ static void info_fill(void)
  * the game's disc (MC_TPICK_LIST, at TPICK_ADDR); A saves the highlighted choice
  * in /SAROO/trans.txt (MC_TPICK_SET), B leaves it. The first rows are the image
  * and its product ID and version; only the choices after them can be selected.
+ * X changes where the game saves, at once (MC_SV_SET).
  */
-#define TP_HEAD 3                       /* path, ID and version, note */
+#define TP_HEAD 4                       /* path, ID and version, note, saves */
 #define TP_ROWS (MENU_ITEMS-TP_HEAD)
 
 static MENU_DESC tp;
 static int tp_handle(int ctrl);
-static int tp_game, tp_n, tp_top, tp_cur, tp_saved, tp_stale, tp_capped;
+static int tp_game, tp_n, tp_top, tp_cur, tp_saved, tp_stale, tp_capped, tp_saves;
 static char tp_name[TP_MAX][64], tp_id[24], tp_path[256];
 static u8 tp_kind[TP_MAX];
 
@@ -1204,7 +1209,7 @@ static void tp_fill(void)
 	tp.view = 7;
 	tp.handle = tp_handle;
 	tp.version = version;
-	snprintf(tp.title, sizeof(tp.title), "Translation pack");
+	snprintf(tp.title, sizeof(tp.title), "Translation pack and saves");
 	if(tp_capped)
 		snprintf(tp.tab, sizeof(tp.tab), "first %d packs only", TP_MAX);
 	utf8_copy(tmp, tp_path, 95);
@@ -1220,6 +1225,14 @@ static void tp_fill(void)
 		snprintf(tmp, sizeof(tmp), "%d matching pack%s", tp_n, tp_n==1? "" : "s");
 		add_menu_item(&tp, tmp);
 	}
+	if(tp_saves==2)
+		add_menu_item(&tp, "Saves: console memory (a ROM cart game)");
+	else if(!savemem_supported())
+		add_menu_item(&tp, "Saves: console memory (this BIOS has no SD saves)");
+	else if(tp_saves)
+		add_menu_item(&tp, "Saves: SD card (X: console memory)");
+	else
+		add_menu_item(&tp, "Saves: console memory (X: SD card)");
 	for(int i=tp_top; i<tp_top+TP_ROWS && i<tp_n+2; i++){
 		if(i==0)
 			add_menu_item(&tp, "Automatic");
@@ -1248,6 +1261,19 @@ static int tp_handle(int ctrl)
 {
 	if(BUTTON_DOWN(ctrl, PAD_B))
 		return MENU_EXIT;
+	if(BUTTON_DOWN(ctrl, PAD_X) && tp_saves<2 && savemem_supported()){
+		char *old[] = { "SD saves need newer", "MCU firmware (mcuapp)", "A or B: back" };
+		char *failed[] = { "Couldn't change where it saves", "(is the SD card writable?)", "A or B: back" };
+		int r = ss_call(MC_SV_SET, tp_game | ((!tp_saves)<<9));
+		if(r==0)
+			tp_saves = !tp_saves;
+		else{
+			menu_modal(r==-1? old : failed, 3);
+			modal_wait();
+		}
+		tp_fill();
+		return MENU_RESTART;
+	}
 	if(BUTTON_DOWN(ctrl, PAD_A)){
 		char *failed[] = { "Couldn't save the choice", "(is the SD card writable?)", "A or B: back" };
 		if(ss_call(MC_TPICK_SET, tp_game | (tp_cur<<9))==0)
@@ -1313,6 +1339,7 @@ static void tpick_run(int idx)
 	tp_cur = b[TPK_CUR];
 	if(tp_cur>tp_n+1) tp_cur = 0;
 	tp_stale = b[TPK_STALE];
+	tp_saves = b[TPK_SAVES];
 	/* Stale 2: no pack loads, so no row is the saved one. */
 	tp_saved = tp_stale==2? -1 : tp_cur;
 	tp_top = tp_cur>=TP_ROWS? tp_cur-TP_ROWS+1 : 0;
@@ -1459,7 +1486,7 @@ int _main(void)
 	int hello = ss_call(MC_HELLO, 0);
 	leds_sync(hello);
 	if(hello & HELLO_GAME){
-		game_err = game_boot((hello & 0x3000) | ((hello & HELLO_BACKUP)? CS0_BACKUP : 0));
+		game_err = game_boot((hello & 0x3000) | ((hello & HELLO_BACKUP)? CS0_BACKUP : 0), hello & HELLO_SAVEMEM);
 		SS_CTRL = CS0_RAM4M | led_bits();
 		hello = ss_call(MC_HELLO, 0);   /* the menu's own start, as after a Reset */
 		leds_sync(hello);

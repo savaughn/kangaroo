@@ -56,9 +56,15 @@ Now that I have fully embraced the era of AI slop-fest, I present to you, reader
   (`backup = cart` in `saroocfg.txt`, needs the new FPGA bitstream) and pass the
   emulator test, but have not run on a console. Without that setting saves go
   to console memory ([`firmware/fpga/SAVES.md`](firmware/fpga/SAVES.md)).
-  Games in `1m`, `4m` or `rom:` cart mode have no automatic SD saves: the
-  BIOS-hook route for them can't be installed
-  ([`firmware/SD_SAVES.md`](firmware/SD_SAVES.md)). **Manage saves** on the Start
+  A per-game **Saves** row on the Z panel (X toggles) instead gives a game two
+  devices on the SD card: a 64 KB system memory, a slot of SAROO's
+  `SS_SAVE.BIN` (so saves made with stock SAROO are found), and the emulated
+  backup cart, with one file per save. The cart comes with it unless
+  `saroocfg.txt` names a cart mode for the game. Tested in `fwtest` and
+  Mednafen's BIOS, and on a console: OutRun (Japan) with system memory, and Dragon
+  Force (USA) saving to both
+  ([`firmware/README.md`](firmware/README.md), [`firmware/SD_SAVES.md`](firmware/SD_SAVES.md)).
+  **Manage saves** on the Start
   page opens the BIOS Memory Manager over a card kept in
   `/SAROO/BACKUP/CONSOLE/`, so their saves can be copied to the SD card by hand
   (new bitstream and firmware; not run on a console).
@@ -105,9 +111,11 @@ and it inherits a lot from it:
 - **The SD-card and config conventions.** The `/SAROO/ISO` folder layout,
   `.cue`/`.iso` handling, and the `saroocfg.txt` format (including SAROO's
   `[<product ID>]` sections) are SAROO's, so an existing SAROO SD card works
-  as-is — though saves don't carry over: Kangaroo writes to the console's own
-  backup memory unless a game has `backup = cart`, and then uses its own
-  `/SAROO/BACKUP/<product id>/NAME.BUP` files, not SAROO's.
+  as-is. Saves carry over only for a game whose Z panel row is set to the SD
+  card, which uses SAROO's `SS_SAVE.BIN`. Otherwise Kangaroo writes to the
+  console's own backup memory, or with `backup = cart` to its own
+  `/SAROO/BACKUP/<product id>/NAME.BUP` files, not SAROO's. The Z panel's SD
+  card setting also gives the emulated backup cart, with those same files.
 - **The build target.** The `sh-elf` toolchain versions (GNUSH v0501) are the
   ones tpunix builds with, so the Saturn side matches a known-good setup.
 

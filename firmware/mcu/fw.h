@@ -58,6 +58,7 @@
 #define CLOG_KEEP     500                      /* the first entries stay; the rest is a ring */
 #define CLOG_ESIZE    28
 #define BK_ADDR       (SDRAM_BASE + 0x100000) /* backup card, 512 KB: card byte k at +2k+1 (Saturn CS1 0x04000000, mirrored) */
+#define SV_ADDR       (SDRAM_BASE + 0x200000) /* emulated system memory, 64 KB (Saturn 0x22200000) */
 #define TRANS_ADDR    (SDRAM_BASE + 0x800000) /* Saturn CS0 0x02800000 */
 
 /******************************************************************************/
@@ -77,6 +78,7 @@
 #define HELLO_COLD     0x0001   /* MC_HELLO reply: first since power-on */
 #define HELLO_GAME     0x0002   /* MC_HELLO reply: a game is pending (reported once); bits 12-13 are its cart mode */
 #define HELLO_BACKUP   0x0010   /* MC_HELLO reply with HELLO_GAME: set SS_CTRL_BK for the game */
+#define HELLO_SAVEMEM  0x0020   /* MC_HELLO reply with HELLO_GAME: boot with emulated system memory (saturn/savemem.c) */
 #define HELLO_AUTO     0x0008   /* MC_HELLO reply, cold hello only: boot the last game ([global] autostart = last, no marker left by a failed try) */
 #define MOUNT_FAST     0x8000   /* MC_MOUNT: force fast timing */
 #define MOUNT_CARTBOOT 0x4000   /* MC_MOUNT reply: this game may boot through the cartridge */
@@ -102,6 +104,7 @@
 #define TPK_FLAGS      0x01    /* u8: bit 0 more matched than the cap */
 #define TPK_CUR        0x02    /* u8 saved choice: 0 Automatic, 1 None, 2+i pack i */
 #define TPK_STALE      0x03    /* u8 saved pack not listed: 1 gone, 2 present but not for this disc */
+#define TPK_SAVES      0x04    /* u8 where saves go: 0 console memory, 1 SD card, 2 SD card not possible (ROM cart) */
 #define TPK_ID         0x10    /* 16 bytes, product ID, NUL terminated */
 #define TPK_VER        0x20    /* 8 bytes, version, NUL terminated */
 #define TPK_PATH       0x40    /* 256 bytes, the image path */
@@ -109,6 +112,8 @@
 #define MC_FW_CHECK   0x010f   /* validate the staged mcuapp.bin and ssfirm.bin and fill their INFO_FW_* fields; reply 0, -1 unknown command (old MCU) */
 #define MC_FW_UPDATE  0x0111   /* arg: 1 mcuapp, 2 ssfirm. Replace /SAROO/<name>.bin with its staged file (firmware/FIRMWARE_UPDATE.md); reply 0, or -FW_ERR_*, -1 unknown command */
 #define MC_MANAGER    0x0112   /* arg 0: is the card available (reply 0, -2 old bitstream). Arg 1: mount /SAROO/BACKUP/CONSOLE with no game; reply MOUNT_BACKUP, -2 old bitstream, -3 failed. The menu then hands over with no disc (mode 00 + bit 14); -1 unknown command (old MCU) */
+#define MC_SV_SET     0x0113   /* arg: game index of the last list | on<<9. Turns emulated system memory on or off for that game; reply 0, -2 no list for that game, -3 write failed */
+#define MC_SV_FLUSH   0x0114   /* the Saturn changed the image at SV_ADDR: write it to the SD card; reply 0, -1 failed or none mounted */
 #define FW_APP        1
 #define FW_SS         2
 #define FW_OK         0
@@ -325,6 +330,11 @@ int  bk_supported(void);                /* the bitstream has the backup window *
 int  bk_mount(const char *id);          /* format the card and load /SAROO/BACKUP/<id>; -1 if not mounted */
 void bk_flush(void);                    /* write changed saves back now */
 void bk_off(void);                      /* last flush, then take the card off */
+extern int sv_on;                       /* the mounted game has emulated system memory */
+int  sv_flag(const char *id);           /* the game is set to save on the SD card */
+int  sv_flag_set(const char *id, int on);
+int  sv_mount(const char *id);          /* load its slot of SS_SAVE.BIN to SV_ADDR */
+int  sv_flush(void);
 void bk_poll(void);                     /* main loop: flush when writes have settled */
 
 /******************************************************************************/

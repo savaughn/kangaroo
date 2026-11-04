@@ -589,6 +589,7 @@ static int mount_game(int arg)
 	pack_done = 0;
 	pack_us = 0;
 	bk_off();
+	sv_on = 0;
 	if(disc_open(game_path(idx))<0)
 		return -1;
 	strcpy(image_path, game_path(idx));
@@ -620,7 +621,13 @@ static int mount_game(int arg)
 	}
 	/* The backup cart shares CS1 with the RAM and ROM carts: it needs cart mode
 	 * 00, so a game that names one of those keeps it and has no card. */
-	if(backup){
+	if(cart!=CART_ROM && disc.id[0] && sv_flag(disc.id) && sv_mount(disc.id)==0){
+		/* Its boot runs from ssfirm, after the BIOS has started the cartridge.
+		 * The backup cart too, unless saroocfg.txt names a cart mode for this game. */
+		cart_boot = 1;
+		if(!cart_set && bk_supported() && bk_mount(disc.id)==0)
+			cart = CART_NONE;
+	}else if(backup){
 		char *why = "cart mode set";
 		if(cart_set && cart!=CART_NONE);
 		else if(!bk_supported()) why = "old FPGA";
@@ -794,6 +801,10 @@ static int tpick_list(int idx)
 	b[TPK_FLAGS] = tpick.capped;
 	b[TPK_CUR] = tpick.cur;
 	b[TPK_STALE] = tpick.stale;
+	{
+		char val[8];
+		b[TPK_SAVES] = cfg_get(tpick.id, "cart", val, sizeof(val)) && lower(val[0])=='r'? 2 : sv_flag(tpick.id);
+	}
 	for(int i=0; tpick.id[i]; i++) b[TPK_ID+i] = tpick.id[i];
 	for(int i=0; tpick.ver[i]; i++) b[TPK_VER+i] = tpick.ver[i];
 	for(int i=0; path[i] && i<PATH_LEN-1; i++) b[TPK_PATH+i] = path[i];
@@ -810,6 +821,14 @@ static int tpick_set(int arg)
 	if(idx!=tpick_idx || idx>=ngames)
 		return -2;
 	return trans_pick_save(game_path(idx), &tpick, choice)? -3 : 0;
+}
+
+static int sv_set(int arg)
+{
+	int idx = arg & 0x1ff;
+	if(idx!=tpick_idx || idx>=ngames)
+		return -2;
+	return sv_flag_set(tpick.id, (arg>>9)&1)? -3 : 0;
 }
 
 static int boot(int flags)
@@ -947,7 +966,7 @@ static void svc_thread(void *arg)
 					drive_stop_all();
 					cdb_init();
 					drive_disc_changed();
-					r = 0x0100 | HELLO_GAME | (game_cart&0x3000) | (bk_on? HELLO_BACKUP : 0) | (leds_on? 0 : HELLO_LEDS_OFF);
+					r = 0x0100 | HELLO_GAME | (game_cart&0x3000) | (bk_on? HELLO_BACKUP : 0) | (sv_on? HELLO_SAVEMEM : 0) | (leds_on? 0 : HELLO_LEDS_OFF);
 					break;
 				}
 			}
@@ -959,6 +978,7 @@ static void svc_thread(void *arg)
 			header_restore();
 			drive_stop_all();
 			bk_off();
+			sv_on = 0;
 			trans_reset();
 			pack_done = 0;
 			pack_us = 0;
@@ -1037,6 +1057,12 @@ static void svc_thread(void *arg)
 			break;
 		case MC_TPICK_SET:
 			r = tpick_set(a);
+			break;
+		case MC_SV_SET:
+			r = sv_set(a);
+			break;
+		case MC_SV_FLUSH:
+			r = sv_flush();
 			break;
 		default:
 			if(cmd)

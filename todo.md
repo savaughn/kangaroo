@@ -211,7 +211,8 @@ has run in any emulator.
 | 0 | Done |
 | 1-6 | Committed (`af1a2e4`, `9274214`, `80f17b6`, `a95f87e`, `55e43ce`, `864eacb`). Needs hardware |
 | 7, 11 | Skipped by request. Not started, except the rip's measuring step (item 2) |
-| 8 | Investigated, not buildable as designed (`d8c1e3d`). The redirect works in Mednafen, but the BIOS restarts when it boots a disc and rewrites the vector, and none of our code runs after that. **Your decision**: patch the game's IP, a slave-CPU agent, or leave these games on console memory (recommended). See `firmware/SD_SAVES.md`. For manual copies of console-memory saves, **Manage saves** on the Start page replaces it: the BIOS Memory Manager over the SD-backed card in `/SAROO/BACKUP/CONSOLE/`, no patch, no resident code. Written and tested in `fwtest` and Mednafen's BIOS (copy both ways); the menu screen and a console have not run it. The hook stays not built |
+| 8 | Investigated, not buildable as designed (`d8c1e3d`). The redirect works in Mednafen, but the BIOS restarts when it boots a disc and rewrites the vector, and none of our code runs after that. **Your decision**: patch the game's IP, a slave-CPU agent, or leave these games on console memory (recommended). See `firmware/SD_SAVES.md`. For manual copies of console-memory saves, **Manage saves** on the Start page replaces it: the BIOS Memory Manager over the SD-backed card in `/SAROO/BACKUP/CONSOLE/`, no patch, no resident code. Written and tested in `fwtest` and Mednafen's BIOS (copy both ways); the menu screen and a console have not run it. This route's hook was not built; see 8b for the boot that does install one |
+| 8b | Built as the Z panel "Saves: console memory / SD card" row (X toggles; flag file `/SAROO/SDSAVE/<product id>`): SAROO's boot, with two devices: a 64 KB system memory in `SS_SAVE.BIN` (device 0) and the emulated backup cart (device 1, one `.BUP` per save; none if `cart =` names a mode). `saturn/savemem.c`, `mcu/savemem.c`. Tested in `fwtest` and Mednafen's BIOS. On a console: OutRun (Japan) with system memory found its stock save, wrote one, and kept settings through Reset and a power cycle; Dragon Force (USA) saved to both devices. Not offered for `rom:` games or BIOS 1.03. See `firmware/SD_SAVES.md`, "Update 2026-11-03" |
 | 9 step 1 | Done (`85d06ab`): `firmware/fpga/SAVES.md`, "Verified contract" |
 | 9 step 2 | Committed (`4190182`, fix `8e4e34d`). `tb_bk` seeds 1-20 pass. Quartus setup +0.131 ns at slow 85C, a thin margin. Bitstream: `firmware/fpga/out/rtl/SSMaster.rbf`, not installed |
 | 9 step 3 | Committed (`ccc6e11`, review fixes `3f3887f`). `backup = cart`, default off. `fwtest` passes, including power cuts at every sector write. Raw card export skipped; `.BUP` not checked with a PC tool; saves written since the last flush are lost on power-off |
@@ -324,6 +325,21 @@ ssfirm. See `firmware/fpga/TESTPLAN.md`, section 6.
   menu. Reset again after 30 s. Check the card still shows and no save is lost.
 - [ ] Old bitstream: the row says "needs the new FPGA". Old MCU: "needs newer firmware".
 - [ ] With a disc in the tray (game, audio CD): it is ignored, the CD player screen shows.
+
+**Item 8b, Saves: SD card (Z panel).** Needs the new `mcuapp` and `ssfirm`.
+Run on a console only for OutRun (Japan), system memory.
+- [x] Z on a game, X: the row reads "Saves: SD card"; `/SAROO/SDSAVE/<product id>` exists.
+- [x] Dragon Force: no "not enough backup RAM" warning.
+- [x] A game saves; the save survives Reset and a power cycle (OutRun, Japan).
+- [x] A game with a stock save in `SS_SAVE.BIN` finds it (OutRun, Japan).
+- [ ] X again: console memory returns with its saves unchanged.
+- [ ] A game with the 4 MB cart mode (default) runs with the flag on.
+- [ ] Flag on with a translation pack.
+- [ ] The row on a BIOS 1.03, if one is available: it says the BIOS has no SD saves.
+- [ ] Dragon Force Suspend writes to the cart.
+- [x] A game offers both devices (system memory and the backup cart): Dragon Force, saved to both.
+- [ ] A game with `cart = 4m` and SD saves keeps its RAM cart.
+- [x] `.BUP` appears in `/SAROO/BACKUP/<id>/`: `T-12703H/DR_FORCE_00.BUP`, 18,208 bytes.
 
 **Item 10, games from `firmware/PATCH_MATRIX.md`.** About 93 of its 102 discs
 are "not tested"; a line count finds 92, so the total is not fully reconciled.
