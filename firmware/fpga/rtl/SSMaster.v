@@ -209,6 +209,9 @@ module SSMaster(
 		ale_ack <= ale_set;
 		//st_wr_start <= (ale_ack==1 && ST_WR==0);
 	end
+	reg ale_hold;
+	always @(posedge mclk)
+		ale_hold <= ale_set | ale_ack;
 	wire st_rd_start = (ale_ack==1 && ST_WR==1);
 	wire st_wr_start = (ale_ack==1 && ST_WR==0);
 
@@ -784,7 +787,12 @@ module SSMaster(
 	assign PSRAM_CS = 1'b1;
 	
 	assign SS_WAIT = ss_ram_wait;
-	assign ST_WAIT = st_ram_wait & ~ale_set & ~ale_ack;
+	// ale_ack falls on the clock edge where bus B's nwait falls. Those are two
+	// paths into this gate, so with routing skew ST_WAIT pulses high between
+	// them, and the MCU takes the pulse as ready: it reads the previous word,
+	// or sends its next write while bus B is busy, and that write is lost. So
+	// the mask stays on for one more clock, until nwait has settled.
+	assign ST_WAIT = st_ram_wait & ~ale_set & ~ale_ack & ~ale_hold;
 
 endmodule
 

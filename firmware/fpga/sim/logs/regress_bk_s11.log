@@ -1,5 +1,5 @@
 tb_bk: SEED 11, NRAND 3000
-random phase: 1791 CS1 ops, 1209 CS0 ops, 2977 MCU ops
-tb_bk: 9425 checks, 0 failed
+random phase: 1798 CS1 ops, 1202 CS0 ops, 2978 MCU ops
+tb_bk: 9464 checks, 0 failed
 RESULT PASS: 0 failures, 0 SDRAM errors
-tb_bk.v:653: $finish called at 1108750600 (1ps)
+tb_bk.v:662: $finish called at 1109141560 (1ps)

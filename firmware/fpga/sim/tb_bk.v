@@ -59,6 +59,14 @@ module tb_bk;
 	wire[1:0] sd_ba, sd_dqm;
 	wire[15:0] sd_dq;
 
+	// ST_WAIT's mask must still be on when bus B's nwait falls, or routing skew
+	// between the two can pulse ST_WAIT high (seen on the cart: stale reads, lost
+	// writes).
+	integer wait_hazards = 0;
+	always @(negedge dut._mh.busb.nwait)
+		if(dut.ale_hold!==1'b1)
+			wait_hazards = wait_hazards + 1;
+
 	SSMaster dut(
 		.CLK_50M(clk),
 		.SD_CKE(sd_cke), .SD_CLK(sd_clk), .SD_CS(sd_cs), .SD_WE(sd_we), .SD_CAS(sd_cas),
@@ -634,6 +642,7 @@ module tb_bk;
 		#5000;
 		all_words_match;
 		check(mem.errors == 0, "SDRAM model protocol errors", mem.errors, 0);
+		check(wait_hazards == 0, "ST_WAIT mask off when nwait falls", wait_hazards, 0);
 
 		//-------------------------------------------------
 		// 8. disabling again: CS1 back to the old answers, card kept

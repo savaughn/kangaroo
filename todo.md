@@ -219,10 +219,36 @@ has run in any emulator.
 | 9 step 4 | Yours: hardware bring-up. Needs the new bitstream, `backup = cart` and new `mcuapp`/`ssfirm` |
 | 10 | Test list below. Nothing run |
 
+## Hardware result, 2026-11-02: do not flash the item 9 bitstream
+
+`firmware/fpga/out/rtl/SSMaster.rbf` (`8e4e34d`) corrupts SDRAM on the cart. With
+it, garbled menu text, "Can't open this image", the system menu and a hang at
+start-up. The MCU-side test (`mcu/bootdiag.c`, `BOOT_DIAG`) read about 15,700 of
+524,288 words wrong and `ssfirm` about 6,150 of 484,246 bytes wrong. The same test
+on shipped v0.9: 0 wrong on both, and the flash path was clean on both.
+
+Cause: a glitch on `ST_WAIT`, not SDRAM. `ale_ack` and bus B's `nwait` both drive
+that gate and change on the same clock edge. Their paths to the pin differ by 0.09
+ns in the good build (`203ed26`) and 1.6 ns in the bad one (slow 85C), and
+`SSMaster.sdc` has no output delays, so nothing checks that. The test's values fit:
+wrong-once reads return the previous word, and wrong-twice words mostly hold the
+last test's data (lost writes). Fixed with `ale_hold`, which keeps the mask on one
+more clock. `tb_bk` now checks this and fails on the old logic. The new build
+(setup +0.200 ns) is in `firmware/fpga/out/rtl/`. On the cart (2026-11-03) the
+MCU-side test reads 0 wrong in SDRAM and `ssfirm`, the menu comes up, and the
+scan finds 107 games with no bad paths. Games and the save checks below have
+not run on it yet.
+
+Recovered with `BOOT_RECOVER`, which writes `/SAROO/recover/SSMaster.rbf` at
+power-on and reads it back. The cart then went to `SSMaster_new_scheduler.rbf`
+(`203ed26`) through Update FPGA, and Metal Slug boots and plays. Item 9 and Manage
+saves can't be tested on it. `install.sh` no longer stages a bitstream unless
+`FPGA_RBF` is set.
+
 ## Known limits and open points
 
-- `mcuapp.bin` is 64,036 of 65,536 bytes, so 1,500 bytes are left. The rip would
-  not fit as planned.
+- `mcuapp.bin` is 64,116 of 65,536 bytes, so 1,420 bytes are left. The rip's MCU
+  commands would use part of that; saves come first.
 - Regression (`firmware/fpga/sim/regress.sh`): all `new_*` and `bk_*` runs pass.
   `tb_bk` covered seeds 1-20 at `8e4e34d`.
 - Review, not proven: with the window on, `bk_map` stays high one clock after CS0
