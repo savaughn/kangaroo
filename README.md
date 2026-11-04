@@ -26,11 +26,9 @@ The main push for this firmware is translation. Kangaroo loads `.eng` translatio
   menu instead.
 - **Drive-off cart boot (`cart_boot = 1`).** Boots an SD-card game so the
   console's CD drive stays silent after the reset. Set globally or per game
-  in `saroocfg.txt`. Verified on hardware with OutRun (Japan), which plays
-  with CD audio.
+  in `saroocfg.txt`.
 - **Optional FPGA SDRAM scheduler** (`firmware/fpga/`). Lets games that
-  SAROO patches for ASR timing run unpatched. Six such games run on hardware;
-  on the stock bitstream, five of them fail.
+  SAROO patches for ASR timing run unpatched.
 
 **Translations**
 
@@ -41,8 +39,7 @@ The main push for this firmware is translation. Kangaroo loads `.eng` translatio
   untranslated.
 - **Pick a pack per game (Z).** On a game row, Z lists Automatic, None and each
   matching pack. The choice is saved in `/SAROO/trans.txt`.
-- The pack check and the Z panel have not run on hardware yet. Packs are
-  optional: a normal build needs none. Format and limits are in
+- Packs are optional: a normal build needs none. Format and limits are in
   [`firmware/TRANSLATION.md`](firmware/TRANSLATION.md).
 
 **Menu**
@@ -57,7 +54,7 @@ The main push for this firmware is translation. Kangaroo loads `.eng` translatio
 - Boot log of the CD-block commands, written to `/SAROO/fw_bootlog.txt`.
 - Start page **Manage saves** opens the BIOS Memory Manager over a card kept in
   `/SAROO/BACKUP/CONSOLE/`, so console saves can be copied to the SD card by
-  hand. Needs the new bitstream and firmware; not run on a console.
+  hand. Needs the new bitstream and firmware.
 
 **Saves**
 
@@ -71,9 +68,7 @@ The main push for this firmware is translation. Kangaroo loads `.eng` translatio
     with the setting unless `saroocfg.txt` names a cart mode for the game.
 
   There are no per-game patches. This boot skips the BIOS's disc checks,
-  including the region check. Tested on a Saturn: OutRun (Japan) found its stock
-  save and kept its settings through a Reset and a power cycle, and Dragon Force
-  (USA) wrote to both devices.
+  including the region check.
 - **Limits.** For a game that needs the RAM cart, set `cart = 4m` in
   `saroocfg.txt` before switching it to SD saves; otherwise it boots without
   one. A game with a `cart =` line gets system memory only. BIOS 1.03 has no SD
@@ -98,16 +93,11 @@ The main push for this firmware is translation. Kangaroo loads `.eng` translatio
 - Ripping a disc in the drive to the SD card. The plan is now a homebrew disc
   image in `/SAROO/ISO/Disc Ripper/`, not a menu feature, and it is on hold
   ([`firmware/RIP_TO_SD.md`](firmware/RIP_TO_SD.md)). Only its measuring step,
-  **Drive diagnostics** on the Start page, is written; it has not run on
-  hardware.
-- Time played per game. The plan is a draft in
-  [`firmware/PLAY_TIME.md`](firmware/PLAY_TIME.md); nothing is implemented.
-- MCU app and ssfirm updates from the Start page are written and pass the
-  emulator test, but have not run on hardware
+  **Drive diagnostics** on the Start page, is written.
+- Time played per game ([`firmware/PLAY_TIME.md`](firmware/PLAY_TIME.md)).
+- Updating the MCU app and ssfirm from the Start page
   ([`firmware/FIRMWARE_UPDATE.md`](firmware/FIRMWARE_UPDATE.md)). `install.sh`
   is still the way to install the first time.
-- Loading Dragon Force's saves back, its Suspend option, RAM-cart games with SD
-  saves on, and Manage saves have not run on a Saturn.
 
 See [`firmware/README.md`](firmware/README.md) for the details and limits of
 each feature.
@@ -172,7 +162,7 @@ hangs at "Game Booting" (see
 as a Windows-only installer that people usually run in a VM; `build.sh`
 builds those same versions natively on macOS instead.
 
-Tested on macOS 13.6 / Apple Silicon (arm64). Needs Xcode command line tools
+Built on macOS with Apple Silicon (arm64). Needs Xcode command line tools
 and Homebrew `automake` (only for its modern `config.guess`/`config.sub`).
 
 ```bash
