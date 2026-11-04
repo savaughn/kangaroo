@@ -21,10 +21,10 @@ make -C saturn       # -> saturn/ssfirm.bin
 ./install.sh --restore
 ```
 
-`install.sh` also stages the FPGA bitstream (`fpga/out/rtl/SSMaster.rbf`, or
-`FPGA_RBF=...`) as `/SAROO/update/SSMaster.rbf` and ejects the card when it
-finishes. Flash it from the Start page (Start > Update FPGA now), then power
-cycle. `--restore` ejects the card too.
+`install.sh` ejects the card when it finishes, and so does `--restore`. With
+`FPGA_RBF=/path/to/SSMaster.rbf` it also stages that bitstream as
+`/SAROO/update/SSMaster.rbf`; nothing is staged without it. Flash it from the
+Start page (Start > Update FPGA now), then power cycle.
 
 ## How a game boots
 
