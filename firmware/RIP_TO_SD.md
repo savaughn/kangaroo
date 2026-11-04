@@ -1,163 +1,159 @@
 # Rip a disc to the SD card (plan, for review)
 
 Status: proposal, on hold (saves come first). Phase 1 (measure, read the TOC) is
-written and awaits a hardware reading; nothing else is implemented. Written 2026-11-01 from a read
-of `saturn/cdboot.c`, `mcu/disc.c`, `mcu/fw.h`, `saturn/menu.c` and
-`fpga/DESIGN.md`. Nothing here has run on hardware.
+written and awaits a hardware reading; nothing else is implemented. Rewritten
+2026-11-02 from a read of `saturn/cdboot.c`, `saturn/menu.c`, `saturn/sysid.S`,
+`mcu/main.c`, `mcu/disc.c` and `mcu/fw.h`. Nothing here has run on hardware. Code
+sizes are estimates.
+
+The earlier version of this plan put the ripper in the menu. It is replaced: the
+menu would have to give up its free space, and every ripper change would mean a
+new `ssfirm`.
 
 ## Framing
 
-Kangaroo serves games from images on the SD card (`/SAROO/ISO`, read by
-`mcu/disc.c`). A rip is the reverse: copy a disc that is in the Saturn's own
-drive onto the SD card, so the image can be played later through the cart
-with the same code path. The result should be an ordinary Redump-style
-`.cue` + `.bin` pair, so a folder made by a rip plays without any conversion
-and can be copied off the card to a PC.
+The ripper is a small homebrew Saturn program on a disc image, in
+`/SAROO/ISO/Disc Ripper/`. It appears in the game list and boots like any game,
+through the emulated CD block. Then it switches to the Saturn's real drive and
+copies the disc in it to the SD card, as an ordinary `.cue` + `.bin` pair that
+plays through the same code path and can be copied to a PC.
 
-The cart cannot do this by itself. While the Saturn's drive is in use, the
-FPGA hands the bus back to the real CD block (see "Boot the CD in the drive"
-in `firmware/README.md`). The cart never sees the disc's data. So the
-Saturn has to read the sectors, and the cart has to store them.
+The cart can't do this alone. While the real drive is in use, the FPGA hands the
+bus back to the real CD block, so the cart never sees the disc's data
+("Boot the CD in the drive" in `firmware/README.md`). The Saturn has to read the
+sectors and the MCU has to store them, because only the MCU reaches the SD card.
+
+## Flow
+
+1. The menu mounts the ripper's image and the BIOS boots it. Nothing new is
+   needed in the menu.
+2. The program sets `SS_CTRL = CS0_RAM4M`, as `menu.c` does at start-up: `SAROO_EN`
+   clear for the real CD block, and the 4 MB mode for the buffer below. It doesn't
+   rely on the game's cart setting, which can be mode 00 when `backup = cart` is
+   global.
+3. It asks for a disc and waits for a button. Nothing starts by itself, because
+   the ripper goes in Recent like any game, so Run last game or autostart can
+   launch it.
+4. It authenticates the disc (`cdboot_auth`), reads the TOC (`cdboot_read_toc`) and
+   the IP header, and shows the title, the track count and the size.
+5. It reads sectors into the buffer and has the MCU write them.
+6. It writes the `.cue` last, removes the `.rip` marker and offers another disc.
+   Reset returns to the menu, as from any game.
 
 ## Data path
 
 ```
- Saturn drive -> CD block -> SH-2 (ssfirm, reads sectors) -> bulk channel -> MCU -> SD
+ Saturn drive -> CD block -> SH-2 (ripper) -> cart SDRAM -> MCU -> SD
 ```
 
-### 1. Saturn reads the disc
+### Saturn reads the disc
 
-`saturn/cdboot.c` already does the hard part. `cdboot_read_ip` plays FAD 150,
-waits for sectors in selector 0, and copies them out of the CD block data
-port `CDB_DATA` (0x25818000) with the Get Sector Data command (0x6300). A rip
-uses the same commands in a loop:
+The same commands as `cdboot_read_ip`, in a loop: play from the start FAD, wait for
+sectors in the selector, pull them from `CDB_DATA` (0x25818000) with Get Sector
+Data (0x6300), check HIRQ and the status for errors.
 
-- Set the sector length to the full raw 2352 bytes with `cd_set_size`. The
-  code for 2352 is not in the source yet: `cdboot.c` uses `cd_set_size(0)`
-  for normal reads and `cd_set_size(3)` during authentication, and the
-  meaning of each code must be taken from the CD block manual before use.
-- Read the table of contents first, to get each track's start, end, and
-  whether it is audio or data. `cdboot.c` does not issue a TOC command
-  yet; its command code must come from the CD block manual too.
-- For each track, play or seek to the start FAD and pull sectors in order
-  with Get Sector Data, checking HIRQ and the status for read errors.
-- Use Put Sector Data and the selector reset only if the CD block needs
-  them back for the BIOS; a rip should not leave the disc state changed
-  for the next boot.
+- `cd_set_size` has to select raw 2352-byte sectors. `cdboot.c` only uses codes 0
+  and 3; the code for 2352 must come from the CD block manual.
+- A 1x read is 75 sectors/s (176 KB/s) and a 2x read 150 sectors/s (353 KB/s), so
+  650 MB takes about 74 or 37 minutes. The progress screen has to show this.
 
-Throughput is set by the drive, not the code. A CD-ROM at 1x streams about
-176 KB/s (75 sectors/s of 2352 bytes), so a 650 MB disc takes about 74 min
-at 1x and about 37 min at 2x. The Saturn drive reads at 1x or 2x, so the
-rip takes that long, and the progress screen has to show it.
+### The buffer
 
-### 2. Saturn sends sectors to the MCU
+A ring in cart SDRAM at offset `0x200000`, Saturn `0x22200000`, which
+`Drive diagnostics` already uses and which nothing else in the tree does. It holds
+27 slots of 32 sectors in 2 MB.
 
-This is the open problem. The only Saturn-to-MCU channel in the code today
-is the 16-bit mailbox: `SS_CMD`/`SS_ARG` in `saturn/menu.c` `ss_call()` and
-`mcu/fw.h`. Each `ss_call` is a full register round trip with a wait for
-`SS_CMD` to clear. One raw sector is 1176 words, so a 650 MB disc is about
-390 million mailbox words. Even at a few microseconds each, that is far
-slower than the drive. The mailbox can carry commands ("start track 3", "sector
-5000 done") but not the sector data.
+32 raw sectors are 75,264 bytes, exactly 147 SD blocks, so each write stays on a
+512-byte boundary. 27 slots hold about 5.8 s at 2x, to ride out SD write pauses.
 
-Options, in order of preference:
+This is option A of the earlier plan and needs no FPGA change. If the reading rules
+it out, the fallback is a 1x read, then a FIFO in the FPGA. The mailbox can carry
+commands but not data: one sector is 1,176 words.
 
-- **A. Shared buffer in SDRAM.** The Saturn writes a sector block to a
-  reserved SDRAM window through the FPGA; the MCU reads it through the
-  existing bus and writes it to SD. This needs a new window in
-  `fpga/DESIGN.md`'s memory map and a scheduler client for it. It is the
-  same kind of client as the backup-RAM window in `fpga/SAVES.md`, so the
-  two should be designed together.
-- **B. FIFO in the FPGA.** The Saturn writes words into a FIFO register and
-  the MCU drains it. Smaller than A, but it has to keep up with the SH-2 and
-  the SD writes, so it needs a flow-control flag in the mailbox.
-- **C. Mailbox with ack per block.** Keep the mailbox and send one sector per
-  handshake. Only viable if measurement shows the round trip is much faster
-  than assumed. Measure it first; it is the cheapest to try.
+### MCU writes the file
 
-Recommend measuring C on hardware (one `ss_call` round-trip time, measured
-with the Saturn timer `SS_TIMER`) before choosing A or B. The answer decides
-whether the FPGA needs work.
+Three new commands, the only change to `mcuapp`. Roughly 300-600 of the 1,420 free
+bytes, to be measured when built. Saves come first: if fixing them on hardware needs
+that room, the ripper waits.
 
-### 3. MCU writes the image
+| Command | Argument | Does |
+|---|---|---|
+| `MC_FILE_OPEN` | 0 create, 1 append | Opens the path at `MSG_ADDR`, making its folder. Reply 0, or negative |
+| `MC_FILE_WRITE` | slot number | Writes one 75,264-byte slot, then syncs if asked. Reply 0, or negative |
+| `MC_FILE_CLOSE` | none | Closes. Reply 0, or negative |
 
-- The MCU receives the block, appends its bytes to the open `.bin`, and
-  adds the sector's position to the `.cue` index as it goes.
-- Writes are done in large chunks (a few sectors per `f_write`), not one
-  sector at a time, so the SD card's write latency does not gate the drive.
-- The `.cue` is written last, after the `.bin` closes, so a half-written rip
-  never looks complete.
+The commands know nothing about ripping. The ripper builds the `.cue` and the `.rip`
+marker itself and writes them through the same commands, with a byte count in the
+buffer for those short files. An old `mcuapp` answers -1, and the ripper says it
+needs newer firmware.
+
+`ss_call` waits for the MCU, and an SD pause there would stall the read. The ripper
+posts a write and goes on reading, checks `SS_CMD` between sectors, and only blocks
+when the ring is full. If the CD block's buffer fills meanwhile, the read slows but
+loses nothing, assuming the CD block stops taking sectors; check this on hardware.
 
 ## Output format
 
 ```
-/SAROO/ISO/<Game name>/<Game name>.cue
-/SAROO/ISO/<Game name>/<Game name>.bin
+/SAROO/ISO/<Title>/<Title>.cue
+/SAROO/ISO/<Title>/<Title>.bin
+/SAROO/ISO/<Title>/<Title>.rip     while unfinished
 ```
 
-- Track 1 is the data track. Audio tracks are stored as raw 2352-byte
-  sectors with `TRACK NN AUDIO`, which `parse_cue` in `mcu/disc.c` already
-  reads.
-- The 2-second pregap on track 1 is written as zeros, matching what
-  `emu/mkdisc.py` does for synthetic discs. Pregaps for later tracks follow
-  the `.cue` `INDEX 00` and `INDEX 01` values the rip measured.
-- The folder name comes from the disc's IP header (the product number and
-  title at `IP+0x20` to `IP+0x40`), with a fallback to the timestamp if the
-  header is unreadable. The name is sanitised for FAT32.
-- Subchannel (Q) data is not stored. Redump-style images do not need it for
-  these games, and `disc.c` does not read it. This should be confirmed on
-  one known-good copy before it is relied on.
+- One `.bin` with all tracks. `parse_cue` in `mcu/disc.c` reads `FILE`, `TRACK`,
+  `INDEX` and `PREGAP`; a Redump-style multi-file layout isn't needed.
+- The 2-second pregap on track 1 is written as zeros, as in `emu/mkdisc.py`.
+- The name comes from the IP header (title, product number and disc number),
+  sanitised for FAT32, with a fallback if it can't be read. Two discs of a set must
+  not collide.
+- Subchannel data isn't stored. `disc.c` doesn't read it.
 
-## Menu flow
+## The image
 
-- A new entry in the **All** list, next to **Boot the CD in the drive**:
-  **Rip the CD to SD**. It runs only when the drive holds a disc.
-- The screen shows the disc's title, the track being read, sectors done out
-  of total, the current speed, and an estimate of time left.
-- Pressing a button cancels. A cancelled rip leaves its folder with a `.rip`
-  marker file, and the menu lists it as incomplete. It can be resumed from
-  the last whole sector written, or deleted.
-- Errors are retried a fixed number of times per sector (proposal: 8) before
-  the sector is written as zeros and logged to `/SAROO/fw_bootlog.txt`.
-  The `.cue` notes the bad sector range so the image can be checked.
+A new folder, `firmware/ripper/`, with its own Makefile and linker script, sharing
+`cdboot.c`, `hal.c`, `conio.c` and the Latin font from `saturn/` at build time. It
+needs no CJK font.
 
-## Failure and power loss
+- The IP header reuses what `saturn/sysid.S` includes from `saturn/sega/`: the
+  security code and all the area codes, so any console boots it. `emu/mkdisc.py`
+  writes only a header and isn't bootable.
+- A new builder makes the `.cue` and `.bin`. How the BIOS finds the first-read file
+  on a disc must be taken from a known image and checked in Mednafen.
+- Give it a distinct product ID, so `saroocfg.txt` can address it. With `backup =
+  cart` global it would otherwise mount an empty card for that ID: set `backup = off`
+  for the ID, or accept the empty folder.
 
-- A power loss mid-rip leaves the `.rip` marker and a partial `.bin`. The
-  menu treats it as incomplete. A resume starts at the last sector recorded
-  in the marker, which the MCU writes every few megabytes after a
-  `f_sync`.
-- The `.cue` is only written after the `.bin` is complete, so a partial rip
-  is never mounted as a game.
-- The Saturn is never reset during a rip. The menu reads the TOC and the
-  sectors without `SYSRES`.
+## Failure and resume
 
-## Testing
-
-1. **Hardware, drive only.** Rip a known Redump disc that is also on the SD
-   card, then compare the two images with `cmp` or a hash over each track.
-   This is the real test; the emulator cannot read a physical disc.
-2. **Hardware, channel.** Measure the `ss_call` round trip (C above) and,
-   once A or B exists, the sustained block rate into the MCU. Check that
-   the SD card keeps up at 2x.
-3. **`fwtest.py`.** Unit coverage for the MCU side: the cue writer, the
-   resume marker, and the rule that `.cue` appears only after `.bin`.
-4. **Mednafen.** Mednafen can serve a synthetic CD and report the same TOC
-   and sector order, so the Saturn-side read loop can be checked against a
-   known image before it touches hardware. It cannot check the drive timing.
+- A bad sector is retried 8 times (proposal), then written as zeros and listed in a
+  log beside the image. The final screen says the rip isn't clean.
+- The `.rip` marker holds the last sector known to be on the card, updated every
+  few MB after a sync. On a matching disc the ripper offers to resume from there.
+- The `.cue` appears only after the `.bin` is complete, so a partial rip can't
+  mount as a game.
+- A button cancels and leaves the marker.
+- The ripper compares the size from the TOC with the free space before starting, if
+  the MCU's bytes allow it; otherwise a full card shows as a write error.
 
 ## Risks
 
-- **The channel is the schedule.** If the mailbox is too slow and the FPGA
-  needs a window or FIFO, this feature waits on FPGA work. Most of the
-  Saturn and MCU code can be written before that.
-- **Copy protection.** Some discs read differently on each pass, or hide
-  sectors from a plain read. A rip of such a disc will not match a dump.
-  The feature should say so instead of claiming a good rip.
-- **Drive wear.** Long reads on an old drive are slow and may fail. The
-  retry and cancel paths matter more here than anywhere else in the menu.
-- **SD write speed.** A slow card limits the rip more than the drive does on
-  a 2x read. The progress screen should show the bottleneck.
+- **The channel.** Only a hardware reading shows whether this path sustains 353
+  KB/s beside the SD writes. Phase 1 measures the Saturn's side, not the MCU's.
+- **Audio tracks.** `cdboot.c` only reads data. Whether CD audio can be routed to
+  the selector, rather than only to the audio output, must come from the manual and
+  a test. If not, the ripper does data tracks only and says so, which breaks games
+  with CD music.
+- **Mailbox during a game.** `svc_thread` handles commands in a loop and the
+  diagnostics use the mailbox with the real drive selected, but no game has sent one
+  after a boot. Test it in phase 2. A Reset within 30 s of the boot has the
+  hidden-header behaviour noted for Manage saves.
+- **Copy protection.** The rip can't copy the ring, and doesn't need to: images play
+  through the emulated CD block. A disc that hides sectors from a plain read won't
+  match a dump, and the screen shouldn't claim a good rip.
+- **New rips in the list.** Check whether the menu rescans `/SAROO/ISO` on Reset, or
+  only at power-on.
+- **Drive wear, slow cards.** Long reads on an old drive are slow and may fail. The
+  progress screen should show when the SD card is what limits the rate.
 
 ## Phase 1 diagnostics (written)
 
@@ -169,20 +165,18 @@ Start page, **Drive diagnostics** (`diag_run` in `saturn/menu.c`,
   `SSMaster.v` adds 1 every 100 FPGA clocks and the FPGA clock is the 50 MHz
   oscillator times 2 (`mainpll.v`). That comes from the RTL, not a
   measurement; the log also gives the ticks counted during a 20 ms `msleep`
-  (timed by the SH-2's FRT), which should read near 20000. This is option C's
-  measurement.
+  (timed by the SH-2's FRT), which should read near 20000.
 - Bursts 16-bit reads, then writes, then a checked read-back over 2048 words
   x 8 passes at Saturn `0x22200000` (SDRAM offset `0x200000`), from loops
   copied to work RAM so instruction fetches stay off the A-bus. The area is
   unused by the code in the tree (the list/meta/message/info/log/path blocks
   are at `0x80000`-`0xc7000`, the RAM cart at `0x400000`-`0x7fffff`, packs at
-  `0x800000` up, `ssfirm.bin` and its font below `0x76000`); the test saves
-  what it overwrites and puts it back. The window is the one the menu already
-  uses, so this measures option A's path with no FPGA change. The code shows
-  only that the path exists and what it will report; the rate it can sustain
-  next to the SD writes and the 1x/2x drive is not known until it runs. Read
-  and write are not the whole story for A: the MCU's side of the same memory
-  (a `f_write` from it) is not measured here.
+  `0x800000` up, `ssfirm.bin` and its font below `0x80000`); the test saves
+  what it overwrites and puts it back. This measures the buffer's Saturn side with
+  no FPGA change. The code shows only that the path exists and what it will report;
+  the rate it can sustain next to the SD writes and the 1x/2x drive is not known
+  until it runs. The MCU's side of the same memory (a `f_write` from it) is not
+  measured here.
 - Reads the TOC from the real drive: drive on, wait for it to settle, Get
   TOC (`0x0200`), 102 words of 32 bits from the data port, End Transfer. A
   disc that is still being read answers with the WAIT flag and is asked again
@@ -195,20 +189,27 @@ Start page, **Drive diagnostics** (`diag_run` in `saturn/menu.c`,
 
 ## Phasing
 
-1. Measure the mailbox round trip on hardware and read the TOC from the
-   drive into the boot log. Nothing written to SD yet.
-   **Code written, not run on hardware.** See "Phase 1 diagnostics" below.
-2. Saturn read loop for one data track, sending to the MCU through the
-   chosen channel. Write a `.bin` only; compare against a known image.
-3. Full disc: all tracks, audio, the `.cue`, the `.rip` marker and resume.
-4. Menu entry, progress screen, cancel, and error logging.
-5. Hardware pass over a set of discs, including one audio CD and one
-   disc that fails retry.
+1. Run Drive diagnostics on hardware and read the log. **Code written, not run on
+   hardware.**
+2. A bootable image that prints a line, sends one `MC_DIAG` after the boot, switches
+   to the real drive and reads its TOC. Mednafen first for the boot, then hardware.
+3. The file commands, with a test in `fwtest.py`. Write a test pattern from the
+   Saturn and measure the rate into the SD card.
+4. One data track to a `.bin`. Compare it with a known image of the same disc.
+5. All tracks, audio if it can be read, the `.cue`, the marker and resume.
+6. Progress screen, cancel, error log. A hardware pass over a set of discs, including
+   an audio CD and a disc that fails retries.
+
+## Testing
+
+1. **Hardware.** Rip a known Redump disc that is also on the SD card, then compare
+   each track with `cmp` or a hash. This is the real test.
+2. **`fwtest.py`.** The MCU commands: create, append, full card, old-MCU reply.
+3. **Mednafen.** The boot through our CD-block code, the screens, and the read loop
+   against a synthetic disc. It can't check the real drive's timing.
 
 ## Open questions
 
-- Which channel (A, B or C) once the round-trip time is known.
-- Whether the rip should keep Q data for discs that need it (none of the
-  current targets appear to).
-- Whether a rip should also write the `saroocfg.txt` entry, or whether that
-  stays a manual step.
+- The raw sector size code, and whether audio can be read.
+- Whether a rip should also write a `saroocfg.txt` entry, or that stays manual.
+- Whether the ripper image ships in the install or is copied by hand.

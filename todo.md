@@ -109,11 +109,13 @@ Test: hardware and Mednafen (`--eng`).
 
 From [firmware/RIP_TO_SD.md](firmware/RIP_TO_SD.md).
 
-- Needs a bulk channel. The mailbox is too slow for sector data (about 390
-  million words for a 650 MB disc). Options are an SDRAM window (A) or a FIFO
-  (B) in the FPGA, chosen after item 2.
-- Then: the Saturn read loop, the cue writer, the resume marker, the menu
-  entry and progress screen, and cancel and error logging.
+- Now a homebrew disc image in `/SAROO/ISO` that boots like a game, then copies
+  the disc in the real drive. No menu change.
+- Needs three MCU file commands (roughly 300-600 bytes, estimated) and a read
+  rate from item 2. The buffer is cart SDRAM, with a FIFO in the FPGA as the
+  fallback.
+- Then: the image builder, the read loop, the cue writer, the resume marker,
+  the progress screen, and cancel and error logging.
 - Hardware only for the drive, so test with a known Redump disc and compare
   with `cmp`.
 
