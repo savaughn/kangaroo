@@ -1,6 +1,8 @@
 # Kangaroo
 
-Now that I have fully embraced the era of AI slop-fest, I present to you, reader, a patch-free firmware for the [SAROO](https://github.com/tpunix/SAROO) Saturn flash cartridge. Kangaroo works by making the cartridge's emulated CD block behave like a real Saturn drive — true seek times, BUSY windows, sector-rate streaming, 4.45 s authentication — so games boot through the stock BIOS with no patches.
+Now that I have fully embraced the era of AI slop-fest, I present to you, reader, a patch-free firmware for the [SAROO](https://github.com/tpunix/SAROO) Saturn flash cartridge. Kangaroo's priority is that games launch through the stock BIOS with no patches to the BIOS or the game. To make that work, the cartridge updates its CD-block timings to emulate a real Saturn disc drive: true seek times, BUSY windows, sector-rate streaming, and 4.45 s authentication.
+
+The main push for this firmware is translation. Kangaroo loads `.eng` translation packs built with [roo.lang](https://github.com/savaughn/roo.lang) for games on the SD card. A pack adds its own code to the game, so a translated game is the one case where Kangaroo changes game code.
 
 <img width="960" height="720" alt="image-1793516716156" src="https://github.com/user-attachments/assets/267310d9-5e61-4f94-bbd6-0cc1a80a7a33" />
 
@@ -9,8 +11,9 @@ Now that I have fully embraced the era of AI slop-fest, I present to you, reader
 **Booting games**
 
 - **Patch-free SD-card games.** Games in `/SAROO/ISO` boot through the stock
-  BIOS with no BIOS or game patches. The MCU models a real drive's seek
-  times, BUSY windows, sector streaming and authentication.
+  BIOS with no BIOS or game patches, unless a translation pack is loaded for
+  them. The MCU models a real drive's seek times, BUSY windows, sector
+  streaming and authentication.
 - **Region-free SD-card games.** The menu reads the console's area code and
   passes it to the MCU. If a disc's IP doesn't list that area, the MCU
   rewrites the area fields in the sectors it serves, so the BIOS accepts the
@@ -28,6 +31,19 @@ Now that I have fully embraced the era of AI slop-fest, I present to you, reader
 - **Optional FPGA SDRAM scheduler** (`firmware/fpga/`). Lets games that
   SAROO patches for ASR timing run unpatched. Six such games run on hardware;
   on the stock bitstream, five of them fail.
+
+**Translations**
+
+- **`.eng` translation packs for SD-card games.** A pack is found next to the
+  game's `.cue` or `.iso`, or in `/SAROO/TRANS/`. The loader checks the product
+  and version, the boot-sector and file CRCs and the entry bytes before it
+  uses a pack. A pack that fails a check is not used, and the game boots
+  untranslated.
+- **Pick a pack per game (Z).** On a game row, Z lists Automatic, None and each
+  matching pack. The choice is saved in `/SAROO/trans.txt`.
+- The pack check and the Z panel have not run on hardware yet. Packs are
+  optional: a normal build needs none. Format and limits are in
+  [`firmware/TRANSLATION.md`](firmware/TRANSLATION.md).
 
 **Menu**
 
