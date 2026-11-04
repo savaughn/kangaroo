@@ -55,39 +55,59 @@ The main push for this firmware is translation. Kangaroo loads `.eng` translatio
 - **Cart LED switch** on the Start page turns both debug LEDs off or on. The
   choice is saved in `/SAROO/leds.txt` and survives a power cycle.
 - Boot log of the CD-block commands, written to `/SAROO/fw_bootlog.txt`.
+- Start page **Manage saves** opens the BIOS Memory Manager over a card kept in
+  `/SAROO/BACKUP/CONSOLE/`, so console saves can be copied to the SD card by
+  hand. Needs the new bitstream and firmware; not run on a console.
+
+**Saves**
+
+- **SD saves per game.** On a game row, press Z, then X, to switch **Saves**
+  between console memory (the default) and the SD card. A game set to SD card
+  gets two devices:
+  - A 64 KB system memory, a slot of SAROO's `SS_SAVE.BIN`, so saves made with
+    stock SAROO are found.
+  - An emulated 512 KB backup cart, one file per save at
+    `/SAROO/BACKUP/<product id>/NAME.BUP`. It needs the new bitstream. It comes
+    with the setting unless `saroocfg.txt` names a cart mode for the game.
+
+  There are no per-game patches. This boot skips the BIOS's disc checks,
+  including the region check. Tested on a Saturn: OutRun (Japan) found its stock
+  save and kept its settings through a Reset and a power cycle, and Dragon Force
+  (USA) wrote to both devices.
+- **Limits.** For a game that needs the RAM cart, set `cart = 4m` in
+  `saroocfg.txt` before switching it to SD saves; otherwise it boots without
+  one. A game with a `cart =` line gets system memory only. BIOS 1.03 has no SD
+  saves, and `rom:` games don't get them either. An SD game can't see saves in
+  the console's own memory. Power cut during a system-memory save can damage
+  that game's slot. Details are in
+  [`firmware/SD_SAVES.md`](firmware/SD_SAVES.md) and
+  [`firmware/fpga/SAVES.md`](firmware/fpga/SAVES.md).
 
 **Install**
 
 - `firmware/install.sh` copies the firmware to the card, keeps SAROO's own
-  files as `*_saroo.bin`, stages the FPGA update, and ejects the card.
-  `--restore` puts SAROO's files back.
+  files as `*_saroo.bin`, and ejects the card. It stages an FPGA bitstream
+  only when `FPGA_RBF` is set, so a bitstream goes through the SDRAM check
+  before it reaches a card. `--restore` puts SAROO's files back.
+- Debug builds in `firmware/mcu/bootdiag.c`: a read-only flash and SDRAM test,
+  an FPGA recovery build that flashes `/SAROO/recover/SSMaster.rbf` at power-on,
+  and boot log history. None is in a normal build.
 
 **Not yet**
 
-- Ripping a disc in the drive to the SD card is planned
+- Ripping a disc in the drive to the SD card. The plan is now a homebrew disc
+  image in `/SAROO/ISO/Disc Ripper/`, not a menu feature, and it is on hold
   ([`firmware/RIP_TO_SD.md`](firmware/RIP_TO_SD.md)). Only its measuring step,
   **Drive diagnostics** on the Start page, is written; it has not run on
   hardware.
-- Saves on the SD card are written for the emulated backup cartridge
-  (`backup = cart` in `saroocfg.txt`, needs the new FPGA bitstream) and pass the
-  emulator test, but have not run on a console. Without that setting saves go
-  to console memory ([`firmware/fpga/SAVES.md`](firmware/fpga/SAVES.md)).
-  A per-game **Saves** row on the Z panel (X toggles) instead gives a game two
-  devices on the SD card: a 64 KB system memory, a slot of SAROO's
-  `SS_SAVE.BIN` (so saves made with stock SAROO are found), and the emulated
-  backup cart, with one file per save. The cart comes with it unless
-  `saroocfg.txt` names a cart mode for the game. Tested in `fwtest` and
-  Mednafen's BIOS, and on a console: OutRun (Japan) with system memory, and Dragon
-  Force (USA) saving to both
-  ([`firmware/README.md`](firmware/README.md), [`firmware/SD_SAVES.md`](firmware/SD_SAVES.md)).
-  **Manage saves** on the Start
-  page opens the BIOS Memory Manager over a card kept in
-  `/SAROO/BACKUP/CONSOLE/`, so their saves can be copied to the SD card by hand
-  (new bitstream and firmware; not run on a console).
+- Time played per game. The plan is a draft in
+  [`firmware/PLAY_TIME.md`](firmware/PLAY_TIME.md); nothing is implemented.
 - MCU app and ssfirm updates from the Start page are written and pass the
   emulator test, but have not run on hardware
   ([`firmware/FIRMWARE_UPDATE.md`](firmware/FIRMWARE_UPDATE.md)). `install.sh`
   is still the way to install the first time.
+- Loading Dragon Force's saves back, its Suspend option, RAM-cart games with SD
+  saves on, and Manage saves have not run on a Saturn.
 
 See [`firmware/README.md`](firmware/README.md) for the details and limits of
 each feature.
@@ -107,7 +127,9 @@ separate private [roo.lang repository](https://github.com/savaughn/roo.lang).
 Kangaroo retains the game-independent `.eng` loader; see
 [the loader reference](firmware/TRANSLATION.md) for its format and limits.
 
-The upstream `SAROO/` and `reference/` clones, the built toolchain.
+The upstream `SAROO/` and `reference/` clones and the built toolchain
+(`toolchain/sh-elf/`) are git-ignored. The firmware build needs `SAROO/`
+(its `Firm_MCU` sources) and the toolchain.
 
 ## Built on SAROO
 
@@ -169,8 +191,9 @@ make -C firmware/saturn       # -> firmware/saturn/ssfirm.bin
 ```
 
 Then run `firmware/install.sh` with the SD card mounted. It copies both files
-to `/SAROO`, stages the FPGA bitstream for the menu's update, and ejects the
-card. `firmware/install.sh --restore` puts SAROO's own files back.
+to `/SAROO` and ejects the card. To stage a bitstream for the menu's Update FPGA
+row, add `FPGA_RBF=/path/to/SSMaster.rbf`. `firmware/install.sh --restore` puts
+SAROO's own files back.
 
 See [`firmware/README.md`](firmware/README.md) for how a game boots, what
 differs from SAROO's MCU firmware, the menu, and `saroocfg.txt`.
