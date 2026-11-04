@@ -200,6 +200,11 @@ persistence across reset, and that a `.BUP` read by a PC tool matches.
 From the README "Not yet" list: MPEG card commands, CD+G subcode, modem
 games, and cheat or debugger hooks.
 
+## Proposed: time played per game (not scheduled)
+
+Draft: [firmware/PLAY_TIME.md](firmware/PLAY_TIME.md). Not started. Comes after
+saves if `mcuapp.bin` runs short of room.
+
 ---
 
 # Status and test notes (2026-11-01)
