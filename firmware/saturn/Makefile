@@ -33,7 +33,7 @@ ssfirm.bin: ssfirm.elf font_cjk.bin
 obj/%.o: %.c main.h
 	$(CC) -c $< -o $@ $(CFLAGS)
 
-obj/conio.o: button_icons.h
+obj/conio.o: button_icons.h mascot.h
 
 # A new VERSION rebuilds every object, since each one bakes it in.
 $(OBJ): Makefile

@@ -257,9 +257,6 @@ saves can't be tested on it. `install.sh` no longer stages a bitstream unless
   mode.
 - The long-name overflow fix (`3f3887f`) has no test that fails on the old code,
   because the emulator doesn't catch that overflow.
-- `firmware/saturn` has uncommitted mascot changes (`Makefile`, `conio.c`,
-  `menu.c`, `gen_mascot.py`, `mascot.h`) that this work did not make or commit. A
-  local `ssfirm.bin` includes them.
 - Save layout, chosen by the orchestrator and open to change: one folder per
   game, one `.BUP` per save, `/SAROO/BACKUP/<product-id>/NAME.BUP`. A `.BUP`
   holds exactly one save, so "one `.BUP` file per game" cannot hold a game with

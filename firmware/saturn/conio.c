@@ -24,6 +24,7 @@ static const unsigned int vga_pal[16] = {
 
 #include "font_latin.h"
 #include "button_icons.h"
+#include "mascot.h"
 static const u8 *font_cjk = (u8*)0x02020000;
 
 static int pos_x, pos_y;
@@ -141,6 +142,27 @@ void vdp_init(void)
 }
 
 
+/* The boot screen: the mascot centred, with the message line under it. */
+#define BOOT_MASCOT_X ((fbw-MASCOT_W)/2)
+#define BOOT_MASCOT_Y 14
+#define BOOT_MSG_Y    212
+
+static void boot_mascot(void)
+{
+	volatile unsigned int *cram = (volatile unsigned int*)VDP2_CRAM;
+	int i, j;
+
+	for(i=0; i<MASCOT_NCOLORS; i++)
+		cram[MASCOT_CRAM+i] = mascot_palette[i];
+	for(j=0; j<MASCOT_H; j++)
+		for(i=0; i<MASCOT_W; i++){
+			int c = mascot_pixels[j*MASCOT_W+i];
+			if(c)
+				put_pixel(BOOT_MASCOT_X+i, BOOT_MASCOT_Y+j, c);
+		}
+}
+
+
 void conio_init(void)
 {
 
@@ -152,9 +174,9 @@ void conio_init(void)
 	text_color = 0xf0;
 	printk_putc = conio_putc;
 
-
-	void fbtest();
-	fbtest();
+	/* Clear the bitmap, so index 0 shows the backdrop, then draw the boot screen. */
+	memset(fbptr, 0, fbh*llen);
+	boot_mascot();
 }
 
 
@@ -200,20 +222,6 @@ void vdp2_win0(int scr, int outside, int sx, int sy, int ex, int ey)
 
 
 /******************************************************************************/
-
-
-void fbtest(void)
-{
-	int i;
-
-	put_rect(0, 0, fbw-1, fbh-1, 15);
-
-	for(i=0; i<16; i++){
-		int x = 10+i*16;
-		int y = 32;
-		put_box(x, y, x+10, y+10, i);
-	}
-}
 
 
 /******************************************************************************/
@@ -876,11 +884,12 @@ void menu_status(MENU_DESC *menu, char *string)
 }
 
 
-/* One line in the middle of the screen, before the menu is up. */
+/* One centred line under the mascot, before the menu is up. */
 void conio_message(char *string)
 {
-	put_box(0, 104, 319, 119, UI_BG);
-	menu_draw_string(8, 104, STYLE(UI_TEXT,UI_BG), string, 0, fbw-1);
+	put_box(0, BOOT_MSG_Y, 319, BOOT_MSG_Y+15, UI_BG);
+	int x = (fbw-menu_string_width(string))/2;
+	menu_draw_string(x, BOOT_MSG_Y, STYLE(UI_TEXT,UI_BG), string, 0, fbw-1);
 }
 
 
