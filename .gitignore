@@ -54,3 +54,6 @@ firmware/fpga/sim/out/
 /firmware/saturn/test/bupboot_hook.elf
 /firmware/saturn/test/bupboot_cart.bin
 /firmware/saturn/test/bupboot_cart.elf
+/firmware/mcu/build_diag/
+/firmware/mcu/build_log/
+/firmware/mcu/build_recover/

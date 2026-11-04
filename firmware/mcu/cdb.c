@@ -1489,6 +1489,61 @@ void cdb_event(int code, int a, int b, int c)
 	clog_new(0xff00|code, a, b, c, CL_EVENT|CL_DONE);
 }
 
+static void clog_format(u32 i, char *line)
+{
+	volatile u8 *e = clog_entry(i);
+	u32 ms = get16(e+20) | (get16(e+22)<<16);
+	int fl = get16(e+26);
+	if(fl&CL_EVENT){
+		sprintk(line, "%5d %4d.%03d  event %04x %04x %04x %04x\r\n",
+			i, ms/1000, ms%1000, get16(e), get16(e+2), get16(e+4), get16(e+6));
+	}else if(fl&CL_DONE){
+		sprintk(line, "%5d %4d.%03d  %04x %04x %04x %04x > %04x %04x %04x %04x  %04x  %04x x%d\r\n",
+			i, ms/1000, ms%1000,
+			get16(e), get16(e+2), get16(e+4), get16(e+6),
+			get16(e+8), get16(e+10), get16(e+12), get16(e+14),
+			get16(e+16), get16(e+24), get16(e+18));
+	}else{
+		sprintk(line, "%5d %4d.%03d  %04x %04x %04x %04x > ... (never finished)  %04x x%d\r\n",
+			i, ms/1000, ms%1000,
+			get16(e), get16(e+2), get16(e+4), get16(e+6), get16(e+24), get16(e+18));
+	}
+}
+
+#ifdef BOOT_LOG
+/* Debug build: the start and end of each boot's log, kept across power cycles
+ * (fw_bootlog.txt is rewritten at every menu start). Restarts at 1 MB. */
+#define HIST_HEAD 40
+#define HIST_TAIL 24
+static void clog_history(void)
+{
+	static int saves;
+	FIL fp;
+	char line[160];
+	UINT wr;
+	u32 ring_first = (clog_total>CLOG_MAX)? clog_total-(CLOG_MAX-CLOG_KEEP) : CLOG_KEEP;
+
+	if(f_open(&fp, BOOTLOG_HIST, FA_WRITE|FA_OPEN_APPEND)!=FR_OK)
+		return;
+	if(f_size(&fp)>0x100000){
+		f_close(&fp);
+		if(f_open(&fp, BOOTLOG_HIST, FA_WRITE|FA_CREATE_ALWAYS)!=FR_OK)
+			return;
+	}
+	sprintk(line, "=== save %d since power-on, %d entries\r\n", ++saves, clog_total);
+	f_write(&fp, line, strlen(line), &wr);
+	for(u32 i=0; i<clog_total; i++){
+		if(i==HIST_HEAD && clog_total>HIST_HEAD+HIST_TAIL)
+			i = clog_total-HIST_TAIL;
+		if(i>=CLOG_KEEP && i<ring_first)
+			continue;
+		clog_format(i, line);
+		f_write(&fp, line, strlen(line), &wr);
+	}
+	f_close(&fp);
+}
+#endif
+
 /* Menu thread: write the log as text, oldest first. */
 void cdb_log_save(const char *path)
 {
@@ -1511,27 +1566,14 @@ void cdb_log_save(const char *path)
 				f_write(&fp, line, strlen(line), &wr);
 				i = ring_first;
 			}
-			volatile u8 *e = clog_entry(i);
-			u32 ms = get16(e+20) | (get16(e+22)<<16);
-			int fl = get16(e+26);
-			if(fl&CL_EVENT){
-				sprintk(line, "%5d %4d.%03d  event %04x %04x %04x %04x\r\n",
-					i, ms/1000, ms%1000, get16(e), get16(e+2), get16(e+4), get16(e+6));
-			}else if(fl&CL_DONE){
-				sprintk(line, "%5d %4d.%03d  %04x %04x %04x %04x > %04x %04x %04x %04x  %04x  %04x x%d\r\n",
-					i, ms/1000, ms%1000,
-					get16(e), get16(e+2), get16(e+4), get16(e+6),
-					get16(e+8), get16(e+10), get16(e+12), get16(e+14),
-					get16(e+16), get16(e+24), get16(e+18));
-			}else{
-				sprintk(line, "%5d %4d.%03d  %04x %04x %04x %04x > ... (never finished)  %04x x%d\r\n",
-					i, ms/1000, ms%1000,
-					get16(e), get16(e+2), get16(e+4), get16(e+6), get16(e+24), get16(e+18));
-			}
+			clog_format(i, line);
 			f_write(&fp, line, strlen(line), &wr);
 		}
 		f_close(&fp);
 	}
+#ifdef BOOT_LOG
+	clog_history();
+#endif
 	fs_unlock();
 	printk("log: saved %d entries to %s\n", clog_total, path);
 }
@@ -1567,6 +1609,33 @@ static void cdb_log_tick(void)
 		seen = clog_total;
 	}
 }
+
+#ifdef BOOT_LOG
+/* Debug build, main task: a boot that hangs never reaches the next MC_HELLO, and
+ * a power cycle loses the log. So once no new command has come for 5 s, keep the
+ * log in the history, once until commands start again. Repeated status polls don't
+ * add entries, so they count as quiet. */
+void cdb_log_watch(void)
+{
+	static u32 seen, since;
+	static int armed;
+
+	if(clog_total!=seen){
+		seen = clog_total;
+		since = now_us();
+		armed = 1;
+		return;
+	}
+	if(!armed || clog_total<=5 || (s32)(now_us()-since)<5000000)
+		return;
+	armed = 0;
+	cdb_log_state();
+	seen = clog_total;
+	fs_lock();
+	clog_history();
+	fs_unlock();
+}
+#endif
 
 /* IRQ thread: the Saturn wrote CR4. */
 void cdb_command(void)

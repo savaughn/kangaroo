@@ -99,6 +99,17 @@ void sleep_us(u32 us)
 	osDelay((us+9999)/10000);
 }
 
+#ifdef BOOT_DIAG
+void boot_diag(void);
+void diag_note(const char *line);
+#endif
+#ifdef BOOT_RECOVER
+void fpga_recover(void);
+#endif
+#ifdef BOOT_LOG
+void cdb_log_watch(void);
+#endif
+
 void fs_lock(void)
 {
 	osMutexAcquire(fs_mtx, osWaitForever);
@@ -550,13 +561,33 @@ static int scan_games(void)
 		f_closedir(&d);
 	}
 	fs_unlock();
+#ifdef BOOT_DIAG
+	{
+		static char line[64];
+		int bad = 0;
+		for(int i=0; i<ngames; i++){
+			char *p = game_path(i);
+			int n = 0;
+			while(n<PATH_LEN && p[n]) n++;
+			if(n==PATH_LEN) bad++;
+		}
+		sprintk(line, "scan: %d games, %d paths unterminated\n", ngames, bad);
+		fs_lock(); diag_note(line); fs_unlock();
+	}
+#endif
 
 	/* Insertion sort by title. */
 	for(int i=1; i<ngames; i++){
 		for(int j=i; j>0 && name_cmp(game_name(j-1), game_name(j))>0; j--)
 			swap_games(j-1, j);
 	}
+#ifdef BOOT_DIAG
+	fs_lock(); diag_note("scan: sorted\n"); fs_unlock();
+#endif
 	collections_load();
+#ifdef BOOT_DIAG
+	fs_lock(); diag_note("scan: collections loaded\n"); fs_unlock();
+#endif
 
 	volatile u8 *c = (volatile u8 *)LIST_ADDR;
 	c[0] = ngames; c[1] = ngames>>8; c[2] = 0; c[3] = 0;
@@ -935,6 +966,12 @@ static int diag_append(void)
 			r = n;
 		f_close(&fp);
 	}
+#ifdef BOOT_LOG
+	if(f_open(&fp, BOOTLOG_HIST, FA_WRITE|FA_OPEN_APPEND)==FR_OK){
+		f_write(&fp, buf, n, &wr);
+		f_close(&fp);
+	}
+#endif
 	fs_unlock();
 	printk("diag: appended %d bytes to %s\n", r, BOOTLOG_PATH);
 	return r;
@@ -963,6 +1000,10 @@ static void svc_thread(void *arg)
 				game_pending = 0;
 				if((s32)(now_us()-game_deadline)<0){
 					cdb_event(0x22, 0, 1, 0);
+#ifdef BOOT_LOG
+					/* event 24: the drive as this boot finds it, and the FPGA's status */
+					cdb_event(0x24, drive_status(), drive_dstate(), ST_STAT);
+#endif
 					drive_stop_all();
 					cdb_init();
 					drive_disc_changed();
@@ -1170,7 +1211,13 @@ static void main_task(void *arg)
 	leds_load();
 	leds_apply();
 
+#ifdef BOOT_RECOVER
+	fpga_recover();
+#endif
 	load_firmware();
+#ifdef BOOT_DIAG
+	boot_diag();
+#endif
 
 	drive_init();
 	fpga_init();
@@ -1193,6 +1240,9 @@ static void main_task(void *arg)
 	while(1){
 		osDelay(10);
 		bk_poll();
+#ifdef BOOT_LOG
+		cdb_log_watch();
+#endif
 		if(hdr_hidden && (s32)(now_us()-hdr_deadline)>0)
 			header_restore();
 		if(auto_clear){

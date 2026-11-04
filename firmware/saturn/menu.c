@@ -483,6 +483,10 @@ static char *drive_boot(int cancel)
  * rewrote the area in the IP it serves (MC_AREA), so none is passed here.
  * Returns only on error, with the message.
  */
+static int game_fail_st = -1;
+static u32 game_fail_ms;
+static u16 game_fail_r[5];
+
 static char *game_boot(int cart, int savemem)
 {
 	/* The real drive is off; the FPGA answers the CD-block registers. */
@@ -490,8 +494,13 @@ static char *game_boot(int cart, int savemem)
 	SS_CTRL = SAROO_EN | cart | led_bits();
 
 	int s = drive_wait(15000, 0);
-	if(s!=STATUS_PAUSE && s!=STATUS_STANDBY && s!=STATUS_PLAY)
+	if(s!=STATUS_PAUSE && s!=STATUS_STANDBY && s!=STATUS_PLAY){
+		game_fail_ms = TICK2MS(get_timer());
+		game_fail_st = s;
+		game_fail_r[0] = CR1; game_fail_r[1] = CR2; game_fail_r[2] = CR3;
+		game_fail_r[3] = CR4; game_fail_r[4] = HIRQ;
 		return "The emulated drive isn't ready";
+	}
 	int auth = cdboot_auth();
 	if(auth!=4)
 		return "The game wasn't accepted as a Saturn disc";
@@ -1490,6 +1499,13 @@ int _main(void)
 		SS_CTRL = CS0_RAM4M | led_bits();
 		hello = ss_call(MC_HELLO, 0);   /* the menu's own start, as after a Reset */
 		leds_sync(hello);
+		if(game_err){
+			/* After that hello, which rewrites the log. */
+			snprintf((char *)MSG_ADDR, 200, "game_boot: %s; st %02x after %d ms, CR %04x %04x %04x %04x HIRQ %04x\r\n",
+				game_err, game_fail_st&0xff, (int)game_fail_ms, game_fail_r[0], game_fail_r[1],
+				game_fail_r[2], game_fail_r[3], game_fail_r[4]);
+			ss_call(MC_DIAG, 0);
+		}
 	}
 
 	conio_init();

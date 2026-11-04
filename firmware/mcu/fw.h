@@ -126,6 +126,7 @@
 #define FW_ERR_RENAME 8        /* a rename failed; the old file was put back if it had moved */
 #define FW_ERR_ARG    9
 #define BOOTLOG_PATH  "/SAROO/fw_bootlog.txt"
+#define BOOTLOG_HIST  "/SAROO/fw_bootlog_hist.txt"   /* BOOT_LOG builds */
 #define AUTOSTART_PATH "/SAROO/autostart.try"
 
 /* MC_HELLO and MC_FPGA_* refresh this block at INFO_ADDR (little-endian). */
