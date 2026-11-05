@@ -4,7 +4,7 @@ Now that I have fully embraced the era of AI slop-fest, I present to you, reader
 
 The main push for this firmware is translation. Kangaroo loads `.eng` translation packs built with [roo.lang](https://github.com/savaughn/roo.lang) for games on the SD card. A pack adds its own code to the game, so a translated game is the one case where Kangaroo changes game code.
 
-<img width="960" height="720" alt="image-1793516716156" src="https://github.com/user-attachments/assets/267310d9-5e61-4f94-bbd6-0cc1a80a7a33" />
+[Kangaroo_000010.bmp](https://github.com/user-attachments/files/34410673/Kangaroo_000010.bmp)
 
 ## Features
 
