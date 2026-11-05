@@ -9,7 +9,7 @@
 #define PACK_CLMT 128
 
 typedef struct { u32 off, len; } SECTION;
-static SECTION mtch, blob, entr, cues, filesec;
+static SECTION mtch, blob, entr, cues, filesec, discsec;
 static int active;
 /* Stays open while a pack with replacement sectors is active. */
 static FIL pack_fp;
@@ -91,6 +91,7 @@ void trans_reset(void)
 	memset(&entr, 0, sizeof(entr));
 	memset(&cues, 0, sizeof(cues));
 	memset(&filesec, 0, sizeof(filesec));
+	memset(&discsec, 0, sizeof(discsec));
 	cue_count=0;
 	file_count=0;
 	run_count=0;
@@ -164,22 +165,26 @@ static int run_find(u32 fad)
 typedef struct { u32 fad; u16 off; u32 addr; u8 orig[12]; } ENTRY;
 static struct { int ip_ok, first_ok; u32 ip, first_fad, first_size, first; } icache;
 
-static int identity_ok(const u8 *m, const u8 *e, ENTRY *en, int cache)
+/* The entry's own rules: inside the first-read file, in high work RAM. */
+static int entry_ok(const u8 *m, const u8 *e, ENTRY *en)
 {
-	u32 file_fad, first_size, crc;
-	if(!disc.id[0] || disc_read(150, sector)) return 0;
-	u8 *ip=sector+(sector[15]==2?24:16);
-	if(memcmp(m, ip+0x20, 16)) return 0;
+	u32 file_fad = le32(m+24), first_size = le32(m+28);
 	en->fad = le32(e);
 	en->off = le16(e+4);
 	en->addr = le32(e+8);
 	memcpy(en->orig, e+12, 12);
-	file_fad = le32(m+24);
-	first_size = le32(m+28);
-	if(!first_size || first_size>0x2000000u || en->fad<file_fad ||
-	   en->fad>=file_fad+(first_size+2047)/2048 ||
-	   en->off>2036 || (en->addr&1) ||
-	   en->addr<0x06000000u || en->addr>=0x06100000u) return 0;
+	return first_size && first_size<=0x2000000u && en->fad>=file_fad &&
+	   en->fad<file_fad+(first_size+2047)/2048 &&
+	   en->off<=2036 && !(en->addr&1) &&
+	   en->addr>=0x06000000u && en->addr<0x06100000u;
+}
+
+static int identity_ok(const u8 *m, const u8 *e, ENTRY *en, int cache)
+{
+	u32 file_fad = le32(m+24), first_size = le32(m+28), crc;
+	if(!disc.id[0] || disc_read(150, sector)) return 0;
+	u8 *ip=sector+(sector[15]==2?24:16);
+	if(memcmp(m, ip+0x20, 16) || !entry_ok(m, e, en)) return 0;
 	if(!cache || !icache.ip_ok){
 		crc = ip_crc();
 		if(cache){ icache.ip=crc; icache.ip_ok=1; }
@@ -201,7 +206,12 @@ static int identity_ok(const u8 *m, const u8 *e, ENTRY *en, int cache)
 }
 
 /* The whole load, or with list_only the same checks without the replacement
- * sectors and the BLOB copy: nothing stays open or armed afterwards. */
+ * sectors and the BLOB copy: nothing stays open or armed afterwards. With disc_id, for
+ * a physical disc (REAL_DISC_PACKS.md): the product and version are the only check here
+ * and the pack must have a DISC section. The Saturn checks the rest, with MTCH and ENTR
+ * at MSG_ADDR. The BLOB stays, and nothing else: the MCU serves no sectors. */
+static const u8 *disc_id;
+
 static int trans_open(const char *path, int list_only)
 {
 	u32 started=now_us();
@@ -235,6 +245,7 @@ static int trans_open(const char *path, int list_only)
 		if(!memcmp(row, "BLOB", 4)) blob=s;
 		if(!memcmp(row, "ENTR", 4)) entr=s;
 		if(!memcmp(row, "CUES", 4)) cues=s;
+		if(!memcmp(row, "DISC", 4)) discsec=s;
 		/* Version 2 replaces FILE with FMAP; version 1 ignores FMAP as unknown. */
 		if(!memcmp(row, "FILE", 4)){
 			if(version!=1) goto done;
@@ -292,7 +303,9 @@ static int trans_open(const char *path, int list_only)
 			run_count=i+1;
 		}
 	}
-	if(!identity_ok(m, e, &en, list_only)) goto done;
+	if(disc_id){
+		if(discsec.len!=4 || memcmp(m, disc_id, 16) || !entry_ok(m, e, &en)) goto done;
+	}else if(!identity_ok(m, e, &en, list_only)) goto done;
 	entry_fad = en.fad;
 	entry_off = en.off;
 	entry_addr = en.addr;
@@ -302,7 +315,7 @@ static int trans_open(const char *path, int list_only)
 		goto done;
 	}
 	sector_total=0;
-	for(u32 i=0; i<file_count; i++){
+	for(u32 i=0; !disc_id && i<file_count; i++){
 		FILE_REC r;
 		if(!file_record(i, &r) || !file_verify(&r)) goto done;
 		sector_total+=r.count;
@@ -314,7 +327,21 @@ static int trans_open(const char *path, int list_only)
 		if(!read_at(&pack_fp, blob.off+8+pos, (void *)(TRANS_ADDR+pos), n)) goto done;
 		pos+=n;
 	}
-	active=1;
+	if(disc_id){
+		u32 word;
+		/* All ones: a pack whose code doesn't ask which boot it is. */
+		if(!read_at(&pack_fp, discsec.off, &word, 4) ||
+		   !read_at(&pack_fp, mtch.off, (void *)MSG_ADDR, 32) ||
+		   !read_at(&pack_fp, entr.off, (void *)(MSG_ADDR+32), 24)) goto done;
+		if(word!=0xffffffffu){
+			if(blob_size<4 || word>blob_size-4) goto done;
+			cue_offset = 0;
+			cue_word(word, 1);
+		}
+		list_only = 1;
+	}
+	if(!list_only)
+		active=1;
 	ok=0;
 	printk("trans: loaded %s, %u bytes, %u runs, %u sectors, %u ms\n", path, blob_size,
 		run_count, sector_total, (now_us()-started)/1000);
@@ -335,21 +362,25 @@ int trans_load_file(const char *path)
 	return trans_open(path, 0);
 }
 
-/* The SD-card fallback name: product ID and exact IP version. */
-static int sd_pack_path(char *path)
+/* The SD-card fallback name from the IP's product ID and exact version, at id. */
+static void id_pack_path(const u8 *id, char *path)
 {
-	if(!disc.id[0]) return -1;
-	if(disc_read(150, sector)) return -1;
-	u8 *ip=sector+(sector[15]==2?24:16);
 	int p=0;
 	const char *prefix="/SAROO/TRANS/";
 	while(*prefix) path[p++]=*prefix++;
 	for(int i=0; i<10 && p<PATH_LEN-12; i++)
-		if(ip[0x20+i]!=' ') path[p++]=ip[0x20+i];
+		if(id[i]!=' ') path[p++]=id[i];
 	path[p++]='_';
 	for(int i=0; i<6 && p<PATH_LEN-5; i++)
-		if(ip[0x2a+i]!=' ') path[p++]=ip[0x2a+i];
+		if(id[10+i]!=' ') path[p++]=id[10+i];
 	strcpy(path+p, ".eng");
+}
+
+static int sd_pack_path(char *path)
+{
+	if(!disc.id[0]) return -1;
+	if(disc_read(150, sector)) return -1;
+	id_pack_path(sector+(sector[15]==2?24:16)+0x20, path);
 	return 0;
 }
 
@@ -575,6 +606,28 @@ int trans_load(const char *image_path)
 	return trans_load_file(path);
 }
 
+/* A physical disc's pack: image NULL for /SAROO/TRANS/, otherwise the .eng next to that
+ * image, unless its saved choice is None. id is the IP's 16 product and version bytes.
+ * 0 loaded: MTCH and ENTR are at MSG_ADDR. */
+int trans_load_disc(const char *image, const u8 *id)
+{
+	char path[PATH_LEN], name[PACK_NAME+1];
+	FILINFO fno;
+	int r;
+	if(image){
+		if(image_pack_path(image, path)) return -1;
+	}else
+		id_pack_path(id, path);
+	fs_lock();
+	r = f_stat(path, &fno);
+	fs_unlock();
+	if(r!=FR_OK || (image && choice_lookup(image, name)==CH_NONE)) return -1;
+	disc_id = id;
+	r = trans_open(path, 0);
+	disc_id = NULL;
+	return r;
+}
+
 /* Whether trans_load would attempt a pack file (not whether it is valid): never with
    None. Opens nothing, so a game without a pack costs a few f_stat calls. */
 int trans_pack_exists(const char *image_path)
@@ -691,8 +744,6 @@ int trans_pick_list(const char *image_path, TPICK *t)
 			}
 		}
 	}
-	printk("trans: picker for %s: %d packs%s, choice %d, stale %d\n", image_path, t->n,
-		t->capped? " (capped)" : "", t->cur, t->stale);
 	return 0;
 }
 
@@ -728,7 +779,6 @@ void trans_patch_sector(u32 fad, u8 *raw)
 		u32 off=filesec.off+run_map[run].data_off+(fad-run_map[run].fad)*2048;
 		if(read_at(&pack_fp, off, replacement, 2048)){
 			memcpy(data, replacement, 2048);
-			LOG(2, "trans: FILE replaced FAD %u\n", fad);
 		}else
 			printk("trans: replacement read failed at FAD %u\n", fad);
 	}

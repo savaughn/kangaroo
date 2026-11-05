@@ -1,6 +1,6 @@
 /*
- * Emulated system memory: the MCU's side of saturn/savemem.c. A game with a flag file
- * in /SAROO/SDSAVE (set from the Z panel) gets its slot of /SAROO/SS_SAVE.BIN in cart
+ * Emulated system memory: the MCU's side of saturn/savemem.c. With the global
+ * system-memory setting on SD, a game gets its slot of /SAROO/SS_SAVE.BIN in cart
  * SDRAM at SV_ADDR, and the Saturn asks for it to be written back after each change.
  *
  * SS_SAVE.BIN is SAROO's file, unchanged, so saves made with stock SAROO are found:
@@ -11,13 +11,16 @@
 #include "fw.h"
 
 #define SV_FILE "/SAROO/SS_SAVE.BIN"
-#define SV_DIR  "/SAROO/SDSAVE"
+#define SV_SETTING "/SAROO/sdsave.on"
+#define DISC_PACKS_OFF "/SAROO/discpack.off"
 #define SV_SLOT 0x10000
 #define SV_NSLOT 4096
 
 static const char sv_magic[16] = "Saroo Save File";
 
 int sv_on;
+int sv_enabled;
+int disc_packs_disabled;
 static u32 sv_pos;
 static FIL fp;
 
@@ -27,39 +30,31 @@ static void sv_clear(void)
 		*(volatile u32 *)(SV_ADDR+i) = 0;
 }
 
-static char *flag_path(const char *id)
+void sv_load_setting(void)
 {
-	static char p[32];
-	strcpy(p, SV_DIR "/");
-	strcat(p, id);
-	return p;
+	sv_enabled = f_stat(SV_SETTING, NULL)==FR_OK;
+	disc_packs_disabled = f_stat(DISC_PACKS_OFF, NULL)==FR_OK;
 }
 
-int sv_flag(const char *id)
+int system_setting(int mode, int disc)
 {
-	FILINFO fi;
+	const char *path = disc? DISC_PACKS_OFF : SV_SETTING;
+	int *setting = disc? &disc_packs_disabled : &sv_enabled;
+	int r, flag = mode ^ disc;
+	if(mode==2) return *setting ^ disc;
+	if(mode!=0 && mode!=1) return -2;
 	fs_lock();
-	int r = f_stat(flag_path(id), &fi);
-	fs_unlock();
-	return r==FR_OK;
-}
-
-int sv_flag_set(const char *id, int on)
-{
-	int r;
-	fs_lock();
-	if(on){
-		f_mkdir(SV_DIR);
-		r = f_open(&fp, flag_path(id), FA_WRITE|FA_CREATE_ALWAYS);
-		if(r==FR_OK)
-			r = f_close(&fp);
+	if(flag){
+		r = f_open(&fp, path, FA_WRITE|FA_CREATE_ALWAYS);
+		if(r==FR_OK) r = f_close(&fp);
 	}else{
-		r = f_unlink(flag_path(id));
-		if(r==FR_NO_FILE)
-			r = FR_OK;
+		r = f_unlink(path);
+		if(r==FR_NO_FILE) r = FR_OK;
 	}
 	fs_unlock();
-	return r==FR_OK? 0 : -1;
+	if(r!=FR_OK) return -3;
+	*setting = flag;
+	return mode;
 }
 
 /* Finds or makes the slot and loads it. The Saturn formats a slot with no image in it. */
@@ -123,7 +118,7 @@ int sv_mount(const char *id)
 	f_close(&fp);
 	fs_unlock();
 	sv_on = !r;
-	printk("savemem: %s slot %x %s\n", id, sv_pos/SV_SLOT, r? "failed" : "loaded");
+	if(r) printk("save failed %s\n", id);
 	return r;
 }
 
@@ -143,6 +138,6 @@ int sv_flush(void)
 	}
 	fs_unlock();
 	if(r)
-		printk("savemem: flush failed\n");
+		printk("save flush failed\n");
 	return r;
 }

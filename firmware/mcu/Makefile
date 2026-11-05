@@ -7,7 +7,7 @@ GCCPORT := ../../mcu-gcc
 SAROO   := ../../SAROO/Firm_MCU
 DEPS    := $(GCCPORT)/deps
 BUILD   ?= build
-VERSION ?= 0.2
+VERSION ?= 0.3
 
 CROSS   = arm-none-eabi-
 CC      = $(CROSS)gcc
@@ -42,9 +42,10 @@ INCLUDES = -I. -Ifatfs \
 
 CFLAGS = $(ARCH) -Os -std=gnu99 -g -ffunction-sections -fdata-sections \
 	-fno-strict-aliasing -fno-builtin-malloc -Wall -DSTM32H750xx \
+	-flto \
 	-DKANGAROO_VERSION=\"$(VERSION)\" \
 	$(INCLUDES) $(EXTRA_CFLAGS)
-LDFLAGS = $(ARCH) -nostartfiles --specs=nano.specs -Wl,--gc-sections \
+LDFLAGS = $(ARCH) -flto -nostartfiles --specs=nano.specs -Wl,--gc-sections \
 	-T $(GCCPORT)/app.ld -Wl,-Map,$(BUILD)/mcuapp.map
 
 objname = $(BUILD)/$(subst /,_,$(subst ../,,$(basename $(1)))).o
@@ -53,7 +54,7 @@ OBJS = $(foreach f,$(ALL_SRC),$(call objname,$(f)))
 all: $(BUILD)/mcuapp.bin
 
 define compile_rule
-$(call objname,$(1)): $(1) fw.h | $(BUILD)
+$(call objname,$(1)): $(1) fw.h Makefile | $(BUILD)
 	$$(CC) $$(CFLAGS) -c $$< -o $$@
 endef
 $(foreach f,$(ALL_SRC),$(eval $(call compile_rule,$(f))))

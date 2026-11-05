@@ -112,7 +112,15 @@
 #define MC_FW_CHECK   0x010f   /* validate the staged mcuapp.bin and ssfirm.bin and fill their INFO_FW_* fields; reply 0, -1 unknown command (old MCU) */
 #define MC_FW_UPDATE  0x0111   /* arg: 1 mcuapp, 2 ssfirm. Replace /SAROO/<name>.bin with its staged file (firmware/FIRMWARE_UPDATE.md); reply 0, or -FW_ERR_*, -1 unknown command */
 #define MC_MANAGER    0x0112   /* arg 0: is the card available (reply 0, -2 old bitstream). Arg 1: mount /SAROO/BACKUP/CONSOLE with no game; reply MOUNT_BACKUP, -2 old bitstream, -3 failed. The menu then hands over with no disc (mode 00 + bit 14); -1 unknown command (old MCU) */
-#define MC_SV_SET     0x0113   /* arg: game index of the last list | on<<9. Turns emulated system memory on or off for that game; reply 0, -2 no list for that game, -3 write failed */
+/* 0x0113 was the per-game save toggle, superseded by MC_SYSTEM_SAVE. */
+#define MC_SYSTEM_SAVE 0x0116  /* arg 0 console, 1 SD, 2 query; reply setting, -2 bad arg, -3 write failed */
+#define MC_DISC_SAVE  0x0117   /* MSG_ADDR: 16 IP product/version bytes. Prepare physical-disc system memory; reply 1 SD, 0 console, -3 invalid ID or mount failed */
+#define MC_DISC_PACKS 0x0118   /* arg 0 off, 1 on, 2 query; reply setting, -2 bad arg, -3 write failed; default on */
+#define MC_SCREENSHOT 0x0119   /* arg 0: save the complete 8-bit BMP at SHOT_ADDR; reply 0 or negative */
+#define SHOT_ADDR     (SDRAM_BASE + 0x300000) /* Saturn 0x22300000: complete 8-bit BMP */
+#define SHOT_BYTES    (320*240)
+#define SHOT_FILE_BYTES (54+1024+SHOT_BYTES)
+#define MC_PACK_DISC  0x0115   /* the physical disc's 16 product and version bytes at MSG_ADDR. Loads its pack's BLOB; reply 1 with MTCH and ENTR at MSG_ADDR, 0 no pack, -1 unknown command (old MCU) */
 #define MC_SV_FLUSH   0x0114   /* the Saturn changed the image at SV_ADDR: write it to the SD card; reply 0, -1 failed or none mounted */
 #define FW_APP        1
 #define FW_SS         2
@@ -227,6 +235,7 @@ int  trans_pick_save(const char *image_path, const TPICK *t, int choice);
 void trans_reset(void);
 int  trans_load(const char *image_path);
 int  trans_load_file(const char *pack_path);
+int  trans_load_disc(const char *image, const u8 *id);
 int  trans_pack_exists(const char *image_path);
 int  trans_replaced(void);
 void trans_patch_sector(u32 fad, u8 *raw);
@@ -332,8 +341,10 @@ int  bk_mount(const char *id);          /* format the card and load /SAROO/BACKU
 void bk_flush(void);                    /* write changed saves back now */
 void bk_off(void);                      /* last flush, then take the card off */
 extern int sv_on;                       /* the mounted game has emulated system memory */
-int  sv_flag(const char *id);           /* the game is set to save on the SD card */
-int  sv_flag_set(const char *id, int on);
+extern int sv_enabled;                 /* global system-memory destination: 0 console, 1 SD */
+void sv_load_setting(void);
+int  system_setting(int mode, int disc);
+extern int disc_packs_disabled;
 int  sv_mount(const char *id);          /* load its slot of SS_SAVE.BIN to SV_ADDR */
 int  sv_flush(void);
 void bk_poll(void);                     /* main loop: flush when writes have settled */

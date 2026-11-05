@@ -57,3 +57,8 @@ firmware/fpga/sim/out/
 /firmware/mcu/build_diag/
 /firmware/mcu/build_log/
 /firmware/mcu/build_recover/
+/firmware/saturn/obj_probe/
+/firmware/saturn/ssfirm_probe.bin
+/firmware/saturn/ssfirm_probe.elf
+/firmware/saturn/test/probe_test?.bin
+/firmware/saturn/test/probe_test?.elf

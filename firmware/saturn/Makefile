@@ -2,46 +2,53 @@
 # Needs the sh-elf GCC 3.4.3 toolchain from ../../toolchain.
 
 TOOLCHAIN ?= ../../toolchain/sh-elf/bin
-VERSION   ?= 0.2
+VERSION   ?= 0.3
 CC      = $(TOOLCHAIN)/sh-elf-gcc
 AS      = $(TOOLCHAIN)/sh-elf-as
 OBJCOPY = $(TOOLCHAIN)/sh-elf-objcopy
 
 CFLAGS  = -Wall -m2 -Os -fomit-frame-pointer -std=c99 \
-	-DKANGAROO_VERSION=\"$(VERSION)\"
+	-DKANGAROO_VERSION=\"$(VERSION)\" $(EXTRA_CFLAGS)
 LDFLAGS = -nostartfiles -T ldscript
 LIBS    = -lgcc
 
-OBJ = obj/crt0.o obj/menu.o obj/sysid.o obj/conio.o obj/hal.o \
-	obj/string.o obj/printk.o obj/version.o obj/cdboot.o obj/savemem.o
+# make probe: ssfirm_probe.bin, a test build of ../REAL_DISC_PACKS.md, beside the normal one.
+O    ?= obj
+FIRM ?= ssfirm
 
-all: ssfirm.bin
+OBJ = $(O)/crt0.o $(O)/menu.o $(O)/sysid.o $(O)/conio.o $(O)/hal.o \
+	$(O)/string.o $(O)/printk.o $(O)/version.o $(O)/cdboot.o $(O)/savemem.o
 
-obj:
-	mkdir -p obj
+all: $(FIRM).bin
 
-ssfirm.elf: obj $(OBJ) ldscript
+probe:
+	$(MAKE) O=obj_probe FIRM=ssfirm_probe EXTRA_CFLAGS=-DBOOT_PROBE
+
+$(O):
+	mkdir -p $(O)
+
+$(FIRM).elf: $(O) $(OBJ) ldscript
 	$(CC) $(LDFLAGS) $(OBJ) $(LIBS) -o $@
 
 # 128 KB of code and data, then the CJK font that conio.c reads at 0x02020000.
-ssfirm.bin: ssfirm.elf font_cjk.bin
-	$(OBJCOPY) -O binary $< tmp.bin
-	cat tmp.bin font_cjk.bin > $@
-	rm -f tmp.bin
+$(FIRM).bin: $(FIRM).elf font_cjk.bin
+	$(OBJCOPY) -O binary $< $(FIRM).tmp
+	cat $(FIRM).tmp font_cjk.bin > $@
+	rm -f $(FIRM).tmp
 	@ls -l $@
 
-obj/%.o: %.c main.h
+$(O)/%.o: %.c main.h
 	$(CC) -c $< -o $@ $(CFLAGS)
 
-obj/conio.o: button_icons.h mascot.h
+$(O)/conio.o: button_icons.h mascot.h
 
 # A new VERSION rebuilds every object, since each one bakes it in.
 $(OBJ): Makefile
 
-obj/%.o: %.S
+$(O)/%.o: %.S
 	$(CC) -c $< -o $@
 
 clean:
-	rm -rf obj ssfirm.elf ssfirm.bin
+	rm -rf obj obj_probe ssfirm.elf ssfirm.bin ssfirm_probe.elf ssfirm_probe.bin
 
-.PHONY: all clean
+.PHONY: all clean probe

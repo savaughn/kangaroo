@@ -23,10 +23,14 @@
 #define MC_FW_UPDATE 0x0111
 #define MC_LEDS 0x010a
 #define MC_DIAG 0x010b
+#define MC_PACK_DISC 0x0115
 #define MC_PACK 0x010c
 #define MC_TPICK_LIST 0x010d
 #define MC_TPICK_SET 0x010e
-#define MC_SV_SET 0x0113
+#define MC_SYSTEM_SAVE 0x0116
+#define MC_DISC_SAVE 0x0117
+#define MC_DISC_PACKS 0x0118
+#define MC_SCREENSHOT 0x0119
 #define MC_MANAGER 0x0112
 #define HELLO_LEDS_OFF 0x0004
 #define BOOT_REAL_DISC 1
@@ -93,6 +97,46 @@ static int view_indices[LIST_MAX+3], entry_map[MENU_ITEMS];
 static short category_first[LIST_MAX], category_len[LIST_MAX], category_count;
 static MENU_DESC menu;
 static char version[64];
+static int ss_call(int cmd, int arg);
+
+static void screenshot_le32(u8 *p, u32 v)
+{
+	p[0]=v; p[1]=v>>8; p[2]=v>>16; p[3]=v>>24;
+}
+
+/* Convert the visible 320x240 pixels from VDP2's 512-byte-stride bitmap into
+ * a complete indexed BMP. The Saturn writes palette and pixels in BMP order,
+ * leaving the MCU to perform one checked SD write. */
+int screenshot_save(void)
+{
+	volatile u8 *src = (volatile u8 *)VDP2_VRAM;
+	u8 *bmp = (u8 *)SHOT_ADDR;
+	u8 *palette = bmp+54;
+	u8 *pixels = palette+1024;
+	volatile u32 *cram = (volatile u32 *)VDP2_CRAM;
+	memset(bmp, 0, 54);
+	bmp[0]='B'; bmp[1]='M';
+	screenshot_le32(bmp+2, SHOT_FILE_BYTES);
+	screenshot_le32(bmp+10, 54+1024);
+	screenshot_le32(bmp+14, 40);
+	screenshot_le32(bmp+18, 320);
+	screenshot_le32(bmp+22, 240);
+	bmp[26]=1; bmp[28]=8;
+	screenshot_le32(bmp+34, SHOT_BYTES);
+	screenshot_le32(bmp+38, 2835); screenshot_le32(bmp+42, 2835);
+	screenshot_le32(bmp+46, 256);
+	for(int i=0; i<256; i++){
+		u32 c = cram[i];
+		palette[i*4+0] = c>>16; /* BMP blue from native 00BBGGRR CRAM */
+		palette[i*4+1] = c>>8;
+		palette[i*4+2] = c;
+		palette[i*4+3] = 0;
+	}
+	for(int y=0; y<240; y++)
+		for(int x=0; x<320; x++)
+			pixels[(239-y)*320+x] = src[y*512+x];
+	return ss_call(MC_SCREENSHOT, 0);
+}
 
 static int ss_call(int cmd, int arg)
 {
@@ -424,6 +468,38 @@ static int drive_wait(int ms, int cancel)
 	}
 }
 
+static u32 le32_at(const u8 *p)
+{
+	return p[0] | (p[1]<<8) | (p[2]<<16) | ((u32)p[3]<<24);
+}
+
+/*
+ * The pack for the disc in the drive, its IP at CDBOOT_IP: REAL_DISC_PACKS.md. The MCU
+ * finds it and copies its code to cart RAM, where it stays inert until read_1st puts in
+ * the jump. NULL with no pack, a wrong IP CRC, an old MCU, or a BIOS without this boot.
+ */
+static const PACKJOB *disc_pack(void)
+{
+	static PACKJOB job;
+	u8 *m = (u8 *)MSG_ADDR;
+
+	if(!savemem_supported())
+		return NULL;
+	if(ss_call(MC_DISC_PACKS, 2)==0)
+		return NULL;
+	memcpy(m, CDBOOT_IP+0x20, 16);
+	if(ss_call(MC_PACK_DISC, 0)!=1)
+		return NULL;
+	if(boot_crc(CDBOOT_IP, 16*2048)!=le32_at(m+16))
+		return NULL;
+	job.crc = le32_at(m+20);
+	job.size = le32_at(m+28);
+	job.entry = le32_at(m+32+8);
+	memcpy(job.orig, m+32+12, 12);
+	job.stub = 0x02800000;
+	return &job;
+}
+
 /*
  * The disc in the Saturn's own drive. A Saturn disc for this console's area
  * goes through the stock BIOS after SYSRES, as if there were no cartridge;
@@ -456,15 +532,31 @@ static char *drive_boot(int cancel)
 		return "Not a Saturn disc, or can't read it";
 	int ok = cdboot_area_ok(CDBOOT_IP, console_area);
 	trace(4, ok);
-	if(auth==4 && ok!=0){
+	/* A pack for this disc comes before the reset: nothing of ours survives that. */
+	const PACKJOB *job = disc_pack();
+	int saves = ss_call(MC_SYSTEM_SAVE, 2)==1;
+	if(saves && !savemem_supported())
+		return "SD system memory isn't supported by this BIOS";
+	int hook = job!=NULL || saves;
+#ifdef BOOT_PROBE
+	/* Test builds of REAL_DISC_PACKS.md: the hook boot with no pack, too. */
+	hook = savemem_supported();
+#endif
+	if(!hook && auth==4 && ok!=0){
 		trace(5, 2);
 		handover(BOOT_REAL_DISC, CS0_RAM4M);
 	}
 
-	trace(5, 3);
+	trace(5, job? 5 : hook? 4 : 3);
 	ss_call(MC_BOOT, BOOT_REAL_DISC | BOOT_LOADER);
+	/* Boot cleanup comes first; the pack lookup also reuses MSG_ADDR. */
+	if(saves){
+		memcpy((void *)MSG_ADDR, CDBOOT_IP+0x20, 16);
+		if(ss_call(MC_DISC_SAVE, 0)!=1)
+			return "Can't open SD system memory";
+	}
 	video_blank();
-	r = cdboot_boot(console_area);
+	r = hook? hook_boot(saves, job) : cdboot_boot(console_area);
 	static char err[48];
 	snprintf(err, sizeof(err), "The BIOS refused the disc (%d)", r);
 	/* The screen was blanked for the boot: say why, then redraw the menu. */
@@ -510,12 +602,29 @@ static char *game_boot(int cart, int savemem)
 		snprintf(err, sizeof(err), "Can't read the game's IP (%d)", r);
 		return err;
 	}
-	/* The Z panel doesn't offer it on a BIOS without this boot. */
-	r = savemem && savemem_supported()? savemem_boot() : cdboot_boot(0);
+	if(savemem && !savemem_supported())
+		return "SD system memory isn't supported by this BIOS";
+	r = savemem? savemem_boot() : cdboot_boot(0);
 	static char err[48];
 	snprintf(err, sizeof(err), "The BIOS refused the game (%d)", r);
 	return err;
 }
+
+#ifdef BOOT_PROBE
+/* After a Reset: the last hook boot's record, on screen and in fw_bootlog.txt. */
+static void probe_report(void)
+{
+	if(PROBE->magic!=PROBE_MAGIC)
+		return;
+	snprintf((char *)MSG_ADDR, 200, "probe: stages %02x load %08x crc64k %08x crc240208 %08x ret %d pack %02x stub %08x\r\n",
+		(unsigned)PROBE->stages, (unsigned)PROBE->load, (unsigned)PROBE->crc64k,
+		(unsigned)PROBE->crc_file, (int)PROBE->ret, (unsigned)PROBE->pack, (unsigned)PROBE->stub);
+	ss_call(MC_DIAG, 0);
+	conio_message((char *)MSG_ADDR);
+	PROBE->magic = 0;
+	msleep(6000);
+}
+#endif
 
 static int redraw(void)
 {
@@ -637,7 +746,7 @@ static int handle_log(int ctrl)
 #define INFO_FLASH 3   /* the "Update FPGA" row */
 #define INFO_APP   4   /* the "Update MCU app" row; the ssfirm row follows */
 #define INFO_SS    5
-#define INFO_LEDS  6   /* the "Turn the cart LEDs off" row */
+#define INFO_SETTINGS 6
 #define INFO_DIAG  7   /* the "Drive diagnostics" row */
 #define INFO_MGR   8   /* the "Manage saves" row */
 
@@ -1052,11 +1161,6 @@ static void diag_run(void)
 	modal_wait();
 }
 
-static void info_led_label(void)
-{
-	snprintf(info.items[INFO_LEDS], 96, "Cart LED: %s", leds_on? "on" : "off");
-}
-
 /* Waits for A or B, then for both to be let go (as modal_wait). 1 for A. */
 static int ab_wait(void)
 {
@@ -1069,6 +1173,70 @@ static int ab_wait(void)
 		p = pad_read();
 	}while(p!=-1 && (p & (PAD_A|PAD_B)));
 	return BUTTON_DOWN(ctrl, PAD_A)? 1 : 0;
+}
+
+static MENU_DESC settings;
+static int system_saves, disc_translations;
+
+static void settings_labels(void)
+{
+	snprintf(settings.items[0], 96, "System-memory saves: %s",
+		system_saves<0? "update MCU firmware" : system_saves? "SD card (emulated)" : "Console memory");
+	snprintf(settings.items[1], 96, "Physical-disc translations: %s",
+		disc_translations<0? "update MCU firmware" : disc_translations? "On" : "Off");
+	snprintf(settings.items[2], 96, "Cart LED: %s", leds_on? "on" : "off");
+}
+
+static int settings_handle(int ctrl)
+{
+	if(BUTTON_DOWN(ctrl, PAD_B) || BUTTON_DOWN(ctrl, PAD_START))
+		return MENU_EXIT;
+	if(BUTTON_DOWN(ctrl, PAD_A)){
+		if(settings.current==2)
+			leds_toggle();
+		else if(settings.current==1 && disc_translations>=0){
+			int r = ss_call(MC_DISC_PACKS, !disc_translations);
+			if(r>=0) disc_translations = r;
+			else{
+				char *failed[] = { "Couldn't save the setting", "Is the SD card writable?", "A or B: back" };
+				menu_modal(failed, 3);
+				modal_wait();
+			}
+		}else if(settings.current==0 && system_saves>=0){
+			char *unsupported[] = { "This BIOS can't use SD system memory", "A or B: back" };
+			char *failed[] = { "Couldn't save the setting", "Is the SD card writable?", "A or B: back" };
+			if(!system_saves && !savemem_supported()){
+				menu_modal(unsupported, 2);
+				modal_wait();
+			}else{
+				int r = ss_call(MC_SYSTEM_SAVE, !system_saves);
+				if(r>=0) system_saves = r;
+				else{
+					menu_modal(failed, 3);
+					modal_wait();
+				}
+			}
+		}
+		settings_labels();
+		return MENU_RESTART;
+	}
+	return menu_default(&settings, ctrl);
+}
+
+static void system_settings(void)
+{
+	memset(&settings, 0, sizeof(settings));
+	settings.view = 8;
+	settings.version = version;
+	settings.handle = settings_handle;
+	strcpy(settings.title, "System settings");
+	add_menu_item(&settings, "");
+	add_menu_item(&settings, "");
+	add_menu_item(&settings, "");
+	system_saves = ss_call(MC_SYSTEM_SAVE, 2);
+	disc_translations = ss_call(MC_DISC_PACKS, 2);
+	settings_labels();
+	menu_run(&settings);
 }
 
 /* Manage saves: the BIOS's Memory Manager, with the SD-backed backup card from
@@ -1115,9 +1283,8 @@ static int info_handle(int ctrl)
 		diag_run();
 		return MENU_RESTART;
 	}
-	if(BUTTON_DOWN(ctrl, PAD_A) && info.current==INFO_LEDS){
-		leds_toggle();
-		info_led_label();
+	if(BUTTON_DOWN(ctrl, PAD_A) && info.current==INFO_SETTINGS){
+		system_settings();
 		return MENU_RESTART;
 	}
 	if(info_confirm && (BUTTON_DOWN(ctrl, PAD_UP) || BUTTON_DOWN(ctrl, PAD_DOWN))){
@@ -1191,8 +1358,7 @@ static void info_fill(void)
 	add_menu_item(&info, "");   /* INFO_APP and INFO_SS, set by info_fw_label() */
 	add_menu_item(&info, "");
 	info_labels();
-	add_menu_item(&info, "");   /* INFO_LEDS, set by info_led_label() */
-	info_led_label();
+	add_menu_item(&info, "System settings (A: open)");   /* INFO_SETTINGS */
 	add_menu_item(&info, "Drive diagnostics (A: run, about 10 s)");   /* INFO_DIAG */
 	add_menu_item(&info, "Manage saves (BIOS Memory Manager, A: open)");   /* INFO_MGR */
 }
@@ -1202,7 +1368,7 @@ static void info_fill(void)
  * the game's disc (MC_TPICK_LIST, at TPICK_ADDR); A saves the highlighted choice
  * in /SAROO/trans.txt (MC_TPICK_SET), B leaves it. The first rows are the image
  * and its product ID and version; only the choices after them can be selected.
- * X changes where the game saves, at once (MC_SV_SET).
+ * The saves row reports the global system setting.
  */
 #define TP_HEAD 4                       /* path, ID and version, note, saves */
 #define TP_ROWS (MENU_ITEMS-TP_HEAD)
@@ -1247,9 +1413,9 @@ static void tp_fill(void)
 	else if(!savemem_supported())
 		add_menu_item(&tp, "Saves: console memory (this BIOS has no SD saves)");
 	else if(tp_saves)
-		add_menu_item(&tp, "Saves: SD card (X: console memory)");
+		add_menu_item(&tp, "Saves: SD card (system setting)");
 	else
-		add_menu_item(&tp, "Saves: console memory (X: SD card)");
+		add_menu_item(&tp, "Saves: console memory (system setting)");
 	for(int i=tp_top; i<tp_top+TP_ROWS && i<tp_n+2; i++){
 		if(i==0)
 			add_menu_item(&tp, "Automatic");
@@ -1269,19 +1435,6 @@ static int tp_handle(int ctrl)
 {
 	if(BUTTON_DOWN(ctrl, PAD_B))
 		return MENU_EXIT;
-	if(BUTTON_DOWN(ctrl, PAD_X) && tp_saves<2 && savemem_supported()){
-		char *old[] = { "SD saves need newer", "MCU firmware (mcuapp)", "A or B: back" };
-		char *failed[] = { "Couldn't change where it saves", "(is the SD card writable?)", "A or B: back" };
-		int r = ss_call(MC_SV_SET, tp_game | ((!tp_saves)<<9));
-		if(r==0)
-			tp_saves = !tp_saves;
-		else{
-			menu_modal(r==-1? old : failed, 3);
-			modal_wait();
-		}
-		tp_fill();
-		return MENU_RESTART;
-	}
 	if(BUTTON_DOWN(ctrl, PAD_A)){
 		char *failed[] = { "Couldn't save the choice", "(is the SD card writable?)", "A or B: back" };
 		if(ss_call(MC_TPICK_SET, tp_game | (tp_cur<<9))==0)
@@ -1519,6 +1672,9 @@ int _main(void)
 	ss_call(MC_AREA, console_area);
 	trace(6, hello);
 	trace(7, console_area);
+#ifdef BOOT_PROBE
+	probe_report();
+#endif
 	/* Holding exactly L and R at start-up boots the last game played, and
 	 * skips the disc check below. */
 	int pad = pad_held();

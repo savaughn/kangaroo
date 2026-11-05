@@ -376,11 +376,69 @@ static const u16 code_06b8[10] = {
 	// 060006cc: .long next_call
 };
 
+static int bup_job;        /* the emulated system memory */
+static const PACKJOB *pack_job;
+
+#ifdef BOOT_PROBE
+#define PROBE_STAGE(s) do{ if(!bup_job) PROBE->stages |= (s); }while(0)
+#endif
+
+u32 boot_crc(const u8 *p, u32 len)
+{
+	static const u32 nib[16] = {
+		0x00000000, 0x1db71064, 0x3b6e20c8, 0x26d930ac,
+		0x76dc4190, 0x6b6b51f4, 0x4db26158, 0x5005713c,
+		0xedb88320, 0xf00f9344, 0xd6d6a3e8, 0xcb61b38c,
+		0x9b64c2b0, 0x86d3d2d4, 0xa00ae278, 0xbdbdf21c,
+	};
+	u32 crc = 0xffffffff;
+
+	while(len--){
+		crc ^= *p++;
+		crc = (crc>>4) ^ nib[crc&15];
+		crc = (crc>>4) ^ nib[crc&15];
+	}
+	return ~crc;
+}
+
+static void cache_purge(void)
+{
+	*(volatile u8 *)0xfffffe92 |= 0x10;
+}
+
+/* The first-read file is in RAM: check it, then put in the jump that trans_patch_sector
+ * writes on an image. The pack's stub restores the bytes. 0 done; otherwise nothing
+ * changed and the game runs without the pack: 1 entry outside the file, 2 file CRC,
+ * 3 entry bytes. */
+static int pack_apply(const PACKJOB *j)
+{
+	u32 load = *(u32 *)0x060020f0;
+	u8 *p = (u8 *)(j->entry|0x20000000);
+
+	if(j->entry<load || j->entry+12>load+j->size)
+		return 1;
+	cache_purge();
+	if(boot_crc((u8 *)(load|0x20000000), j->size)!=j->crc)
+		return 2;
+	if(memcmp(p, (void *)j->orig, 12))
+		return 3;
+	p[0] = 0xd0; p[1] = 0x01;  /* mov.l @(1,pc),r0 */
+	p[2] = 0x40; p[3] = 0x2b;  /* jmp @r0 */
+	p[4] = 0x00; p[5] = 0x09;  /* delay slot */
+	p[6] = 0x00; p[7] = 0x09;
+	memcpy(p+8, (void *)&j->stub, 4);
+	cache_purge();
+	return 0;
+}
+
 static void clock_done(void)
 {
 	void (*go)(void) = (void *)0x1800;
 
 	go();
+#ifdef BOOT_PROBE
+	PROBE_STAGE(PROBE_CLOCK);
+#endif
 	*(u32 *)0x25fe00b0 = 0x38803880;
 	SF = 1;
 	COMREG = 0x19;
@@ -391,9 +449,32 @@ static void read_1st(void)
 {
 	void (*go)(void) = *(void (**)(void))0x06000284;
 
+#ifdef BOOT_PROBE
+	PROBE_STAGE(PROBE_ENTER);
+#endif
 	go();
-	bios_init = *(u32 *)BUP_INIT_VEC;
-	*(u32 *)BUP_INIT_VEC = (u32)sv_init;
+#ifdef BOOT_PROBE
+	PROBE_STAGE(PROBE_READ);
+	if(!bup_job){
+		/* The plan's check: the first-read file is whole in RAM at this point. */
+		u32 load = *(u32 *)0x060020f0;
+		PROBE->load = load;
+		PROBE->crc64k = boot_crc((u8 *)load, 0x10000);
+		PROBE->crc_file = boot_crc((u8 *)load, PROBE_SIZE);
+	}
+#endif
+	if(pack_job){
+		int r = pack_apply(pack_job);
+#ifdef BOOT_PROBE
+		PROBE->pack = r;
+#else
+		(void)r;
+#endif
+	}
+	if(bup_job){
+		bios_init = *(u32 *)BUP_INIT_VEC;
+		*(u32 *)BUP_INIT_VEC = (u32)sv_init;
+	}
 
 	/* As SAROO does: some games don't initialise VDP1. */
 	memset((u8 *)0x25c00200, 0, 0x80000-0x200);
@@ -421,12 +502,27 @@ int savemem_supported(void)
 	return *(u32 *)0x06000288==0x18a8;
 }
 
-/* After cdboot_read_ip. Returns only on error, with the BIOS's code. */
 int savemem_boot(void)
+{
+	return hook_boot(1, NULL);
+}
+
+/* After cdboot_read_ip. Returns only on error, with the BIOS's code. */
+int hook_boot(int bup, const PACKJOB *pack)
 {
 	int (*readip)(void) = *(int (**)(void))0x0600028c;
 	int (*go)(void) = (void *)0x18d2;
 
+	bup_job = bup;
+	pack_job = pack;
+#ifdef BOOT_PROBE
+	if(!bup_job){
+		PROBE->magic = PROBE_MAGIC;
+		PROBE->stages = PROBE_BOOT;
+		PROBE->load = PROBE->crc64k = PROBE->crc_file = PROBE->ret = PROBE->stub = 0;
+		PROBE->pack = pack? 0xfe : PROBE_NOPACK;
+	}
+#endif
 	if(!memcmp((void *)0x0807, "0D1", 3) || !memcmp((void *)0x0807, "0DJ", 3))
 		*(u16 *)0x06000380 = 1;
 	else
@@ -447,5 +543,11 @@ int savemem_boot(void)
 	*(u16 *)0x0600220c = 9;
 	int r = go();
 	__asm volatile("ldc %0, sr" :: "r"(0xf0));
+#ifdef BOOT_PROBE
+	if(!bup_job){
+		PROBE->stages |= PROBE_RET;
+		PROBE->ret = r;
+	}
+#endif
 	return r;
 }

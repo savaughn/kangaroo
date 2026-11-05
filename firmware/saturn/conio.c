@@ -26,6 +26,8 @@ static const unsigned int vga_pal[16] = {
 #include "button_icons.h"
 #include "mascot.h"
 static const u8 *font_cjk = (u8*)0x02020000;
+extern int screenshot_save(void);
+static void screenshot_note(int ok);
 
 static int pos_x, pos_y;
 static int text_color;
@@ -543,6 +545,10 @@ u32 conio_getc(void)
 			pdat_state = 0;
 		}
 		last_value = (pdat<<16) | curr_pdat;
+		if(pdat & curr_pdat & PAD_Y){
+			screenshot_note(screenshot_save()==0);
+			return 0;
+		}
 		if(pdat & curr_pdat & DPAD_BITS){
 			if(get_timer()<dpad_ready)
 				return 0;
@@ -556,8 +562,8 @@ u32 conio_getc(void)
 		}else{
 			if(get_timer()>=pdat_wait){
 				pdat_wait  = get_timer() + MS2TICK(PAD_REPEAT_RATE);
-				/* The shoulder buttons and Start act once per press, so they never repeat. */
-				return last_value & ~((SHOULDER_BITS|PAD_START)<<16);
+			/* Shoulder, Start, and Y act once per press, so they never repeat. */
+				return last_value & ~((SHOULDER_BITS|PAD_START|PAD_Y)<<16);
 			}
 		}
 		break;
@@ -618,7 +624,7 @@ static void draw_footer(MENU_DESC *menu)
 
 	if(menu->view!=4)
 		x = draw_hint(0, x, MENU_HINT_Y,
-			menu->view==3? "open" : menu->view==6? "select" : menu->view==7? "save" : "play");
+			menu->view==3? "open" : (menu->view==6 || menu->view==8)? "select" : menu->view==7? "save" : "play");
 	if(menu->view!=3 && menu->view!=4 && menu->view<6)
 		x = draw_hint(2, x, MENU_HINT_Y, "fast");
 	if(menu->view!=3 && menu->view!=4 && menu->view<6)
@@ -849,7 +855,7 @@ void draw_menu_frame(MENU_DESC *menu)
 	menu_draw_string(x, 16, STYLE(UI_TEXT,UI_PANEL), menu->tab, x, 311);
 	if(menu->view==4 || menu->view>=6){
 		menu_draw_string(8, 36, STYLE(UI_TEXT,UI_BG),
-			menu->view==4? "LAST BOOT LOG" : menu->view==6? "BUILD INFORMATION" : "TRANSLATION PACK", 8, 310);
+			menu->view==4? "LAST BOOT LOG" : menu->view==6? "BUILD INFORMATION" : menu->view==8? "SYSTEM SETTINGS" : "TRANSLATION PACK", 8, 310);
 	}else{
 		/* Center the tab names, with the shoulder buttons on their outer ends. */
 		int span = -TAB_GAP;
@@ -881,6 +887,15 @@ void menu_status(MENU_DESC *menu, char *string)
 		put_box(0, MENU_HINT_Y, 319, MENU_HINT_Y+15, UI_BG);
 		menu_draw_string(mx, my, STYLE(UI_TEXT,UI_BG), string, 0, fbw-1);
 	}
+}
+
+/* Y is handled before a menu callback, so this works on the list, information
+ * and settings screens. The captured bitmap was copied before this message. */
+static void screenshot_note(int ok)
+{
+	put_box(0, MENU_HINT_Y, 319, MENU_HINT_Y+15, UI_BG);
+	menu_draw_string(8, MENU_HINT_Y, STYLE(UI_TEXT,UI_BG),
+		ok? "Saved to /SAROO/SCREENSHOTS" : "Screenshot failed (check SD card)", 0, fbw-1);
 }
 
 

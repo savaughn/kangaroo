@@ -54,11 +54,23 @@ def pattern(n, seed):
     return bytes((seed + i * 7) & 0xFF for i in range(n))
 
 
-def make_pack(iso, first, seed, bad_first_crc=False):
+def build_pack(secs):
+    """A version 1 pack file from (tag, data) sections."""
+    off = 12 + len(secs) * 12
+    out = b"SRTR" + struct.pack("<HHI", 1, len(secs), off + sum(len(d) for _, d in secs))
+    for tag, d in secs:
+        out += tag + struct.pack("<II", off, len(d))
+        off += len(d)
+    return out + b"".join(d for _, d in secs)
+
+
+def make_pack(iso, first, seed, bad_first_crc=False, disc=None):
     """A real, minimal version 1 pack for the disc image iso: MTCH, ENTR and a 32-byte BLOB.
     first is the data of a file on the disc that is at least three sectors or at least
     112 bytes; the pack patches 12 bytes at offset 100 of its first sector (or the second,
-    if it has one). Everything is the loader's own check (trans.c identity_ok)."""
+    if it has one). Everything is the loader's own check (trans.c identity_ok).
+    disc: None for no DISC section, else the u32 BLOB offset of the mode word (MC_PACK_DISC
+    sets it to 1; 0xffffffff for none)."""
     img = open(iso, "rb").read()
     at = img.find(first)
     assert at > 0 and at % 2048 == 0
@@ -70,13 +82,22 @@ def make_pack(iso, first, seed, bad_first_crc=False):
         zlib.crc32(first) ^ (1 if bad_first_crc else 0), first_fad, len(first))
     entr = struct.pack("<IHHI", entry_fad, entry_off, 0, 0x06004000) + orig
     blob = struct.pack("<II", 0x02800000, 32) + pattern(32, seed)
-    off = 12 + 3 * 12
     secs = [(b"MTCH", mtch), (b"ENTR", entr), (b"BLOB", blob)]
-    out = b"SRTR" + struct.pack("<HHI", 1, len(secs), off + sum(len(d) for _, d in secs))
-    for tag, d in secs:
-        out += tag + struct.pack("<II", off, len(d))
-        off += len(d)
-    return out + b"".join(d for _, d in secs)
+    if disc is not None:
+        secs.append((b"DISC", struct.pack("<I", disc)))
+    return build_pack(secs)
+
+
+def make_disc_pack(disc_id, seed, disc):
+    """A pack for a physical disc that isn't an image on the card (MC_PACK_DISC reads no
+    disc): disc_id is the 16 product and version bytes at IP offset 0x20. The CRCs are
+    arbitrary; only the product, version, ENTR rules and DISC section matter."""
+    assert len(disc_id) == 16
+    mtch = disc_id + struct.pack("<IIII", 0x11111111, 0x22222222, 1000, 4096)
+    entr = struct.pack("<IHHI", 1000, 100, 0, 0x06004000) + bytes(12)
+    blob = struct.pack("<II", 0x02800000, 64) + pattern(64, seed)
+    return build_pack([(b"MTCH", mtch), (b"ENTR", entr), (b"BLOB", blob),
+                       (b"DISC", struct.pack("<I", disc))])
 
 
 def main():
@@ -129,6 +150,10 @@ def main():
     put(os.path.join(trans, "junk.eng"), b"junk")
     put(os.path.join(trans, "badcrc.eng"), make_pack(dat, first0, 55, True))
     put(os.path.join(trans, "notes.txt"), b"not a pack")
+    # MC_PACK_DISC: a physical disc, T-77777 V1.000, that no image on the card has, so the
+    # picker lists it for nothing. Its mode word is at BLOB offset 16.
+    put(os.path.join(trans, "T-77777_V1.000.eng"),
+        make_disc_pack(b"T-77777   V1.000", 77, 16))
     zeta = os.path.join(iso, "Zeta.iso")
     put(os.path.join(iso, "Zeta.eng"), make_pack(zeta, pattern(3000, 5), 44))
     for i in range(17):

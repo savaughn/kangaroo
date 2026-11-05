@@ -23,6 +23,7 @@ MOUNT_PACK = 0x0800
 MC_TPICK_LIST, MC_TPICK_SET = 0x010D, 0x010E
 MC_FW_CHECK, MC_FW_UPDATE = 0x010F, 0x0111
 MC_MANAGER = 0x0112
+MC_PACK_DISC = 0x0115
 HELLO_AUTO, BOOT_CART_F, BOOT_AUTO = 0x0008, 0x0004, 0x0008
 SD_IMAGE = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "fw.img")
 
@@ -854,9 +855,14 @@ class Fat:
                     break
             if slot is not None:
                 break
-        assert slot is not None, "directory full"
+        if slot is None:
+            new_cluster = self.alloc(b"\0")
+            self.setnxt(d, new_cluster)
+            slot = self.off(new_cluster)
         ent = bytearray(32)
-        ent[:11] = self.name11(n)
+        name = self.name11(n)
+        assert len(name) == 11, "Fat.addent only creates 8.3 names"
+        ent[:11] = name
         ent[11] = attr
         struct.pack_into("<H", ent, 20, first >> 16)
         struct.pack_into("<H", ent, 26, first & 0xFFFF)
@@ -932,8 +938,8 @@ def ls(path, img=None):
 
 
 APP, SSF = open(sys.argv[1], "rb").read(), Fat(bytearray(base)).get("SAROO/ssfirm.bin")
-app_new = APP + b"update 2".ljust(16, b"\0")                        # a different image that is still valid
-app_new2 = APP + b"update 3".ljust(32, b"\0")
+app_new = (APP + b"update 2".ljust(16, b"\0") if len(APP) + 16 <= 0x10000 else APP[:-8] + b"update 2")                        # a different image that is still valid
+app_new2 = (APP + b"update 3".ljust(32, b"\0") if len(APP) + 32 <= 0x10000 else APP[:-8] + b"update 3")
 ss_new = SSF[:-16] + b"update 2".ljust(16, b"\0")
 ss_new2 = SSF[:-16] + b"update 3".ljust(16, b"\0")
 SAROO_APP, SAROO_SS = b"SAROO's own mcuapp, kept by install.sh", b"SAROO's own ssfirm, kept by install.sh"
@@ -1659,12 +1665,13 @@ ok, v = ss(MC_MANAGER, 0)
 ok2, v2 = ss(MC_MANAGER, 1)
 check(ok and ok2 and v == -2 and v2 == -2 and sdram(0x100000, 0x1000) == bytes(0x1000) and f.bk_writes == w0,
       "old bitstream: probe and mount answer -2, no card, register 0x30 not written (%d, %d)" % (v, v2))
-ok, v = ss(0x0115)
+ok, v = ss(0x0119)
 check(ok and v == -1, "a command the MCU doesn't know answers -1 (%d)" % v)
 
-# -- Emulated system memory (saturn/savemem.c): the Z panel's flag, slots of /SAROO/SS_SAVE.BIN --
+# -- Global system-memory setting and slots of /SAROO/SS_SAVE.BIN --
 print("emulated system memory")
-MC_SV_SET, MC_SV_FLUSH = 0x0113, 0x0114
+MC_SYSTEM_SAVE, MC_DISC_SAVE, MC_SV_FLUSH = 0x0116, 0x0117, 0x0114
+SD_SETTING = "SAROO/sdsave.on"
 HELLO_SAVEMEM, MOUNT_CARTBOOT = 0x20, 0x4000
 SVF, SLOT = "SAROO/SS_SAVE.BIN", 0x10000
 
@@ -1697,14 +1704,16 @@ ss(MC_HELLO)
 ss(MC_LIST)
 v, t = tp_list(2, menu=False)
 check(v == 0 and sv_saves() == 0, "a game starts on console memory (%d, %d)" % (v, sv_saves()))
-ok, v = ss(MC_SV_SET, 3 | 1 << 9)
-check(ok and v == -2, "the flag needs that game's list (%d)" % v)
+ok, v = ss(MC_SYSTEM_SAVE, 3)
+check(ok and v == -2, "invalid global setting is refused (%d)" % v)
+ok, v = ss(MC_SYSTEM_SAVE, 2)
+check(ok and v == 0, "global setting defaults to console (%d)" % v)
 ok, v = ss(MC_MOUNT, 2)
 check(ok and sdram(0x200000, SLOT) != mine, "no flag: mounted, slot not loaded")
 ok, v = ss(MC_HELLO)
 tp_list(2, menu=False)
-ok, v = ss(MC_SV_SET, 2 | 1 << 9)
-check(ok and v == 0 and sd_file("SAROO/SDSAVE/" + sv_id) == b"", "X writes the flag file (%d)" % v)
+ok, v = ss(MC_SYSTEM_SAVE, 1)
+check(ok and v == 1 and sd_file(SD_SETTING) == b"", "global SD choice is persisted (%d)" % v)
 tp_list(2)
 check(sv_saves() == 1, "the panel shows SD card")
 ok, v = ss(MC_MOUNT, 2)
@@ -1726,8 +1735,8 @@ check(ok and not v & 2, "back at the menu: a plain hello (%#x)" % v)
 ok, v = ss(MC_SV_FLUSH)
 check(ok and v == -1 and sd_file(SVF)[2 * SLOT:3 * SLOT] == chg, "no game: flush refused (%d)" % v)
 tp_list(2, menu=False)
-ok, v = ss(MC_SV_SET, 2)
-check(ok and v == 0 and sd_file("SAROO/SDSAVE/" + sv_id) is None, "X again removes the flag (%d)" % v)
+ok, v = ss(MC_SYSTEM_SAVE, 0)
+check(ok and v == 0 and sd_file(SD_SETTING) is None, "console choice removes the SD setting (%d)" % v)
 ok, v = ss(MC_MOUNT, 2)
 ss(MC_PACK)
 ss(MC_BOOT, 4)
@@ -1737,7 +1746,7 @@ check(ok and not v & HELLO_SAVEMEM, "flag off: the plain boot (%#x)" % v)
 # The backup cart beside it: the library runs too, so the emulated card is mounted as well unless the
 # game names a cart mode in saroocfg.txt or the bitstream lacks it.
 MOUNT_BACKUP, HELLO_BACKUP = 0x0400, 0x10
-FLAG = "SAROO/SDSAVE/" + sv_id
+FLAG = SD_SETTING
 
 
 def sv_boot(files, present=True, cfg=None):
@@ -1796,7 +1805,7 @@ check(h & HELLO_SAVEMEM and not h & HELLO_BACKUP and h & 0x3000 == 0x3000 and sd
       "... SAVEMEM stays, the slot loads, no BACKUP (%#x)" % h)
 
 # A game with no slot: a new one after the last, and the same on a second mount.
-power_on(fw_card({SVF: sv_file([(b"GS-9013   V1.000", other)]), "SAROO/SDSAVE/" + sv_id: b""}))
+power_on(fw_card({SVF: sv_file([(b"GS-9013   V1.000", other)]), SD_SETTING: b""}))
 ss(MC_HELLO)
 ss(MC_LIST)
 m.uc.mem_write(0x61200000, b"\xaa" * 64)
@@ -1812,14 +1821,14 @@ d = sd_file(SVF)
 check(sdram(0x200000, 8) == b"SaroSave" and len(d) == 3 * SLOT, "the second mount finds that slot")
 
 # No file: made, with stock's magic. A file that isn't one: left alone, console memory.
-power_on(fw_card({"SAROO/SDSAVE/" + sv_id: b""}, drop=[SVF]))
+power_on(fw_card({SD_SETTING: b""}, drop=[SVF]))
 ss(MC_HELLO)
 ss(MC_LIST)
 ok, v = ss(MC_MOUNT, 2)
 d = sd_file(SVF)
 check(ok and v >= 0 and d[:16] == b"Saroo Save File\0" and len(d) == 2 * SLOT and d[16:32].startswith(sv_id.encode()), "no file: created")
 bad = b"not a save file".ljust(SLOT, b"x")
-power_on(fw_card({SVF: bad, "SAROO/SDSAVE/" + sv_id: b""}))
+power_on(fw_card({SVF: bad, SD_SETTING: b""}))
 ss(MC_HELLO)
 ss(MC_LIST)
 ok, v = ss(MC_MOUNT, 2)
@@ -1827,6 +1836,321 @@ ss(MC_PACK)
 ss(MC_BOOT, 4)
 ok, v2 = ss(MC_HELLO)
 check(ok and v >= 0 and not v2 & HELLO_SAVEMEM and sd_file(SVF) == bad, "a bad file: untouched, and the game boots on console memory (%#x)" % v2)
+
+# Global preference survives power-on and applies without a per-game flag.
+power_on(fw_card({SD_SETTING: b"", SVF: sv_file([(key, mine)])}))
+ss(MC_HELLO)
+ok, v = ss(MC_SYSTEM_SAVE, 2)
+check(ok and v == 1, "global SD preference survives power-on")
+ss(MC_LIST)
+ok, v = ss(MC_MOUNT, 0)
+ss(MC_BOOT, 4)
+ok, h = ss(MC_HELLO)
+check(ok and h & HELLO_SAVEMEM, "global SD applies to another game with no per-game flag")
+
+# Physical discs use the same product-ID slot as SD images, with or without a pack.
+ss(MC_HELLO)
+ss(MC_BOOT, 3)  # BOOT_REAL_DISC | BOOT_LOADER, before preparing saves
+m.uc.mem_write(0x610a0000, key)
+ok, v = ss(MC_DISC_SAVE)
+check(ok and v == 1 and sdram(0x200000, SLOT) == mine,
+      "physical disc loads the existing image game's slot without a pack")
+m.uc.mem_write(0x61200000, chg)
+ok, v = ss(MC_SV_FLUSH)
+check(ok and v == 0 and sd_file(SVF)[SLOT:2*SLOT] == chg,
+      "physical-disc save flush persists to the same SD slot")
+saved = bytes(m.sd)
+power_on(saved)
+ss(MC_HELLO)
+ss(MC_BOOT, 3)
+m.uc.mem_write(0x610a0000, key)
+ok, v = ss(MC_DISC_SAVE)
+check(ok and v == 1 and sdram(0x200000, SLOT) == chg,
+      "physical-disc save reloads after a power cycle")
+ok, v = ss(MC_SYSTEM_SAVE, 0)
+check(ok and v == 0 and sd_file(SD_SETTING) is None, "console preference is persisted")
+ss(MC_BOOT, 3)
+before = sd_file(SVF)
+m.uc.mem_write(0x610a0000, key)
+ok, v = ss(MC_DISC_SAVE)
+ok2, v2 = ss(MC_SV_FLUSH)
+check(ok and v == 0 and ok2 and v2 == -1 and sd_file(SVF) == before,
+      "console mode leaves SD saves alone and clears the old mount")
+power_on(bytes(m.sd))
+ok, v = ss(MC_SYSTEM_SAVE, 2)
+check(ok and v == 0, "console preference survives power-on")
+
+power_on(fw_card({SD_SETTING: b"", SVF: bad}))
+ss(MC_HELLO)
+ss(MC_BOOT, 3)
+m.uc.mem_write(0x610a0000, key)
+ok, v = ss(MC_DISC_SAVE)
+ok2, v2 = ss(MC_SV_FLUSH)
+check(ok and v == -3 and ok2 and v2 == -1 and sd_file(SVF) == bad,
+      "physical-disc mount failure is reported and leaves malformed saves alone")
+
+# The old per-game flag no longer overrides the global console choice.
+power_on(fw_card({"SAROO/SDSAVE/" + sv_id: b""}))
+ss(MC_HELLO)
+ss(MC_LIST)
+ok, v = ss(MC_MOUNT, 2)
+ss(MC_BOOT, 4)
+ok, h = ss(MC_HELLO)
+check(ok and not h & HELLO_SAVEMEM, "legacy per-game flag does not override console mode")
+
+# -- MC_PACK_DISC: a physical disc's pack (MSG_ADDR holds its 16 IP bytes at 0x20) -----------
+print("MC_PACK_DISC")
+DID = b"T-77777   V1.000"             # the fixture on the card (mkfwdisc.py)
+TRID = DID                           # the tests replace the fixture's contents
+DIDA = b"T-66666   V1.000"           # packs these tests put next to an image
+
+
+def dpack(did=TRID, word=16, seed=1, n=64, disc=True, magic=b"SRTR", size_delta=0, entr_addr=0x06004000,
+          disc_len=4):
+    """A version 1 disc pack: MTCH (id + arbitrary CRCs), ENTR, an n-byte BLOB, DISC with word."""
+    mtch = did + struct.pack("<IIII", 0x11111111, 0x22222222, 1000, 4096)
+    entr = struct.pack("<IHHI", 1000, 100, 0, entr_addr) + bytes(range(1, 13))
+    blob = struct.pack("<II", 0x02800000, n) + pattern(n, seed)
+    secs = [(b"MTCH", mtch), (b"ENTR", entr), (b"BLOB", blob)]
+    if disc:
+        secs.append((b"DISC", struct.pack("<I", word).ljust(disc_len, b"\0")))
+    off = 12 + 12 * len(secs)
+    out = magic + struct.pack("<HHI", 1, len(secs), off + sum(len(d) for _, d in secs) + size_delta)
+    for tag, d in secs:
+        out += tag + struct.pack("<II", off, len(d))
+        off += len(d)
+    return out + b"".join(d for _, d in secs), mtch, entr, blob[8:]
+
+
+def dpack_bytes(*a, **k):
+    return dpack(*a, **k)[0]
+
+
+def disc_card(files):
+    """The base card plus files; TR (the fixture's path) replaces its contents."""
+    fat = Fat(bytearray(base))
+    for p_, d_ in dict(files).items():
+        if p_ == TR:
+            # The fixture has a long name, which Fat can't create: new contents in its entry.
+            c, _ = fat.walk(TR)
+            e = fat.find(c, "T-77777_V1.000.eng")
+            first = (struct.unpack_from("<H", fat.img, e + 20)[0] << 16) | struct.unpack_from("<H", fat.img, e + 26)[0]
+            for x in list(fat.chain(first)):
+                fat.setnxt(x, 0)
+            first = fat.alloc(d_)
+            struct.pack_into("<HHI", fat.img, e + 20, first >> 16, 0, 0)
+            struct.pack_into("<HI", fat.img, e + 26, first & 0xFFFF, len(d_))
+        else:
+            fat.put(p_, d_)
+    return fat.img
+
+
+def disc_call(files=(), did=TRID, list_first=False):
+    """Power on the base card plus files, put did at MSG_ADDR, MC_PACK_DISC: the reply."""
+    power_on(disc_card(files))
+    ss(MC_HELLO)
+    if list_first:
+        ss(MC_LIST)
+    m.uc.mem_write(0x610a0000, did)
+    ok, v = ss(MC_PACK_DISC)
+    run_for(50)
+    return v if ok else None
+
+
+def mode_word():
+    return sdram(0x800000 + 16, 4)
+
+
+TR = "SAROO/TRANS/T-77777_V1.000.eng"
+fixture = Fat(bytearray(base)).get("SAROO/TRANS/T-77777_V1.000.eng")
+check(fixture is not None, "the card has the T-77777 disc pack fixture (rebuild fw.img with mkfwdisc.py)")
+pk, mt, en, bl = dpack(seed=5)
+
+# Found in /SAROO/TRANS/ (the fixture, from mkfwdisc.py): reply 1, MTCH and ENTR at MSG_ADDR,
+# BLOB in the pack area, the mode word big-endian 1 at the DISC offset, the rest untouched.
+v = disc_call(did=DID)
+sd0 = fixture or b"\0" * 100
+check(v == 1, "disc pack in TRANS loads: reply %s" % v)
+check(sdram(0xa0000, 32) == sd0[sd0.index(b"T-77777"):][:32], "MTCH (32 bytes) is at MSG_ADDR")
+check(sdram(0xa0020, 24) == struct.pack("<IHHI", 1000, 100, 0, 0x06004000) + bytes(12), "ENTR (24 bytes) is at MSG_ADDR+32")
+want = bytearray(pattern(64, 77))
+want[16:20] = b"\0\0\0\1"
+check(sdram(0x800000, 64) == bytes(want), "BLOB is in the pack area with the mode word 1 (big-endian) at BLOB+16, nothing else changed")
+check(sdram(0x800000 + 64, 16) == bytes(16), "nothing written past the BLOB")
+
+# After success no pack is active: a following normal mount runs its pack check with none active.
+ss(MC_HELLO)
+ss(MC_LIST)
+ss(MC_MOUNT, 0)
+n0 = m.console.count(b"menu: pack check")
+ok, v = ss(MC_PACK)
+run_for(50)
+tail = bytes(m.console[m.console.rindex(b"menu: pack check"):]).split(b"\n")[0].strip()
+check(m.console.count(b"menu: pack check") == n0 + 1 and tail.endswith(b"-1 sectors replaced"),
+      "after a disc load a normal mount (Alpha, no pack) has no pack active: %s" % tail)
+ok, v = ss(MC_BOOT, 0)
+check(ok and v == 0, "MC_BOOT after a disc load")
+run_for(50)
+check(m.console.count(b"trans: loaded") == 1, "only the disc load logged a load (%d)" % m.console.count(b"trans: loaded"))
+
+# Mode word offsets and 0xffffffff (no word); a different id and offset.
+v = disc_call({TR: dpack_bytes(word=0xffffffff, seed=9)})
+check(v == 1 and sdram(0x800000, 64) == pattern(64, 9), "0xffffffff: no mode word is written, BLOB exact (%s %s)" % (v, sdram(0x800000, 24).hex()))
+v = disc_call({TR: dpack_bytes(word=0, seed=9)})
+check(v == 1 and sdram(0x800000, 4) == b"\0\0\0\1" and sdram(0x800004, 60) == pattern(64, 9)[4:], "offset 0: word 1 big-endian at the start")
+v = disc_call({TR: dpack_bytes(word=60, seed=9)})
+check(v == 1 and sdram(0x800000 + 60, 4) == b"\0\0\0\1" and sdram(0x800000, 60) == pattern(64, 9)[:60], "offset blob_size-4: the last word")
+v = disc_call({TR: dpack_bytes(word=61, seed=9)})
+check(v == 0, "an offset past blob_size-4 is refused (%s)" % v)
+
+# Found next to an image: with the list empty (no MC_LIST before), and after listing.
+adj = {"SAROO/ISO/Zeta.eng": dpack_bytes(did=DIDA, seed=21)}
+nolist = {"did": DIDA}
+v = disc_call(adj, **nolist)
+check(v == 1 and sdram(0x800000, 16) == pattern(64, 21)[:16] and sdram(0x800000 + 16, 4) == b"\0\0\0\1",
+      "pack next to Zeta.iso found with an empty game list: BLOB seed 21 (reply %s)" % v)
+check(sdram(0xa0000, 16) == DIDA, "adjacent: MTCH at MSG_ADDR")
+v = disc_call(adj, list_first=True, **nolist)
+check(v == 1 and sdram(0x800000, 16) == pattern(64, 21)[:16], "pack next to Zeta.iso found after the list was built (reply %s)" % v)
+v = disc_call({"SAROO/ISO/Test Game/test.eng": dpack_bytes(did=DIDA, seed=22)}, **nolist)
+check(v == 1 and sdram(0x800000, 16) == pattern(64, 22)[:16], "pack next to a cue in a folder (test.eng) found (reply %s)" % v)
+
+# TRANS wins over an image's pack.
+v = disc_call({"SAROO/ISO/Zeta.eng": dpack_bytes(seed=21), TR: dpack_bytes(seed=31)})
+check(v == 1 and sdram(0x800000, 16) == pattern(64, 31)[:16], "/SAROO/TRANS/ is tried before the images' packs (%s %s)" % (v, sdram(0x800000, 16).hex()))
+# A bad pack in TRANS falls through to the images.
+v = disc_call({"SAROO/ISO/Zeta.eng": dpack_bytes(seed=21), TR: dpack_bytes(disc=False)})
+check(v == 1 and sdram(0x800000, 16) == pattern(64, 21)[:16], "a refused TRANS pack falls through to the adjacent one (reply %s)" % v)
+
+# None for an image skips its adjacent pack (Alpha.iso = none in the card's trans.txt).
+a = {"SAROO/ISO/Alpha.eng": dpack_bytes(did=DIDA, seed=41)}
+v = disc_call(a, **nolist)
+check(v == 0, "Alpha's adjacent pack is skipped: its saved choice is none (%s)" % v)
+v = disc_call(dict(a, **{"SAROO/trans.txt": b"# no choices\n"}), **nolist)
+check(v == 1 and sdram(0x800000, 16) == pattern(64, 41)[:16], "the same pack loads once the none is gone (%s)" % v)
+v = disc_call(dict(a, **{"SAROO/ISO/Zeta.eng": dpack_bytes(did=DIDA, seed=42)}), **nolist)
+check(v == 1 and sdram(0x800000, 16) == pattern(64, 42)[:16], "none skips only Alpha: Zeta's adjacent pack is found (%s)" % v)
+
+# Refusals: product, version, no DISC, corrupt, bad DISC length, bad ENTR. Always reply 0, nothing active.
+v = disc_call({TR: dpack_bytes()})
+check(v == 1, "(control) the same pack, unbroken, loads (%s)" % v)
+refused = [
+    ("product mismatch", dpack_bytes(did=b"T-77778   V1.000")),
+    ("version mismatch", dpack_bytes(did=b"T-77777   V1.001")),
+    ("a valid pack without a DISC section", dpack_bytes(disc=False)),
+    ("a bad magic", dpack_bytes(magic=b"SRTX")),
+    ("a wrong file size in the header", dpack_bytes(size_delta=1)),
+    ("a DISC section of 8 bytes", dpack_bytes(disc_len=8)),
+    ("an ENTR address outside high work RAM", dpack_bytes(entr_addr=0x06100000)),
+    ("an ENTR address that is odd", dpack_bytes(entr_addr=0x06004001)),
+]
+for what, data in refused:
+    v = disc_call({TR: data})
+    check(v == 0 and sdram(0x800000, 64) != pattern(64, 1) and
+          b"trans: loaded" not in m.console, "%s is refused (reply %s)" % (what, v))
+v = disc_call({TR: dpack_bytes()}, did=b"T-77778   V1.000")
+check(v == 0, "a T-77777 pack is not found for T-77778 (no file of that name) (%s)" % v)
+v = disc_call({TR: dpack_bytes()}, did=b"T-77777   V1.001")
+check(v == 0, "a pack for V1.000 is not found for V1.001 (%s)" % v)
+p = dpack_bytes()
+v = disc_call({TR: p[:40]})
+check(v == 0, "a truncated pack is refused (%s)" % v)
+
+# An image game's normal pack loading still works after a disc load (and a failed one).
+power_on(disc_card({TR: dpack_bytes(seed=51), "SAROO/trans.txt": b"Alpha.iso = none\n"}))
+ss(MC_HELLO)
+m.uc.mem_write(0x610a0000, TRID)
+ok, v = ss(MC_PACK_DISC)
+check(ok and v == 1 and sdram(0x800000, 16)[:16] == pattern(64, 51)[:16], "disc load, then an image game (%s %s)" % (v, sdram(0x800000, 16).hex()))
+m.uc.mem_write(0x610a0000, b"T-00000   V1.000")
+ok, v = ss(MC_PACK_DISC)
+check(ok and v == 0, "an unknown disc: reply 0")
+n0 = m.console.count(b"trans: loaded")
+ss(MC_HELLO)
+ss(MC_LIST)
+ok, v = ss(MC_MOUNT, 1)
+check(ok and v == 0x3000 | MOUNT_PACK, "Test Game mounts with MOUNT_PACK after a disc load (%#x)" % v)
+ok, v = ss(MC_PACK)
+run_for(50)
+tail = bytes(m.console[m.console.rindex(b"menu: pack check"):]).split(b"\n")[0].strip()
+check(ok and m.console.count(b"trans: loaded") == n0 + 1 and blob() == pattern(32, 11) and not tail.endswith(b"-1 sectors replaced"),
+      "its own pack loads normally after the disc loads: BLOB seed 11 (%s)" % tail)
+ok, v = ss(MC_BOOT, 4)
+check(ok and v == 0, "and boots")
+
+# Physical-disc translation preference: defaults on, is independent of saves,
+# and must gate MCU loading even if an older menu sends MC_PACK_DISC directly.
+MC_DISC_PACKS = 0x0118
+DISC_PACKS_OFF = "SAROO/discpack.off"
+power_on(disc_card({TR: dpack_bytes(seed=61), "SAROO/trans.txt": b"Alpha.iso = none\n"}))
+ss(MC_HELLO)
+ok, v = ss(MC_DISC_PACKS, 2)
+check(ok and v == 1, "physical-disc translations default to On")
+ok, v = ss(MC_DISC_PACKS, 0)
+check(ok and v == 0 and sd_file(DISC_PACKS_OFF) == b"",
+      "turning physical-disc translations Off persists its marker")
+m.uc.mem_write(0x61800000, b"\xa5" * 64)
+m.uc.mem_write(0x610a0000, TRID)
+n0 = m.console.count(b"trans: loaded")
+ok, v = ss(MC_PACK_DISC)
+check(ok and v == 0 and sdram(0x800000, 64) == b"\xa5" * 64 and
+      m.console.count(b"trans: loaded") == n0,
+      "translations Off refuses a matching pack without loading its BLOB")
+ok, v = ss(MC_DISC_PACKS, 3)
+ok2, v2 = ss(MC_DISC_PACKS, 2)
+check(ok and v == -2 and ok2 and v2 == 0,
+      "invalid translation preference leaves the setting unchanged")
+power_on(bytes(m.sd))
+ss(MC_HELLO)
+ok, v = ss(MC_DISC_PACKS, 2)
+check(ok and v == 0, "translation preference survives a power cycle")
+
+# An image's translation remains available while physical-disc translations are Off.
+ss(MC_LIST)
+ss(MC_MOUNT, 1)
+ok, v = ss(MC_PACK)
+check(ok and blob() == pattern(32, 11),
+      "physical-disc translation setting does not disable image translation packs")
+
+# System-memory saves remain usable while physical-disc translations are disabled.
+power_on(disc_card({TR: dpack_bytes(seed=61), DISC_PACKS_OFF: b"",
+                    SD_SETTING: b"", SVF: sv_file([(TRID, mine)])}))
+ss(MC_HELLO)
+m.uc.mem_write(0x610a0000, TRID)
+ok, v = ss(MC_PACK_DISC)
+ss(MC_BOOT, 3)
+m.uc.mem_write(0x610a0000, TRID)
+ok2, v2 = ss(MC_DISC_SAVE)
+check(ok and v == 0 and ok2 and v2 == 1 and sdram(0x200000, SLOT) == mine,
+      "translations Off still prepares physical-disc SD system memory")
+m.uc.mem_write(0x61200000, chg)
+ok, v = ss(MC_SV_FLUSH)
+check(ok and v == 0 and sd_file(SVF)[SLOT:2*SLOT] == chg,
+      "physical-disc SD saves still flush with translations Off")
+ss(MC_BOOT, 3)
+m.uc.mem_write(0x610a0000, b" " * 16)
+ok, v = ss(MC_DISC_SAVE)
+ok2, v2 = ss(MC_SV_FLUSH)
+check(ok and v == -3 and ok2 and v2 == -1,
+      "a blank physical-disc product ID is refused and clears the old save mount")
+ok, v = ss(MC_DISC_PACKS, 1)
+check(ok and v == 1 and sd_file(DISC_PACKS_OFF) is None,
+      "turning translations On removes the disabled marker")
+power_on(bytes(m.sd))
+ss(MC_HELLO)
+ok, v = ss(MC_DISC_PACKS, 2)
+m.uc.mem_write(0x610a0000, TRID)
+ok2, v2 = ss(MC_PACK_DISC)
+check(ok and v == 1 and ok2 and v2 == 1 and
+      sdram(0x800000, 16) == pattern(64, 61)[:16],
+      "re-enabled translations survive power-on and load the matching disc pack")
+
+# Choosing SD system memory does not choose a backup cartridge or remove RAM mode.
+v, h = sv_boot({SD_SETTING: b"", SVF: sv_file([(key, mine)])},
+               cfg=cfg0.replace(sect, b"[T-22222]\nbackup = off\n"))
+check(v >= 0 and v & MOUNT_CARTBOOT and v & 0x3000 == 0x3000 and not v & MOUNT_BACKUP and
+      h & HELLO_SAVEMEM and h & 0x3000 == 0x3000 and not h & HELLO_BACKUP,
+      "global SD system memory with backup Off preserves default 4 MB RAM mode")
 
 print("\n%s (%d failures)" % ("PASS" if not fails else "FAIL", len(fails)))
 if fails:

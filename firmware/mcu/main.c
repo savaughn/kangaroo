@@ -591,7 +591,6 @@ static int scan_games(void)
 
 	volatile u8 *c = (volatile u8 *)LIST_ADDR;
 	c[0] = ngames; c[1] = ngames>>8; c[2] = 0; c[3] = 0;
-	printk("menu: %d games\n", ngames);
 	return ngames;
 }
 
@@ -652,13 +651,11 @@ static int mount_game(int arg)
 	}
 	/* The backup cart shares CS1 with the RAM and ROM carts: it needs cart mode
 	 * 00, so a game that names one of those keeps it and has no card. */
-	if(cart!=CART_ROM && disc.id[0] && sv_flag(disc.id) && sv_mount(disc.id)==0){
-		/* Its boot runs from ssfirm, after the BIOS has started the cartridge.
-		 * The backup cart too, unless saroocfg.txt names a cart mode for this game. */
+	if(cart!=CART_ROM && disc.id[0] && sv_enabled && sv_mount(disc.id)==0){
+		/* System memory does not select a cartridge mode. */
 		cart_boot = 1;
-		if(!cart_set && bk_supported() && bk_mount(disc.id)==0)
-			cart = CART_NONE;
-	}else if(backup){
+	}
+	if(backup){
 		char *why = "cart mode set";
 		if(cart_set && cart!=CART_NONE);
 		else if(!bk_supported()) why = "old FPGA";
@@ -721,7 +718,6 @@ static int load_rom(void)
 		f_close(&fp);
 	}
 	fs_unlock();
-	printk("menu: rom %s %s\n", rom_path, retv? "failed" : "loaded");
 	return retv;
 }
 
@@ -834,7 +830,7 @@ static int tpick_list(int idx)
 	b[TPK_STALE] = tpick.stale;
 	{
 		char val[8];
-		b[TPK_SAVES] = cfg_get(tpick.id, "cart", val, sizeof(val)) && lower(val[0])=='r'? 2 : sv_flag(tpick.id);
+		b[TPK_SAVES] = cfg_get(tpick.id, "cart", val, sizeof(val)) && lower(val[0])=='r'? 2 : sv_enabled;
 	}
 	for(int i=0; tpick.id[i]; i++) b[TPK_ID+i] = tpick.id[i];
 	for(int i=0; tpick.ver[i]; i++) b[TPK_VER+i] = tpick.ver[i];
@@ -854,12 +850,34 @@ static int tpick_set(int arg)
 	return trans_pick_save(game_path(idx), &tpick, choice)? -3 : 0;
 }
 
-static int sv_set(int arg)
+static int disc_save(void)
 {
-	int idx = arg & 0x1ff;
-	if(idx!=tpick_idx || idx>=ngames)
-		return -2;
-	return sv_flag_set(tpick.id, (arg>>9)&1)? -3 : 0;
+	char *id = (char *)MSG_ADDR;
+	/* Consume the request as disc_open's trimmed ID; never use it as a path. */
+	sv_on = 0;
+	bk_off();
+	if(!sv_enabled) return 0;
+	id[10] = 0;
+	for(int i=9; i>=0 && id[i]==' '; i--) id[i] = 0;
+	if(!id[0]) return -3;
+	return sv_mount(id)==0? 1 : -3;
+}
+
+/* /SAROO/TRANS/ first, then the .eng beside any image on the card. The menu boots a disc
+ * before it asks for the list. */
+static int pack_disc(void)
+{
+	u8 id[16];
+	if(disc_packs_disabled) return 0;
+	memcpy(id, (void *)MSG_ADDR, 16);
+	if(!trans_load_disc(NULL, id))
+		return 1;
+	if(!ngames)
+		scan_games();
+	for(int i=0; i<ngames; i++)
+		if(!trans_load_disc(game_path(i), id))
+			return 1;
+	return 0;
 }
 
 static int boot(int flags)
@@ -975,6 +993,52 @@ static int diag_append(void)
 	fs_unlock();
 	printk("diag: appended %d bytes to %s\n", r, BOOTLOG_PATH);
 	return r;
+}
+
+/* The menu builds a complete indexed BMP at SHOT_ADDR; this side is a
+ * checked file sink so the MCU application stays within its ITCM limit. */
+static int screenshot_save(int arg)
+{
+	static unsigned int sequence;
+	static const char dir[] = "/SAROO/SCREENSHOTS";
+	FIL fp;
+	UINT wr;
+	FRESULT fr;
+	char path[64];
+	int opened = 0, failed = 0;
+
+	if(arg!=0)
+		return -2;
+	fs_lock();
+	fr = f_mkdir(dir);
+	if(fr!=FR_OK && fr!=FR_EXIST){
+		fs_unlock();
+		return -3;
+	}
+	for(unsigned int tries=0; tries<1000000; tries++){
+		if(++sequence==1000000) sequence=0;
+		strcpy(path, "/SAROO/SCREENSHOTS/Kangaroo_");
+		{
+			unsigned int n = sequence;
+			for(int i=5; i>=0; i--){ path[28+i] = '0'+n%10; n/=10; }
+			strcpy(path+34, ".bmp");
+		}
+		fr = f_open(&fp, path, FA_WRITE|FA_CREATE_NEW);
+		if(fr==FR_OK){ opened=1; break; }
+		if(fr!=FR_EXIST) break;
+	}
+	if(!opened){
+		fs_unlock();
+		return -3;
+	}
+	if(f_write(&fp, (void *)SHOT_ADDR, SHOT_FILE_BYTES, &wr)!=FR_OK || wr!=SHOT_FILE_BYTES)
+		failed=1;
+	if(f_close(&fp)!=FR_OK)
+		failed=1;
+	if(failed)
+		f_unlink(path);
+	fs_unlock();
+	return failed? -4 : 0;
 }
 
 static void svc_thread(void *arg)
@@ -1093,17 +1157,27 @@ static void svc_thread(void *arg)
 		case MC_DIAG:
 			r = diag_append();
 			break;
+		case MC_SCREENSHOT:
+			r = screenshot_save(a);
+			break;
 		case MC_TPICK_LIST:
 			r = tpick_list(a);
 			break;
 		case MC_TPICK_SET:
 			r = tpick_set(a);
 			break;
-		case MC_SV_SET:
-			r = sv_set(a);
+		case MC_SYSTEM_SAVE:
+		case MC_DISC_PACKS:
+			r = system_setting(a, cmd==MC_DISC_PACKS);
+			break;
+		case MC_DISC_SAVE:
+			r = disc_save();
 			break;
 		case MC_SV_FLUSH:
 			r = sv_flush();
+			break;
+		case MC_PACK_DISC:
+			r = pack_disc();
 			break;
 		default:
 			if(cmd)
@@ -1175,7 +1249,6 @@ static int load_firmware(void)
 	}
 	f_read(&fp, (void *)FIRM_ADDR, f_size(&fp), &rd);
 	f_close(&fp);
-	printk("ssfirm.bin: %d bytes\n", rd);
 	return 0;
 }
 
@@ -1209,6 +1282,7 @@ static void main_task(void *arg)
 	if(cfg_get("global", "log", val, sizeof(val)))
 		log_level = val[0]-'0';
 	leds_load();
+	sv_load_setting();
 	leds_apply();
 
 #ifdef BOOT_RECOVER

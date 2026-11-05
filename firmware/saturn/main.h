@@ -61,6 +61,9 @@ typedef unsigned long long u64;
 #define SYSINFO_ADDR   0x220a3000
 #define SAVINFO_ADDR   0x220a4000
 #define TMPBUFF_ADDR   0x220c7000
+#define SHOT_ADDR      0x22300000
+#define SHOT_BYTES     (320*240)
+#define SHOT_FILE_BYTES (54+1024+SHOT_BYTES)
 
 
 /*****************************************************************************/
@@ -197,6 +200,36 @@ void my_cdplayer(void);
 
 int savemem_supported(void);
 int savemem_boot(void);
+
+/* What read_1st checks and patches for a pack on a physical disc (REAL_DISC_PACKS.md). */
+typedef struct {
+	u32 size, crc;     /* the first-read file, from MTCH */
+	u32 entry;         /* the Saturn address patched, from ENTR */
+	u8  orig[12];      /* its original bytes */
+	u32 stub;          /* where the jump goes: BLOB's load address */
+} PACKJOB;
+
+int hook_boot(int bup, const PACKJOB *pack);
+u32 boot_crc(const u8 *p, u32 len);
+
+#ifdef BOOT_PROBE
+/* Test builds of REAL_DISC_PACKS.md: what the hook boot did on a real disc, kept in cart
+ * SDRAM across Reset for the menu to report. Stages are bits. */
+#ifndef PROBE_ADDR
+#define PROBE_ADDR  0x223f0000
+#endif
+#define PROBE_MAGIC 0x52443050
+#define PROBE_BOOT  1     /* savemem_boot started */
+#define PROBE_ENTER 2     /* read_1st entered */
+#define PROBE_READ  4     /* the BIOS's first-read step returned */
+#define PROBE_CLOCK 8     /* clock_done ran */
+#define PROBE_RET   16    /* savemem_boot returned: ret is the BIOS's code */
+#define PROBE_SIZE  240208  /* Sega Rally's 0RALLY.DAT: its CRC is 087e094f */
+#define PROBE_NOPACK 0xff   /* pack field: no job */
+#define PROBE_STUB   0x53545542  /* stub field: packstub.S ran */
+typedef struct { u32 magic, stages, load, crc64k, crc_file, ret, pack, stub; } BOOTPROBE;
+#define PROBE ((volatile BOOTPROBE *)PROBE_ADDR)
+#endif
 void bup_init(u8 *lib_addr, u8 *work_addr, void *cfg);
 extern void (*sys_bup_init)(u8*, u8*, void*);
 extern int use_sys_bup;
