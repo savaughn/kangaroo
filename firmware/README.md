@@ -127,12 +127,10 @@ US (BIOS 1.00a) and European consoles that way. The menu's handling
 around the loader (auto-boot, button hold, the SYSRES split) has not been
 run on hardware yet.
 
-Saves go to the console's own backup memory, as with a real disc, unless the
-game has `backup = cart` or its Z panel row is set to "Saves: SD card" (see
-`saroocfg.txt`, "Saves on the SD card" and "Emulated system memory" below). The
-second gives system memory on SAROO's `SS_SAVE.BIN`, so SAROO's save files are
-found there, and also the emulated backup cart. The `backup = cart` route does
-not use `SS_SAVE.BIN`.
+System-memory saves use console memory by default. Choose **Start → System
+settings → System-memory saves** to use SD-backed emulated system memory for
+SD images and physical discs. Backup-cartridge selection is independent
+(`backup = cart`); it does not redirect games that only save to system memory.
 
 ## What is different from SAROO's MCU firmware
 
@@ -208,14 +206,13 @@ It needs the FPGA bitstream with the backup window: on the stock one (register
 log says "backup: off (old FPGA)".
 
 There is no `backup = sd`. Games in `1m`, `4m` or `rom:` mode keep the console's
-own memory, unless the Z panel's SD-card setting is on for them
+own memory, unless the global SD system-memory setting is on (except `rom:` games)
 ("Emulated system memory" below).
 
 ## Saves on the SD card
 
 Written and tested in the emulator only, with a bitstream that has not run on a
-console (`fpga/SAVES.md`). A game with `backup = cart`, or with the Z panel's SD card
-setting and no cart mode named, finds a 512 KB backup cartridge, which the stock BIOS's Memory Manager and `BUP_*` library use as
+console (`fpga/SAVES.md`). A game with `backup = cart` and a compatible cart mode finds a 512 KB backup cartridge, which the stock BIOS's Memory Manager and `BUP_*` library use as
 they would a real one. The MCU builds it when the game is mounted from
 `/SAROO/BACKUP/<product id>/`: one `NAME.BUP` per save (the 64-byte header
 PC tools use, then the data), the folder named by the game's product ID with
@@ -291,43 +288,54 @@ this folder's saves. Whether the BIOS stops at its CD player when the emulated
 block reports no disc, and whether the SMPC leaves the real drive spinning, have
 not been seen on a console.
 
-The cart LEDs are switched from the menu's Info page. Their state is kept in
+**Start → System settings → Physical-disc translations** toggles automatic
+translation packs for the disc in the drive. The default is **On**. **Off**
+skips matching-pack lookup and loading; SD-image translations keep their own
+pack choices. The preference survives power cycles as the empty
+`/SAROO/discpack.off` marker. System-memory routing works independently,
+including SD saves on untranslated physical discs.
+
+The cart LEDs are switched from **Start → System settings**. Their state is kept in
 `/SAROO/leds.txt` (`on` or `off`), not in `saroocfg.txt`, so a power cycle
 keeps the choice. A missing file means on.
 
 ## Emulated system memory
 
-Written and tested in `fwtest` and Mednafen's BIOS; on a console, OutRun (Japan)
-has run with system memory only. A game whose Z panel row reads "Saves: console memory (X: SD card)" can be switched to
-the SD card: X toggles at once, creating or removing the flag file
-`/SAROO/SDSAVE/<product id>`. The default is console memory. The row is not
-offered for `rom:` cart games, or on a BIOS whose word at `0x06000288` isn't
-`0x18a8` (BIOS 1.03); the row says so.
+Choose **Start → System settings → System-memory saves** and press A to toggle:
 
-With the flag on, the game gets two devices:
+- **Console memory** (default): the Saturn's internal memory.
+- **SD card (emulated)**: system-memory calls use a 64 KB image in a game slot
+  of `/SAROO/SS_SAVE.BIN`. The same product ID shares its slot between an SD
+  image and the original physical disc. No translation pack is required.
 
-- Device 0, system memory: a 64 KB image at SDRAM `0x200000`, loaded at mount
-  from a slot of `/SAROO/SS_SAVE.BIN` and written back after every change
-  (`MC_SV_FLUSH`, 0x0114; the game waits for it). `MC_SV_SET` is 0x0113,
-  `HELLO_SAVEMEM` 0x20, `TPK_SAVES` 0x04. The file and its format are stock
-  SAROO's, so a save made with stock SAROO is found (slots are matched on the
-  first 8 bytes of the product ID) and old game slots work.
-- Device 1, the emulated backup cart: 512 KB, one `NAME.BUP` per save in
-  `/SAROO/BACKUP/<product id>/`, flushed about 0.3 s after the last write
-  (see "Saves on the SD card" above).
+The global choice survives power cycles as `/SAROO/sdsave.on` (an empty file
+means SD; absent means console). The game panel reports this setting; the old
+per-game `/SAROO/SDSAVE/` flags are no longer used. Switching destinations does
+not copy existing saves. Use **Manage saves** to copy console saves when needed.
 
-The cart comes with the flag unless `saroocfg.txt` names a cart mode for the
-game (`cart = 4m`, say), or the FPGA is too old for it; then the game gets
-system memory only. So a game that needs the 4 MB RAM cart must have
-`cart = 4m` set before the flag is turned on. Otherwise the flag gives it cart
-mode 00 and no RAM cart.
+The existing save hook was tested in `fwtest` and Mednafen's BIOS, and on a
+console with OutRun (Japan). The global setting and physical-disc integration
+need hardware validation, including Sega Rally save/reload testing.
 
-Date functions and all non-0 devices go through the BIOS's own backup library:
-`BUP_Init` runs first, then the device 0 entries in the table are replaced. The
-flag forces booting through the cartridge (`saturn/savemem.c`, see
-[SD_SAVES.md](SD_SAVES.md)), which skips the BIOS's disc checks, including the
-area check. A `SS_SAVE.BIN` that doesn't parse is left alone and the game gets
-console memory (UART log).
+Device 0 is loaded into SDRAM at `0x200000` and flushed after each change
+(`MC_SV_FLUSH`, 0x0114). The game waits for the MCU reply. The format is stock
+SAROO's, matched on the first eight product-ID bytes. `MC_SYSTEM_SAVE` (0x0116)
+sets or queries the global choice; `MC_DISC_SAVE` (0x0117) prepares a disc's
+slot after boot cleanup, using the product ID from its IP.
+
+The setting preserves cartridge modes. For SD images, device 1 remains the
+separate emulated backup cart, controlled by `backup = cart` and FPGA support.
+Physical-disc save routing changes device 0 only. RAM-cart games can
+use SD system memory while retaining their RAM cart. `rom:` games keep console
+memory because their ROM replaces the resident firmware. BIOS 1.03 cannot use
+the save hook; the settings menu refuses to enable SD saves there.
+
+Date functions and non-0 devices go through the BIOS's backup library. After
+`BUP_Init`, the hook replaces the device-0 table entries. Physical discs boot
+through `hook_boot` with both the save job and any selected translation job.
+If a physical disc's SD slot cannot be mounted, boot reports an error. For SD
+images, a malformed `SS_SAVE.BIN` is left alone and the existing fallback to
+console memory remains (UART log).
 
 Limits: a flush rewrites the game's 64 KB slot in place and is not atomic, so a
 power cut during one can damage that game's slot only. Stock SAROO's 8 MB
@@ -345,10 +353,10 @@ boot log shows **page** and **back**.
 | Button | Action |
 |---|---|
 | A | boot with the configured timing |
-| Start | open the Start page (build information, FPGA, MCU app and ssfirm updates, cart LEDs, drive diagnostics, Manage saves); press Start again, or B, to close it |
+| Start | open the Start page (build information, FPGA, MCU app and ssfirm updates, system settings, drive diagnostics, Manage saves); press Start again, or B, to close it |
 | C | boot with fast loading (no seek or sector timing) |
 | X | add or remove the selected game from Favorites |
-| Z | open the selected game's panel: choose a translation pack, and (X) switch its saves between console memory and the SD card ("Emulated system memory" below) |
+| Z | open the selected game's panel: choose a translation pack and view the global save destination ("Emulated system memory" below) |
 | L / R | switch All, Favorites, Recent, Categories |
 | Left / Right | page within the current list |
 | Up / Down | move through the list |
@@ -372,8 +380,8 @@ bootloader and the MCU load from the card on every boot. The MCU checks the
 staged file first and refuses a wrong size or header (the row says so), copies
 and reads it back, keeps the old file as `mcuapp.bak` or `ssfirm.bak`, then
 swaps the names; see [FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md) for the one
-power-loss window and how to recover from it on a PC. Power cycle afterwards. **Turn the cart LEDs off** (or on) switches both debug LEDs on the cart; the
-choice is saved (see the `saroocfg.txt` section). **Drive diagnostics** (A) is the
+power-loss window and how to recover from it on a PC. Power cycle afterwards. **System settings** contains the saved system-memory
+destination, physical-disc translation toggle and cart LED switch. **Drive diagnostics** (A) is the
 first step toward ripping a disc ([RIP_TO_SD.md](RIP_TO_SD.md)): it times the mailbox
 and a burst of 16-bit accesses to the cart SDRAM, reads the disc's TOC from the
 real drive without resetting the console, shows the summary and has the MCU
@@ -456,14 +464,9 @@ not been on hardware yet.
   [RIP_TO_SD.md](RIP_TO_SD.md); only the measuring step (Start page, Drive
   diagnostics) is written, and nothing in it is tested on
   hardware. The rest is on hold.
-- Saves on the SD card. Saves go to console memory unless a game has
-  `backup = cart` or the Z panel's SD-card setting ("Emulated system memory",
-  tested in `fwtest` and Mednafen's BIOS, and on a console with OutRun (Japan) and
-  Dragon Force (USA), which saved to both). The emulated backup cart ([fpga/SAVES.md](fpga/SAVES.md)) is
-  the main route: the FPGA window is simulated and the MCU side passes the
-  emulator test. On a console it has only run through the Z panel setting, and it needs the new
-  bitstream. Games in `1m`, `4m` or `rom:` cart mode keep the console's memory
-  while they run, unless the Z panel setting is on for them. Their saves can be copied to and
-  from the SD card by hand with Manage saves (Start page), also unrun on a console.
+- Saves on the SD card: global system-memory routing is described above.
+  The existing hook and backup cart have console evidence for OutRun (Japan)
+  and Dragon Force (USA); the new global setting and physical-disc save path
+  require console testing. Manage saves also needs console testing.
 - `mcuapp.bin` is 64,116 of 65,536 bytes: 1,420 are left (see the rip
   note above).
