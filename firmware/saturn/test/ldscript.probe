@@ -1,0 +1,20 @@
+/* Test cartridge for the hook boot: code in the read-only cartridge flash, data and stack in
+ * the Action Replay's RAM (the BIOS clears low work RAM during the boot; ssfirm's, in cart
+ * SDRAM, stays). */
+OUTPUT_FORMAT("elf32-sh")
+SECTIONS
+{
+	. = 0x02000000;
+	.text : { KEEP(*(.sysid)) *(.text) }
+	.rodata : { *(.rodata) *(.rodata.*) }
+	. = 0x02500000;
+	.data : { *(.data) }
+	.bss : {
+		__bss_start = .;
+		*(.bss) *(COMMON)
+		__stack_start = .;
+		. = . + 16384;
+		__stack_end = .;
+		__bss_end = .;
+	}
+}

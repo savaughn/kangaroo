@@ -18,6 +18,8 @@ obj/%.o: ../%.c ../main.h | obj
 	$(CC) -c $< -o $@ $(CFLAGS)
 obj/%.o: %.c ../main.h | obj
 	$(CC) -c $< -o $@ $(CFLAGS)
+obj/packstub.o: packstub.S | obj
+	$(CC) -c $< -o $@
 obj/%.o: ../%.S | obj
 	cd .. && $(CC) -c $*.S -o test/$@
 obj:
@@ -51,8 +53,25 @@ bupsd_boot.elf: $(BOOT_OBJ) ldscript.bupsd_boot
 obj/bupsd_w.o: ../bupsd.c ../main.h | obj
 	$(CC) -c $< -o $@ $(CFLAGS) -DBUPSD_BASE=0x22800000
 
+# probe_test<N>.bin: the real-disc hook boot against Mednafen's own CD block (see probe_test.c).
+# N: 0 a good job, 1 a wrong file CRC, 2 wrong entry bytes.
+probe_test%.bin: probe_test%.elf
+	$(OBJCOPY) -O binary -j .text -j .rodata $< $@
+	dd if=/dev/zero bs=1 count=0 seek=262144 of=$@ 2>/dev/null
+
+probe_test%.elf: obj/crt0.o obj/sysid.o obj/probe_test%.o obj/savemem_p.o obj/packstub.o obj/cdboot.o obj/hal.o obj/string.o ldscript.probe
+	$(CC) -nostartfiles -T ldscript.probe $(filter %.o,$^) -lgcc -o $@
+
+PROBE_FLAGS = -DBOOT_PROBE -DPROBE_ADDR=0x22410000 -DPROBE_STUB_ADDR=0x02400000
+obj/probe_test%.o: probe_test.c ../main.h | obj
+	$(CC) -c $< -o $@ $(CFLAGS) $(PROBE_FLAGS) -DPROBE_BAD=$*
+obj/savemem_p.o: ../savemem.c ../main.h | obj
+	$(CC) -c $< -o $@ $(CFLAGS) -DSAVEMEM_NO_MCU $(PROBE_FLAGS)
+
+.PRECIOUS: probe_test%.elf obj/probe_test%.o
+
 clean:
-	rm -rf obj cdboot_test.elf cdboot_test.bin bupsd_test.elf bupsd_test.bin bupsd_boot.elf bupsd_boot.bin
+	rm -rf obj cdboot_test.elf cdboot_test.bin bupsd_test.elf bupsd_test.bin bupsd_boot.elf bupsd_boot.bin probe_test?.elf probe_test?.bin
 
 # bupboot.bin / bupboot_hook.bin: console memory filled, then the BIOS boot or savemem.c's (see bupboot.c).
 bupboot.bin: bupboot.elf
