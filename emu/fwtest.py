@@ -23,6 +23,8 @@ MOUNT_PACK = 0x0800
 MC_TPICK_LIST, MC_TPICK_SET = 0x010D, 0x010E
 MC_FW_CHECK, MC_FW_UPDATE = 0x010F, 0x0111
 MC_MANAGER = 0x0112
+MC_UI_CONFIG, MC_GAME_SAVE, MC_UI_LASTTAB = 0x011A, 0x011B, 0x011C
+MC_GAME_TRANS = 0x011D
 MC_PACK_DISC = 0x0115
 HELLO_AUTO, BOOT_CART_F, BOOT_AUTO = 0x0008, 0x0004, 0x0008
 SD_IMAGE = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "fw.img")
@@ -607,6 +609,24 @@ ss(MC_MOUNT, 1)
 n0 = loaded()
 ok, v = ss(MC_BOOT, 0)
 check(ok and loaded() == n0 + 1 and blob() == pattern(32, 22), "MC_BOOT without MC_PACK (old menu) honours the choice too")
+
+# The translation switch is independent of the selected pack.
+ss(MC_HELLO)
+saved_choice = sd_file("/SAROO/trans.txt")
+ok, v = ss(MC_GAME_TRANS, 1 | (2 << 9))
+n0 = loaded()
+check(ok and v == 0 and not mount_pack(1) and loaded() == n0,
+      "disabled translation suppresses mount flag and explicit pack load")
+check(sd_file("/SAROO/trans.txt") == saved_choice, "disabling translation retains the selected pack")
+ss(MC_HELLO)
+ok, v = ss(MC_GAME_TRANS, 1 | (3 << 9))
+check(ok and v == 2, "translation override query reports disabled")
+ss(MC_MOUNT, 1)
+ss(MC_BOOT, 0)
+check(loaded() == n0, "disabled translation also suppresses old-menu boot fallback")
+ss(MC_HELLO)
+ss(MC_GAME_TRANS, 1)
+check(mount_pack(1), "inherit restores the existing selected pack")
 
 # None: nothing is attempted, so no MOUNT_PACK and no check message.
 v, t = tp_list(1)
@@ -1692,6 +1712,40 @@ def sv_file(entries):
 
 power_on(fw_card({}))
 ss(MC_HELLO)
+ok, v = ss(MC_UI_CONFIG, 0xffff)
+check(ok and v == 0x058f, "UI settings default to all tabs, safe-area margins, and menu on CD")
+power_on(fw_card({"SAROO/ui.cfg": b"\x00\x00\x00"}))
+ss(MC_HELLO)
+ok, v = ss(MC_UI_CONFIG, 0xffff)
+check(ok and v == 0x058f, "malformed UI config falls back to safe defaults")
+power_on(fw_card({}))
+ss(MC_HELLO)
+ok, v = ss(MC_UI_CONFIG, 0x0235)
+check(ok and v == 0x0235 and sd_file("SAROO/ui.cfg") == bytes((0x35, 0x02, 0, 1)),
+      "UI config is packed into one persistent versioned four-byte file")
+ok, v = ss(MC_UI_CONFIG, 0x0200)
+check(ok and v == -2, "UI config refuses an empty tab mask")
+ok, v = ss(MC_UI_LASTTAB, 2)
+ok2, v2 = ss(MC_UI_LASTTAB, 0xffff)
+check(ok and v == 2 and ok2 and v2 == 2 and sd_file("SAROO/ui.cfg") == bytes((0x35, 0x02, 2, 1)),
+      "last tab is persisted only when it changes")
+power_on(bytes(m.sd))
+ss(MC_HELLO)
+ok, v = ss(MC_UI_CONFIG, 0xffff)
+ok2, v2 = ss(MC_UI_LASTTAB, 0xffff)
+check(ok and v == 0x0235 and ok2 and v2 == 2, "UI config and last tab survive power-on")
+power_on(fw_card({"SAROO/ui.cfg": bytes((0x81, 0x02, 3))}))
+ss(MC_HELLO)
+ok, v = ss(MC_UI_CONFIG, 0xffff)
+check(ok and v == 0x0781, "old UI preferences keep startup behavior and gain CD visibility and combined safe area")
+ok, v = ss(MC_UI_CONFIG, 0x0c00)
+ok2, v2 = ss(MC_UI_LASTTAB, 4)
+check(ok and v == 0x0c00 and ok2 and v2 == 4, "CD can be the only visible tab, fixed default, and last-used tab")
+power_on(bytes(m.sd))
+ss(MC_HELLO)
+ok, v = ss(MC_UI_CONFIG, 0xffff)
+ok2, v2 = ss(MC_UI_LASTTAB, 0xffff)
+check(ok and v == 0x0c00 and ok2 and v2 == 4, "CD-only visibility and default survive power-on")
 ss(MC_LIST)
 v, t = tp_list(2, menu=False)
 sv_id = t["id"]
@@ -1708,6 +1762,22 @@ ok, v = ss(MC_SYSTEM_SAVE, 3)
 check(ok and v == -2, "invalid global setting is refused (%d)" % v)
 ok, v = ss(MC_SYSTEM_SAVE, 2)
 check(ok and v == 0, "global setting defaults to console (%d)" % v)
+ok, v = ss(MC_GAME_SAVE, 2 | (3 << 9))
+check(ok and v == 0, "a game inherits the global system-memory setting")
+ok, v = ss(MC_GAME_SAVE, 2 | (2 << 9))
+ok2, v2 = ss(MC_GAME_SAVE, 2 | (3 << 9))
+check(ok and v == 0 and ok2 and v2 == 2 and sd_file("SAROO/SDSAVE/" + sv_id) == b"",
+      "per-game SD override is persisted and queryable")
+tp_list(2)
+check(sdram(0xA2004, 2) == bytes((1, 2)), "picker reports effective SD saves and the SD override")
+ok, v = ss(MC_GAME_SAVE, 2 | (1 << 9))
+ok2, v2 = ss(MC_GAME_SAVE, 2 | (3 << 9))
+check(ok and v == 0 and ok2 and v2 == 1 and sd_file("SAROO/SYSAVE/" + sv_id) == b"" and
+      sd_file("SAROO/SDSAVE/" + sv_id) is None,
+      "per-game system override replaces SD override")
+ok, v = ss(MC_GAME_SAVE, 2)
+ok2, v2 = ss(MC_GAME_SAVE, 2 | (3 << 9))
+check(ok and v == 0 and ok2 and v2 == 0, "inherit removes the per-game override")
 ok, v = ss(MC_MOUNT, 2)
 check(ok and sdram(0x200000, SLOT) != mine, "no flag: mounted, slot not loaded")
 ok, v = ss(MC_HELLO)
@@ -1889,14 +1959,14 @@ ok2, v2 = ss(MC_SV_FLUSH)
 check(ok and v == -3 and ok2 and v2 == -1 and sd_file(SVF) == bad,
       "physical-disc mount failure is reported and leaves malformed saves alone")
 
-# The old per-game flag no longer overrides the global console choice.
+# Legacy per-game SD flags remain valid overrides of the global console choice.
 power_on(fw_card({"SAROO/SDSAVE/" + sv_id: b""}))
 ss(MC_HELLO)
 ss(MC_LIST)
 ok, v = ss(MC_MOUNT, 2)
 ss(MC_BOOT, 4)
 ok, h = ss(MC_HELLO)
-check(ok and not h & HELLO_SAVEMEM, "legacy per-game flag does not override console mode")
+check(ok and h & HELLO_SAVEMEM, "legacy per-game SD flag still overrides console mode")
 
 # -- MC_PACK_DISC: a physical disc's pack (MSG_ADDR holds its 16 IP bytes at 0x20) -----------
 print("MC_PACK_DISC")

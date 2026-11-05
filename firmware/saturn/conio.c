@@ -589,10 +589,48 @@ u32 conio_getc(void)
 #define UI_SELECT 20
 #define UI_TEXT 24
 #define UI_ACCENT 27
-#define MENU_ROW_Y 60
-#define MENU_HINT_Y 207
+#define MENU_HINT_Y (207 + (menu_safe_bottom? 0 : 12))
 int menu_draw_string(int x, int y, int color, char *str, int lb, int rb);
 static int menu_string_width(char *str);
+
+/* The enabled state preserves the existing inset; disabling it expands the
+ * interface toward that screen edge by twelve pixels. */
+static int menu_safe_top = 1;
+static int menu_safe_bottom = 1;
+static int menu_tab_mask = MENU_TAB_DEFAULT;
+static int menu_disc_present;
+static int menu_row_y = 60;
+
+static int menu_compact_view(int view)
+{
+	return view==6 || view==8 || view==10 || view==11;
+}
+
+static int menu_row_start(MENU_DESC *menu)
+{
+	int y = menu->view==7? 76 : menu_compact_view(menu->view)? 36 : 60;
+	if(menu_compact_view(menu->view)) y += menu->text_lines*16;
+	return y + (menu_safe_top? 0 : -12);
+}
+
+int menu_visible_rows(MENU_DESC *menu)
+{
+	int available = MENU_HINT_Y-2-menu_row_start(menu)+1;
+	int rows = available>0? available/16 : 0;
+	return rows>MENU_ITEMS? MENU_ITEMS : rows;
+}
+
+void menu_set_safe_area(int top, int bottom)
+{
+	menu_safe_top = !!top;
+	menu_safe_bottom = !!bottom;
+}
+
+void menu_set_tabs(int mask, int disc_present)
+{
+	menu_tab_mask = mask & MENU_TAB_DEFAULT;
+	menu_disc_present = !!disc_present;
+}
 
 static void draw_icon(int kind, int x, int y)
 {
@@ -618,20 +656,23 @@ static int draw_hint(int icon, int x, int y, char *label)
 static void draw_footer(MENU_DESC *menu)
 {
 	int x = 8, px;
+	int footer_y = MENU_HINT_Y-1;
 
-	put_box(0, 206, 319, 239, UI_BG);
-	put_hline(206, 0, 319, UI_ACCENT);
+	put_box(0, footer_y, 319, 239, UI_BG);
+	put_hline(footer_y, 0, 319, UI_ACCENT);
 
-	if(menu->view!=4)
+	if(menu->view!=4 && menu->num>0)
 		x = draw_hint(0, x, MENU_HINT_Y,
-			menu->view==3? "open" : (menu->view==6 || menu->view==8)? "select" : menu->view==7? "save" : "play");
+			menu->view==3? "open" : (menu->view==6 || menu->view==8 || menu->view==9 || menu->view==10 || menu->view==11)? "select" : menu->view==7? "save" : "play");
 	if(menu->view!=3 && menu->view!=4 && menu->view<6)
 		x = draw_hint(2, x, MENU_HINT_Y, "fast");
 	if(menu->view!=3 && menu->view!=4 && menu->view<6)
 		x = draw_hint(3, x, MENU_HINT_Y, "favorite");
-	if(menu->view<4 || menu->view==5)
-		x = draw_hint(9, x, MENU_HINT_Y, "menu");
-	if(menu->view>=4)
+	if(menu->view==MENU_VIEW_CD)
+		x = draw_hint(1, x, MENU_HINT_Y, "back");
+	if(menu->view<4 || menu->view==5 || menu->view==MENU_VIEW_CD)
+		x = draw_hint(9, x, MENU_HINT_Y, "settings");
+	if(menu->view>=4 && menu->view!=MENU_VIEW_CD)
 		draw_hint(1, x, MENU_HINT_Y, "back");
 	if(menu->pages[0]){
 		px = 312 - menu_string_width(menu->pages) - 20;
@@ -674,7 +715,7 @@ static int item_rb(int mark)
 
 static void draw_menu_item(int index, char *item, int select, int mark)
 {
-	int y = MENU_ROW_Y+index*16;
+	int y = menu_row_y+index*16;
 	int bg = select? UI_SELECT : (index&1? UI_PANEL : UI_ROW);
 	put_box(MENU_LB, y, MENU_RB, y+15, bg);
 	if(select) put_box(MENU_LB, y, MENU_LB+2, y+15, UI_ACCENT);
@@ -711,7 +752,7 @@ static int draw_menu_item_select(char *item, int rb)
 
 static void put_select_item(MENU_DESC *menu)
 {
-	int i, y = MENU_ROW_Y+menu->current*16;
+	int i, y = menu_row_y+menu->current*16;
 	u8 *dst = fbptr + y*llen + MENU_LB;
 	u8 *src = sel_pbuf+MENU_LB;
 
@@ -743,6 +784,7 @@ static int stimer_end;
 void menu_timer(MENU_DESC *menu)
 {
 	int i = menu->current;
+	if(menu->num==0) return;
 
 	if(sel_state==0){
 		if(sel_oob==0)
@@ -815,6 +857,7 @@ static void sel_init(MENU_DESC *menu)
 void menu_update(MENU_DESC *menu, int new)
 {
 	int i, select;
+	menu_row_y = menu_row_start(menu);
 
 	if(new>=0){
 		int old = menu->current;
@@ -830,7 +873,7 @@ void menu_update(MENU_DESC *menu, int new)
 
 	draw_footer(menu);
 
-	sel_init(menu);
+	if(menu->num>0) sel_init(menu);
 }
 
 
@@ -845,34 +888,58 @@ static int menu_string_width(char *str)
 
 void draw_menu_frame(MENU_DESC *menu)
 {
-	static char *tabs[4] = { "ALL", "FAV", "RECENT", "CATEGORIES" };
-	int x, w, active;
+	static char *tabs[5] = { "ALL", "FAV", "RECENT", "FOLDERS", "CD" };
+	static const int tab_bits[5] = { MENU_TAB_ALL, MENU_TAB_FAVORITES, MENU_TAB_RECENT, MENU_TAB_CATEGORIES, 0 };
+	static const int tab_views[5] = { 0, 1, 2, 3, MENU_VIEW_CD };
+	int x, w, active, top = menu_safe_top? 0 : -12;
+	int title_rb, tab_x, text_span = 0, visible_count = 0;
+	int tab_gap = TAB_GAP;
 
 	memset(fbptr, UI_BG, fbh*llen);
-	put_box(0, 12, 319, 32, UI_PANEL);
-	menu_draw_string(8, 16, STYLE(UI_TEXT,UI_PANEL), menu->title, 8, 311);
-	x = 312 - menu_string_width(menu->tab);
-	menu_draw_string(x, 16, STYLE(UI_TEXT,UI_PANEL), menu->tab, x, 311);
-	if(menu->view==4 || menu->view>=6){
-		menu_draw_string(8, 36, STYLE(UI_TEXT,UI_BG),
-			menu->view==4? "LAST BOOT LOG" : menu->view==6? "BUILD INFORMATION" : menu->view==8? "SYSTEM SETTINGS" : "TRANSLATION PACK", 8, 310);
+	put_box(0, 12+top, 319, 32+top, UI_PANEL);
+	tab_x = 312 - menu_string_width(menu->tab);
+	title_rb = menu->tab[0]? tab_x-8 : 311;
+	if(title_rb<8) title_rb = 8;
+	menu_draw_string(8, 16+top, STYLE(UI_TEXT,UI_PANEL), menu->title, 8, title_rb);
+	menu_draw_string(tab_x, 16+top, STYLE(UI_TEXT,UI_PANEL), menu->tab, tab_x, 311);
+	if(menu->view==4 || menu_compact_view(menu->view) || menu->view==7){
+		if(menu->view==4)
+			menu_draw_string(8, 36+top, STYLE(UI_TEXT,UI_BG), "LAST BOOT LOG", 8, 310);
+		else if(menu->view==7){
+			if(menu->subtitle[0][0])
+				menu_draw_string(8, 36+top, STYLE(UI_TEXT,UI_BG), menu->subtitle[0], 8, 310);
+			if(menu->subtitle[1][0])
+				menu_draw_string(8, 52+top, STYLE(UI_TEXT,UI_BG), menu->subtitle[1], 8, 310);
+		}
 	}else{
 		/* Center the tab names, with the shoulder buttons on their outer ends. */
-		int span = -TAB_GAP;
-		for(int i=0; i<4; i++)
-			span += menu_string_width(tabs[i]) + TAB_GAP;
-		x = (fbw-span)/2;
-		draw_icon(4, x-4-16, 40);
-		for(int i=0; i<4; i++){
-			active = menu->view==i || (menu->view==5 && i==3);
-			w = menu_string_width(tabs[i]);
-			menu_draw_string(x, 36, STYLE(active? UI_TEXT : 22,UI_BG), tabs[i], x, 310);
-			if(active) put_hline(54, x, x+w-1, UI_ACCENT);
-			x += w + TAB_GAP;
+		for(int i=0; i<5; i++){
+			if(i==4? menu_disc_present : (menu_tab_mask & tab_bits[i])){
+				text_span += menu_string_width(tabs[i]);
+				visible_count++;
+			}
 		}
-		draw_icon(5, x-TAB_GAP+4, 40);
+		if(visible_count>1 && text_span + tab_gap*(visible_count-1) > fbw-40)
+			tab_gap = (fbw-40-text_span)/(visible_count-1);
+		int span = text_span + tab_gap*(visible_count-1);
+		x = (fbw-span)/2;
+		if(visible_count>1) draw_icon(4, x-4-16, 40+top);
+		for(int i=0; i<5; i++){
+			if(!(i==4? menu_disc_present : (menu_tab_mask & tab_bits[i])))
+				continue;
+			active = menu->view==tab_views[i] || (menu->view==5 && i==3);
+			w = menu_string_width(tabs[i]);
+			menu_draw_string(x, 36+top, STYLE(active? UI_TEXT : 22,UI_BG), tabs[i], x, 310);
+			if(active) put_hline(54+top, x, x+w-1, UI_ACCENT);
+			x += w + tab_gap;
+		}
+		if(visible_count>1) draw_icon(5, x-tab_gap+4, 40+top);
 	}
-	put_hline(57, 0, 319, UI_PANEL);
+	put_hline((menu_compact_view(menu->view)? 33 : menu->view==7? 73 : 57)+top, 0, 319, UI_PANEL);
+	if(menu_compact_view(menu->view)){
+		for(int i=0; i<menu->text_lines && i<6; i++)
+			menu_draw_string(8, 36+top+i*16, STYLE(UI_TEXT,UI_BG), menu->text[i], 8, 310);
+	}
 
 	menu_update(menu, -1);
 }

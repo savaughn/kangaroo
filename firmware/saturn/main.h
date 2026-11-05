@@ -447,11 +447,22 @@ extern int game_break_pc;
 
 #define MENU_ITEMS    9
 
+/* Main-menu tab visibility bits used by menu_set_tabs(). */
+#define MENU_TAB_ALL        (1 << 0)
+#define MENU_TAB_FAVORITES  (1 << 1)
+#define MENU_TAB_RECENT     (1 << 2)
+#define MENU_TAB_CATEGORIES (1 << 3)
+#define MENU_TAB_DEFAULT    (MENU_TAB_ALL | MENU_TAB_FAVORITES | MENU_TAB_RECENT | MENU_TAB_CATEGORIES)
+#define MENU_VIEW_CD        9
+
 typedef struct menu_desc_t {
 	int num;
 	int current;
 	char title[64];
 	char tab[64];
+	char subtitle[2][96];
+	int text_lines;
+	char *text[6];
 	char pages[16];
 	char items[MENU_ITEMS][96];
 	u8 marks[MENU_ITEMS];
@@ -468,6 +479,9 @@ void add_menu_item(MENU_DESC *menu, char *item);
 int menu_run(MENU_DESC *menu);
 
 void menu_status(MENU_DESC *menu, char *string);
+void menu_set_safe_area(int top, int bottom);
+void menu_set_tabs(int mask, int disc_present);
+int menu_visible_rows(MENU_DESC *menu);
 void menu_modal(char **lines, int n);
 void draw_menu_frame(MENU_DESC *menu);
 void menu_update(MENU_DESC *menu, int new);

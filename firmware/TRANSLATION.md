@@ -13,8 +13,7 @@ saved choice (below), it finds a pack next
 to the selected `.cue` or `.iso`, using the same base name and `.eng`
 extension. If that pack is absent or rejected, it tries
 `/SAROO/TRANS/<product-id>_<version>.eng`, removing spaces from the product
-and version fields. The `/SAROO` directory remains the cartridge's on-card
-layout even though this firmware is named Kangaroo.
+and version fields. `/SAROO/TRANS` is reserved for physical-disc translations.
 
 The loader checks the product/version, boot-sector CRC, first-read-file
 CRC, entry bytes, and any sector-replacement checksums. It copies a valid
@@ -40,12 +39,14 @@ Z on a game in the menu opens a picker (see [README.md](README.md)). The MCU
 lists the packs that match the game, and the choice is saved in
 `/SAROO/trans.txt`, one line per game:
 
-    <image path below /SAROO/ISO> = none | adjacent | <pack file name>
+    <image path below /SAROO/ISO> = none | adjacent | sd:<pack file name> | <legacy TRANS pack file name>
 
 For example `Test Game/test.cue = alt.eng`. `none` loads no pack and the
 menu shows no pack check. `adjacent` means the `.eng` next to the image, and a
-bare name means that file in `/SAROO/TRANS/`. The name must end in `.eng`, with no
-path, and be at most 62 bytes. A game with no line, or with a malformed one,
+`sd:<name>` means that `.eng` in the same category/game directory as the image.
+The bare-name form remains supported for choices saved by older firmware and
+means `/SAROO/TRANS/<name>`. Names must end in `.eng`, with no path, and be at
+most 62 bytes. A game with no line, or with a malformed one,
 is Automatic: the search above. The last valid line for a game wins. Blank lines
 are dropped when the file is rewritten; comments and lines for other games
 stay as written.
@@ -67,7 +68,8 @@ or copy `BLOB`, so a listed pack can still be rejected at load if a
 replacement sector is damaged. The IP and first-read CRCs are computed once per
 listing, because packs for one disc share them; the first-read check reads the
 game's first file, so a listing takes a few seconds for a large file.
-Candidates are the adjacent `.eng` and the `.eng` files in `/SAROO/TRANS/`.
+Candidates are all matching `.eng` files in the image's category/game directory,
+including its adjacent-basename pack.
 The list stops at 16 (adjacent first). If a saved pack is not listed
 because of the cap, it replaces the last entry so the saved choice is shown.
 
