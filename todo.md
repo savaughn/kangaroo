@@ -429,6 +429,8 @@ Start menu:
    2. Default tab to open to
        a. default tab selected
        b. last tab used
+    3. safe area (top and bottom): on is the current margins applied and off is with them removed.
+10. system setting to auto-boot when cd is inserted or always show menu
    
 Main UI:
 1. save last position in each tab
@@ -436,3 +438,34 @@ Main UI:
     a. what can it display?
      b. show disc settings (enable translations, save location: system or emulated memory)
     c. run button
+3. fast button. do we even support it? Doesn't seem to launch differently.
+
+Game Z-menu:
+Allow per game override for save location (system memory or emulated memory)
+
+## Implementation status (2026-11-04)
+
+Implemented; hardware verification pending:
+
+- Main title is version only; Start hint says Settings. The compact Settings menu contains Software, System, User Interface, Manage System Memory, and About.
+- Software is a full screen with versions/build dates and FPGA update. About contains the project description, SAROO credit, and repository address.
+- System rows: CD startup auto-boot, physical-disc translations, drive diagnostics, system-memory saves, cart LED.
+- User Interface: five independent shown/hidden tab choices (including CD), one default-tab selector (visible tab or Last Used), and one Enable Safe Area toggle. At least one tab stays visible. Existing preferences migrate to the new four-byte `/SAROO/ui.cfg` format.
+- Each tab remembers its page/cursor during the menu session, including an open category. CD participates in fixed-default and last-used selection.
+- CD page: title, product/version, area, translations, save location, Refresh and Run. It uses manual refresh; insertion is not monitored while the physical drive is off. Disc options use existing global physical-disc settings.
+- Game Z screen: game title, location and product/version header; save and translation overrides; matching packs as indented scrolling rows without a page counter. Only the pack list shows “No translation packs found” when empty.
+- Save overrides persist per product ID; ROM-cart games remain excluded. Translation enablement persists independently of pack selection in `/SAROO/trans-mode.txt`; use-settings preserves the existing automatic/saved-pack policy.
+- Fast mode is supported and skips emulated seek and sector delays.
+
+Validation: both firmware builds pass. MCU binary is 63,236 bytes (65,536-byte limit). Preference/override regression checks were updated and Python syntax passes; execution remains unverified due to the previously observed host Unicorn SIGILL during memory mapping. No emulator screenshot tests were run.
+
+Hardware checks:
+
+- [ ] Settings menu, Software/FPGA confirmation, About, and compact screen spacing.
+- [ ] Five-tab visibility, including CD alone; fixed-default/Last Used persistence; combined safe area.
+- [ ] Tab cursor/category restoration and CD Refresh/Run after switching tabs.
+- [ ] System row order, CD startup toggle, and held-button boot bypass.
+- [ ] Game metadata, save/translation overrides, pack selection, and scrolling through a long pack list.
+
+# Bugs
+- [x] Holding a button to prevent launching the disc: checked before a ready-drive return and included in the startup bypass. Hardware verification pending.

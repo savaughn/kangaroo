@@ -651,7 +651,7 @@ static int mount_game(int arg)
 	}
 	/* The backup cart shares CS1 with the RAM and ROM carts: it needs cart mode
 	 * 00, so a game that names one of those keeps it and has no card. */
-	if(cart!=CART_ROM && disc.id[0] && sv_enabled && sv_mount(disc.id)==0){
+	if(cart!=CART_ROM && disc.id[0] && game_save_effective(disc.id) && sv_mount(disc.id)==0){
 		/* System memory does not select a cartridge mode. */
 		cart_boot = 1;
 	}
@@ -675,8 +675,9 @@ static int mount_game(int arg)
 	recent_add(idx);
 	/* A ROM cartridge replaces ssfirm at CS0, so it can't boot this way. */
 	game_cart = cart;
+	int has_pack=cart!=CART_ROM && trans_pack_exists(image_path);
 	return cart | (bk_on? MOUNT_BACKUP : 0) | ((cart_boot && cart!=CART_ROM)? MOUNT_CARTBOOT : 0) |
-		((cart!=CART_ROM && trans_pack_exists(image_path))? MOUNT_PACK : 0);
+		(has_pack? MOUNT_PACK : 0) | (has_pack && trans_needs_verify(image_path)? MOUNT_VERIFY : 0);
 }
 
 /* MC_MANAGER: arg 0 asks whether the bitstream has the card (0, or -2); arg 1
@@ -830,7 +831,10 @@ static int tpick_list(int idx)
 	b[TPK_STALE] = tpick.stale;
 	{
 		char val[8];
-		b[TPK_SAVES] = cfg_get(tpick.id, "cart", val, sizeof(val)) && lower(val[0])=='r'? 2 : sv_enabled;
+		int ov=game_save_override(tpick.id);
+		b[TPK_SAVES] = cfg_get(tpick.id, "cart", val, sizeof(val)) && lower(val[0])=='r'? 2 : game_save_effective(tpick.id);
+		b[TPK_SAVE_OVERRIDE] = ov;
+		b[TPK_TRANS_OVERRIDE] = trans_override_get(path);
 	}
 	for(int i=0; tpick.id[i]; i++) b[TPK_ID+i] = tpick.id[i];
 	for(int i=0; tpick.ver[i]; i++) b[TPK_VER+i] = tpick.ver[i];
@@ -850,16 +854,38 @@ static int tpick_set(int arg)
 	return trans_pick_save(game_path(idx), &tpick, choice)? -3 : 0;
 }
 
+static int game_save(int arg)
+{
+	int idx=arg&0x1ff, mode=(arg>>9)&3;
+	if(arg&0xf800) return -2;
+	if(idx>=ngames) return -4;
+	if(idx!=tpick_idx){
+		int r=tpick_list(idx);
+		if(r) return r;
+	}
+	if(((arg>>9)&3)==3) return game_save_override(tpick.id);
+	return game_save_set(tpick.id,mode);
+}
+
+static int game_trans(int arg)
+{
+	int idx=arg&0x1ff, mode=(arg>>9)&3;
+	if(arg&0xf800) return -2;
+	if(idx>=ngames) return -4;
+	if(mode==3) return trans_override_get(game_path(idx));
+	return trans_override_set(game_path(idx),mode)? -3 : 0;
+}
+
 static int disc_save(void)
 {
 	char *id = (char *)MSG_ADDR;
 	/* Consume the request as disc_open's trimmed ID; never use it as a path. */
 	sv_on = 0;
 	bk_off();
-	if(!sv_enabled) return 0;
 	id[10] = 0;
 	for(int i=9; i>=0 && id[i]==' '; i--) id[i] = 0;
 	if(!id[0]) return -3;
+	if(!sv_enabled) return 0;
 	return sv_mount(id)==0? 1 : -3;
 }
 
@@ -1170,6 +1196,18 @@ static void svc_thread(void *arg)
 		case MC_DISC_PACKS:
 			r = system_setting(a, cmd==MC_DISC_PACKS);
 			break;
+		case MC_UI_CONFIG:
+			r = ui_config_command(a);
+			break;
+		case MC_UI_LASTTAB:
+			r = ui_lasttab_command(a);
+			break;
+		case MC_GAME_SAVE:
+			r = game_save(a);
+			break;
+		case MC_GAME_TRANS:
+			r = game_trans(a);
+			break;
 		case MC_DISC_SAVE:
 			r = disc_save();
 			break;
@@ -1283,6 +1321,7 @@ static void main_task(void *arg)
 		log_level = val[0]-'0';
 	leds_load();
 	sv_load_setting();
+	ui_load_setting();
 	leds_apply();
 
 #ifdef BOOT_RECOVER

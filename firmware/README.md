@@ -55,8 +55,8 @@ pack is attempted. Not run on hardware.
 
 **Translation pack choice (Z).** Z on a game row, in any view, opens a panel
 with the image path, the product ID and version, and a list: **Automatic**
-(today's search), **None**, and each pack that matches the game's disc: the
-`.eng` next to the image and the files in `/SAROO/TRANS/`. Up and Down move,
+(today's search), **None**, and matching `.eng` packs in the image's
+category/game folder. Up and Down move,
 A saves the highlighted choice and closes, B closes without saving. A `*` marks
 the saved choice. At most 16 packs are listed; when more match, the panel says
 "first 16 packs only". Z does nothing on the CD, last-game, boot-log and

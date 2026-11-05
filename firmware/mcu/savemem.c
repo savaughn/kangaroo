@@ -13,6 +13,9 @@
 #define SV_FILE "/SAROO/SS_SAVE.BIN"
 #define SV_SETTING "/SAROO/sdsave.on"
 #define DISC_PACKS_OFF "/SAROO/discpack.off"
+#define UI_SETTING "/SAROO/ui.cfg"
+#define SAVE_SD_DIR "/SAROO/SDSAVE"
+#define SAVE_SYS_DIR "/SAROO/SYSAVE"
 #define SV_SLOT 0x10000
 #define SV_NSLOT 4096
 
@@ -21,6 +24,10 @@ static const char sv_magic[16] = "Saroo Save File";
 int sv_on;
 int sv_enabled;
 int disc_packs_disabled;
+/* UI settings are kept in one versioned four-byte file. Last-tab writes happen only
+ * when the selected tab actually changes. */
+u16 ui_config;
+u8 ui_last_tab;
 static u32 sv_pos;
 static FIL fp;
 
@@ -34,6 +41,141 @@ void sv_load_setting(void)
 {
 	sv_enabled = f_stat(SV_SETTING, NULL)==FR_OK;
 	disc_packs_disabled = f_stat(DISC_PACKS_OFF, NULL)==FR_OK;
+}
+
+void ui_load_setting(void)
+{
+	FIL f;
+	UINT n=0;
+	u8 b[4];
+	ui_config = 0x058f; /* all five tabs, fixed tab 0, both safe-area margins */
+	ui_last_tab = 0;
+	if(f_open(&f, UI_SETTING, FA_READ)==FR_OK){
+		if(f_read(&f, b, sizeof(b), &n)==FR_OK && (n==3 || n==4)){
+			ui_config = b[0] | ((u16)b[1]<<8);
+			ui_last_tab = b[2];
+			if(n==3){ /* Validate the old format before adding the new CD-visible bit. */
+				if(!(ui_config&0x000f) || (ui_config&~0x03ff) || ui_last_tab>3)
+					ui_config=0;
+				else{
+					ui_config |= 0x0400;
+					/* Old top and bottom flags become one safe-area choice. */
+					ui_config &= ~0x0180;
+					if((b[0] | ((u16)b[1]<<8))&0x0180) ui_config |= 0x0180;
+				}
+			}else if(b[3]!=1 || ui_last_tab>4)
+				ui_config=0;
+			if(!(ui_config&0x040f) || (ui_config&~0x0fff)){
+				ui_config = 0x058f;
+				ui_last_tab = 0;
+			}
+		}
+		f_close(&f);
+	}
+}
+
+static int ui_save(void)
+{
+	FIL f;
+	UINT n=0;
+	u8 b[4] = {ui_config, ui_config>>8, ui_last_tab, 1};
+	int r=f_open(&f, UI_SETTING, FA_WRITE|FA_CREATE_ALWAYS);
+	if(r==FR_OK){
+		r=f_write(&f,b,sizeof(b),&n);
+		if(r==FR_OK && n!=sizeof(b)) r=FR_DISK_ERR;
+		if(f_close(&f)!=FR_OK) r=FR_DISK_ERR;
+	}
+	return r==FR_OK? 0 : -3;
+}
+
+int ui_config_command(int arg)
+{
+	if(arg==0xffff) return ui_config;
+	if(arg&~0x0fff || !(arg&0x040f)) return -2;
+	if(arg==ui_config) return ui_config;
+	fs_lock();
+	u16 old=ui_config;
+	ui_config=arg;
+	int r=ui_save();
+	if(r) ui_config=old;
+	fs_unlock();
+	return r? r : ui_config;
+}
+
+int ui_lasttab_command(int arg)
+{
+	if(arg==0xffff) return ui_last_tab;
+	if(arg>4) return -2;
+	if(arg==ui_last_tab) return ui_last_tab;
+	fs_lock();
+	u8 old=ui_last_tab;
+	ui_last_tab=arg;
+	int r=ui_save();
+	if(r) ui_last_tab=old;
+	fs_unlock();
+	return r? r : ui_last_tab;
+}
+
+static void save_path(char *path, const char *dir, const char *id)
+{
+	strcpy(path,dir);
+	strcat(path,"/");
+	strcat(path,id);
+}
+
+static int save_flag(const char *dir, const char *id)
+{
+	char path[64];
+	FILINFO fno;
+	int n=strlen(id);
+	if(!n || n>16 || !strcmp(id,".") || !strcmp(id,"..")) return 0;
+	for(int i=0; id[i]; i++)
+		if(id[i]=='/' || id[i]=='\\' || id[i]==':') return 0;
+	save_path(path,dir,id);
+	fs_lock();
+	int found=f_stat(path, &fno)==FR_OK;
+	fs_unlock();
+	return found;
+}
+
+int game_save_override(const char *id)
+{
+	if(save_flag(SAVE_SD_DIR,id)) return 2;
+	if(save_flag(SAVE_SYS_DIR,id)) return 1;
+	return 0;
+}
+
+int game_save_effective(const char *id)
+{
+	int o=game_save_override(id);
+	return o? o==2 : sv_enabled;
+}
+
+int game_save_set(const char *id, int mode)
+{
+	char path[64];
+	FIL f;
+	int r=FR_OK, old=game_save_override(id);
+	if(mode<0 || mode>2 || !id[0] || strlen(id)>16 || !strcmp(id,".") || !strcmp(id,"..")) return -2;
+	for(int i=0; id[i]; i++)
+		if(id[i]=='/' || id[i]=='\\' || id[i]==':') return -2;
+	if(old==mode) return 0;
+	fs_lock();
+	if(mode){
+		const char *dir=mode==2? SAVE_SD_DIR : SAVE_SYS_DIR;
+		int mr=f_mkdir(dir);
+		if(mr!=FR_OK && mr!=FR_EXIST) r=mr;
+		save_path(path,dir,id);
+		if(r==FR_OK) r=f_open(&f,path,FA_WRITE|FA_CREATE_ALWAYS);
+		if(r==FR_OK && f_close(&f)!=FR_OK) r=FR_DISK_ERR;
+	}
+	/* Create the replacement first; a card error must not erase the old choice. */
+	if(r==FR_OK && old && (mode==0 || old!=mode)){
+		save_path(path,old==2? SAVE_SD_DIR : SAVE_SYS_DIR,id);
+		r=f_unlink(path); if(r==FR_NO_FILE) r=FR_OK;
+	}
+	fs_unlock();
+	return r==FR_OK? 0 : -3;
 }
 
 int system_setting(int mode, int disc)

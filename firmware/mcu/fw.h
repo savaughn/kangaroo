@@ -83,6 +83,7 @@
 #define MOUNT_FAST     0x8000   /* MC_MOUNT: force fast timing */
 #define MOUNT_CARTBOOT 0x4000   /* MC_MOUNT reply: this game may boot through the cartridge */
 #define MOUNT_PACK     0x0800   /* MC_MOUNT reply: a pack file exists for this game (the check runs in MC_PACK) */
+#define MOUNT_VERIFY   0x0100   /* MC_MOUNT reply: selected pack has not passed its cached verification */
 #define MOUNT_BACKUP   0x0400   /* MC_MOUNT reply: the game gets the backup cart: the menu sets SS_CTRL_BK (cart bits are 0) */
 
 #define LIST_MAX      512
@@ -105,10 +106,12 @@
 #define TPK_CUR        0x02    /* u8 saved choice: 0 Automatic, 1 None, 2+i pack i */
 #define TPK_STALE      0x03    /* u8 saved pack not listed: 1 gone, 2 present but not for this disc */
 #define TPK_SAVES      0x04    /* u8 where saves go: 0 console memory, 1 SD card, 2 SD card not possible (ROM cart) */
+#define TPK_SAVE_OVERRIDE 0x05 /* u8 per-game save override: 0 inherit global, 1 system memory, 2 SD card */
+#define TPK_TRANS_OVERRIDE 0x06 /* u8 per-game translation override: 0 inherit, 1 enabled, 2 disabled */
 #define TPK_ID         0x10    /* 16 bytes, product ID, NUL terminated */
 #define TPK_VER        0x20    /* 8 bytes, version, NUL terminated */
 #define TPK_PATH       0x40    /* 256 bytes, the image path */
-#define TPK_PACKS      0x140   /* TP_MAX entries of 64 bytes: kind (1 next to the image, 2 /SAROO/TRANS), name, NUL */
+#define TPK_PACKS      0x140   /* TP_MAX entries of 64 bytes: kind (1 adjacent, 2 legacy TRANS, 3 named SD-local), name, NUL */
 #define MC_FW_CHECK   0x010f   /* validate the staged mcuapp.bin and ssfirm.bin and fill their INFO_FW_* fields; reply 0, -1 unknown command (old MCU) */
 #define MC_FW_UPDATE  0x0111   /* arg: 1 mcuapp, 2 ssfirm. Replace /SAROO/<name>.bin with its staged file (firmware/FIRMWARE_UPDATE.md); reply 0, or -FW_ERR_*, -1 unknown command */
 #define MC_MANAGER    0x0112   /* arg 0: is the card available (reply 0, -2 old bitstream). Arg 1: mount /SAROO/BACKUP/CONSOLE with no game; reply MOUNT_BACKUP, -2 old bitstream, -3 failed. The menu then hands over with no disc (mode 00 + bit 14); -1 unknown command (old MCU) */
@@ -118,6 +121,10 @@
 #define MC_DISC_PACKS 0x0118   /* arg 0 off, 1 on, 2 query; reply setting, -2 bad arg, -3 write failed; default on */
 #define MC_SCREENSHOT 0x0119   /* arg 0: save the complete 8-bit BMP at SHOT_ADDR; reply 0 or negative */
 #define SHOT_ADDR     (SDRAM_BASE + 0x300000) /* Saturn 0x22300000: complete 8-bit BMP */
+#define MC_UI_CONFIG  0x011a   /* arg 0xffff query, else persistent config bits 0-11; bit10 CD visible, bit11 fixed CD default */
+#define MC_GAME_SAVE  0x011b   /* arg game index | mode<<9 (0 inherit, 1 system, 2 SD, 3 query); reply override 0/1/2 or negative */
+#define MC_UI_LASTTAB 0x011c   /* arg 0xffff query, else last tab 0-4 (4 CD); write only when changed */
+#define MC_GAME_TRANS 0x011d   /* arg game index | mode<<9 (0 inherit, 1 enabled, 2 disabled, 3 query); reply override or negative */
 #define SHOT_BYTES    (320*240)
 #define SHOT_FILE_BYTES (54+1024+SHOT_BYTES)
 #define MC_PACK_DISC  0x0115   /* the physical disc's 16 product and version bytes at MSG_ADDR. Loads its pack's BLOB; reply 1 with MTCH and ENTR at MSG_ADDR, 0 no pack, -1 unknown command (old MCU) */
@@ -223,6 +230,7 @@ void disc_region_arm(void);             /* after trans_load: region-free IP */
 #define TP_MAX   16     /* packs the picker lists */
 #define TP_ADJ   1      /* TPACK kind: the .eng next to the image */
 #define TP_FILE  2      /* the file in /SAROO/TRANS */
+#define TP_SD    3      /* a named .eng in the image's directory */
 typedef struct { u8 kind; char name[63]; } TPACK;
 typedef struct {
 	int n, capped, cur;  /* cur: 0 Automatic, 1 None, 2+i pack i */
@@ -232,8 +240,11 @@ typedef struct {
 } TPICK;
 int  trans_pick_list(const char *image_path, TPICK *t);
 int  trans_pick_save(const char *image_path, const TPICK *t, int choice);
+int  trans_override_get(const char *image_path);
+int  trans_override_set(const char *image_path, int mode);
 void trans_reset(void);
 int  trans_load(const char *image_path);
+int  trans_needs_verify(const char *image_path);
 int  trans_load_file(const char *pack_path);
 int  trans_load_disc(const char *image, const u8 *id);
 int  trans_pack_exists(const char *image_path);
@@ -344,6 +355,12 @@ extern int sv_on;                       /* the mounted game has emulated system 
 extern int sv_enabled;                 /* global system-memory destination: 0 console, 1 SD */
 void sv_load_setting(void);
 int  system_setting(int mode, int disc);
+void ui_load_setting(void);
+int  ui_config_command(int arg);
+int  ui_lasttab_command(int arg);
+int  game_save_override(const char *id);
+int  game_save_set(const char *id, int mode);
+int  game_save_effective(const char *id);
 extern int disc_packs_disabled;
 int  sv_mount(const char *id);          /* load its slot of SS_SAVE.BIN to SV_ADDR */
 int  sv_flush(void);

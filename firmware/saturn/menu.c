@@ -19,8 +19,6 @@
 #define MC_TRACE   0x0110
 #define MC_FPGA_CHECK  0x0108
 #define MC_FPGA_UPDATE 0x0109
-#define MC_FW_CHECK 0x010f
-#define MC_FW_UPDATE 0x0111
 #define MC_LEDS 0x010a
 #define MC_DIAG 0x010b
 #define MC_PACK_DISC 0x0115
@@ -32,6 +30,10 @@
 #define MC_DISC_PACKS 0x0118
 #define MC_SCREENSHOT 0x0119
 #define MC_MANAGER 0x0112
+#define MC_UI_CONFIG 0x011a
+#define MC_GAME_SAVE 0x011b
+#define MC_UI_LASTTAB 0x011c
+#define MC_GAME_TRANS 0x011d
 #define HELLO_LEDS_OFF 0x0004
 #define BOOT_REAL_DISC 1
 #define BOOT_LOADER 2
@@ -43,6 +45,7 @@
 #define MOUNT_FAST 0x8000
 #define MOUNT_CARTBOOT 0x4000
 #define MOUNT_PACK 0x0800
+#define MOUNT_VERIFY 0x0100
 #define MOUNT_BACKUP 0x0400
 #define HELLO_BACKUP 0x0010
 #define HELLO_SAVEMEM 0x0020
@@ -57,6 +60,9 @@
 #define TPK_CUR    0x02
 #define TPK_STALE  0x03
 #define TPK_SAVES  0x04
+#define TPK_SAVE_OVERRIDE 0x05
+#define TPK_TRANS_OVERRIDE 0x06
+#define TP_ADJ 1
 #define TPK_ID     0x10
 #define TPK_VER    0x20
 #define TPK_PATH   0x40
@@ -67,10 +73,6 @@
 #define INFO_FPGA_VER  0x06
 #define INFO_STAGED    0x08
 #define INFO_MCU_VER   0x10
-#define INFO_FW_APP    0x20
-#define INFO_FW_SS     0x24
-#define INFO_FW_APP_ST 0x28
-#define INFO_FW_SS_ST  0x2a
 #define LIST_NAME  128
 #define LIST_MAX   512
 #define META_ADDR  0x22091000
@@ -98,6 +100,12 @@ static short category_first[LIST_MAX], category_len[LIST_MAX], category_count;
 static MENU_DESC menu;
 static char version[64];
 static int ss_call(int cmd, int arg);
+static int ui_config, last_tab, disc_present;
+static void date_str(u32 bcd, char *out, int size);
+static void cd_page_fill(void);
+static int handle(int ctrl);
+static int cd_handle(int ctrl);
+static int tab_page[5], tab_current[5], tab_category_open[5], tab_category_selected[5];
 
 static void screenshot_le32(u8 *p, u32 v)
 {
@@ -363,6 +371,13 @@ static void utf8_copy(char *dst, const char *src, int max)
 static void fill_page(void)
 {
 	char tmp[96];
+	static char *names[4] = { "ALL GAMES", "FAVORITES", "RECENT", "FOLDERS" };
+	if(view==MENU_VIEW_CD){
+		cd_page_fill();
+		menu.handle=handle;
+		menu.current=tab_current[4];
+		return;
+	}
 	build_view();
 	menu.num = 0;
 	menu.view = category_open? 5 : view;
@@ -406,8 +421,7 @@ static void fill_page(void)
 		menu.title[0] = 0;
 		snprintf(menu.tab, sizeof(menu.tab), "%s  %d", name, view_count);
 	}else{
-		static char *names[4] = { "ALL GAMES", "FAVORITES", "RECENT", "CATEGORIES" };
-		snprintf(menu.title, sizeof(menu.title), "Kangaroo v%s", KANGAROO_VERSION);
+	snprintf(menu.title, sizeof(menu.title), "Kangaroo v%s", KANGAROO_VERSION);
 		snprintf(menu.tab, sizeof(menu.tab), "%s  %d", names[view], view_count);
 	}
 	snprintf(menu.pages, sizeof(menu.pages), "%d/%d", page+1, npages);
@@ -458,11 +472,11 @@ static int drive_wait(int ms, int cancel)
 	int s;
 	reset_timer();
 	while(1){
+		if(cancel && pad_read()>0)
+			return -1;
 		s = cdboot_drive_status();
 		if(s==STATUS_PAUSE || s==STATUS_STANDBY || s==STATUS_PLAY || s>=STATUS_OPEN)
 			return s;
-		if(cancel && pad_read()>0)
-			return -1;
 		if(TICK2MS(get_timer())>ms)
 			return s;
 	}
@@ -706,8 +720,10 @@ static void boot_index(int idx, int fast)
 	/* The pack check takes seconds for a big pack: do it here, while the menu
 	 * can still say so. Without a pack (or on an old MCU, which answers -1)
 	 * it only arms the region patch. */
-	if(cart & MOUNT_PACK)
-		menu_status(&menu, "Checking translation pack ...");
+	if(cart & MOUNT_VERIFY)
+		menu_status(&menu, "Verifying translation pack ...");
+	else if(cart & MOUNT_PACK)
+		menu_status(&menu, "Loading translation pack ...");
 	ss_call(MC_PACK, 0);
 	if(cart & MOUNT_CARTBOOT){
 		/* Through the cartridge: the BIOS runs ssfirm again, and _main boots
@@ -741,102 +757,47 @@ static int handle_log(int ctrl)
 	return 0;
 }
 
-/* Start: build information, and the FPGA, MCU app and ssfirm updates from
- * /SAROO/update. */
-#define INFO_FLASH 3   /* the "Update FPGA" row */
-#define INFO_APP   4   /* the "Update MCU app" row; the ssfirm row follows */
-#define INFO_SS    5
-#define INFO_SETTINGS 6
-#define INFO_DIAG  7   /* the "Drive diagnostics" row */
-#define INFO_MGR   8   /* the "Manage saves" row */
+/* Start menu actions. */
+#define INFO_SOFTWARE 0
+#define INFO_SETTINGS 1
+#define INFO_UI_SETTINGS 2
+#define INFO_MGR   3
+#define INFO_ABOUT 4
+#define SW_FLASH 0
 
 static MENU_DESC info;
-static int info_staged, info_confirm;   /* info_confirm: the row waiting for a second A, or 0 */
-/* MC_FW_CHECK: 0 old MCU, else the staged sizes (-1 none) and why a file is refused. */
-static int fw_known;
-static u32 fw_size[2];
-static int fw_why[2];
+static MENU_DESC software;
+static MENU_DESC about;
+static int info_staged, info_confirm;
 static u32 info_staged_n;
 static char info_note[96];
+static void software_fill(void);
 
 static void date_str(u32 bcd, char *out, int size)
 {
-	char s[9];
-
-	snprintf(s, sizeof(s), "%08x", bcd);
-	snprintf(out, size, "%.4s-%.2s-%.2s", s, s+4, s+6);
+	static const int shifts[8] = { 28, 24, 20, 16, 12, 8, 4, 0 };
+	if(size<11){
+		if(size>0) out[0]=0;
+		return;
+	}
+	for(int i=0; i<8; i++){
+		int digit = (bcd>>shifts[i])&0xf;
+		int pos = i<4? i : i<6? i+1 : i+2;
+		out[pos] = digit<10? '0'+digit : '?';
+	}
+	out[4]='-'; out[7]='-'; out[10]=0;
 }
 
 static void info_flash_label(void)
 {
-	if(info_confirm==INFO_FLASH)
-		snprintf(info.items[INFO_FLASH], 96, "Press A again to flash the FPGA");
+	if(info_confirm)
+		snprintf(software.items[SW_FLASH], 96, "Press A again to flash the FPGA");
 	else if(info_note[0])
-		snprintf(info.items[INFO_FLASH], 96, "%s", info_note);
+		snprintf(software.items[SW_FLASH], 96, "%s", info_note);
 	else if(info_staged)
-		snprintf(info.items[INFO_FLASH], 96, "Update FPGA: %u bytes staged", info_staged_n);
+		snprintf(software.items[SW_FLASH], 96, "Update FPGA: %u bytes staged", info_staged_n);
 	else
-		snprintf(info.items[INFO_FLASH], 96, "Update FPGA (no file in /SAROO/update)");
-}
-
-/* MC_FW_UPDATE's FW_ERR_* codes, as short words and as the failure screen's line. */
-static char *fw_short(int why)
-{
-	switch(why){
-	case 3: return "bad size";
-	case 4: return "bad header";
-	case 5: return "unreadable";
-	default: return "not usable";
-	}
-}
-
-static char *fw_long(int why)
-{
-	switch(why){
-	case 2: return "(no file in /SAROO/update)";
-	case 3: return "(the file is the wrong size)";
-	case 4: return "(the file is not that kind of image)";
-	case 5: return "(the file would not read)";
-	case 6: return "(the copy would not write)";
-	case 7: return "(the copy did not read back right)";
-	case 8: return "(a file would not rename)";
-	default: return "(unknown error)";
-	}
-}
-
-/* The MCU app and ssfirm rows: w is 0 for the app, 1 for ssfirm. */
-static void info_fw_label(int w)
-{
-	char *name = w? "ssfirm" : "MCU app";
-	char *dst = info.items[INFO_APP+w];
-
-	if(info_confirm==INFO_APP+w)
-		snprintf(dst, 96, "Press A again to update %s", name);
-	else if(!fw_known)
-		snprintf(dst, 96, "Update %s (MCU too old)", name);
-	else if(fw_why[w]==2)
-		snprintf(dst, 96, "Update %s (none staged)", name);
-	else if(fw_why[w])
-		snprintf(dst, 96, "Update %s: rejected, %s", name, fw_short(fw_why[w]));
-	else
-		snprintf(dst, 96, "Update %s: %u bytes", name, fw_size[w]);
-}
-
-static void info_labels(void)
-{
-	info_flash_label();
-	info_fw_label(0);
-	info_fw_label(1);
-}
-
-/* Asks the MCU to look at the staged files again (an old MCU answers -1). */
-static void info_fw_read(void)
-{
-	fw_known = ss_call(MC_FW_CHECK, 0)==0;
-	fw_size[0] = LE32((void *)(INFO_ADDR+INFO_FW_APP));
-	fw_size[1] = LE32((void *)(INFO_ADDR+INFO_FW_SS));
-	fw_why[0] = le16(INFO_ADDR+INFO_FW_APP_ST);
-	fw_why[1] = le16(INFO_ADDR+INFO_FW_SS_ST);
+		snprintf(software.items[SW_FLASH], 96, "Update FPGA (no file in /SAROO/update)");
 }
 
 /* Waits for A or B to close a modal, then for both to be let go. Without the
@@ -856,40 +817,6 @@ static void modal_wait(void)
 	do{
 		p = pad_read();
 	}while(p!=-1 && (p & (PAD_A|PAD_B)));
-}
-
-/* Replaces /SAROO/mcuapp.bin or ssfirm.bin with its staged file. The MCU
- * checks the file first and keeps the old one as .bak. Like the FPGA write,
- * success never returns: the console has to be power-cycled. */
-static void update_fw(int w)
-{
-	char *name = w? "ssfirm" : "MCU app";
-	char *working[2], *done[3], *failed[3];
-	char l0[40], l1[40], l2[40];
-	int r;
-
-	snprintf(l0, sizeof(l0), "Updating %s", name);
-	working[0] = l0;
-	working[1] = "Don't turn off the console.";
-	menu_modal(working, 2);
-	r = ss_call(MC_FW_UPDATE, w+1);
-	if(r==0){
-		snprintf(l1, sizeof(l1), "%s updated.", name);
-		done[0] = l1;
-		done[1] = "Please turn the console off and back on";
-		done[2] = "to run it.";
-		menu_modal(done, 3);
-		while(1)
-			msleep(100);
-	}
-	snprintf(l1, sizeof(l1), "%s not updated", name);
-	failed[0] = l1;
-	failed[1] = r==-1? "(this MCU is too old)" : fw_long(-r);
-	snprintf(l2, sizeof(l2), "The old file was kept.");
-	failed[2] = l2;
-	menu_modal(failed, 3);
-	modal_wait();
-	info_fw_read();
 }
 
 /* Writes the staged file to the FPGA. The MCU does the work while the Saturn
@@ -1177,14 +1104,257 @@ static int ab_wait(void)
 
 static MENU_DESC settings;
 static int system_saves, disc_translations;
+static MENU_DESC ui_settings;
+
+#define UI_VISIBLE 0x000f
+#define UI_LAST_TAB 0x0010
+#define UI_FIXED_SHIFT 5
+#define UI_FIXED_MASK 0x0060
+#define UI_SAFE_TOP 0x0080
+#define UI_SAFE_BOTTOM 0x0100
+#define UI_AUTO_CD 0x0200
+#define UI_CD_VISIBLE 0x0400
+#define UI_DEFAULT_CD 0x0800
+#define SETTINGS_DIAG 2
+static char *tab_names[5] = { "ALL", "FAV", "Recent", "Folders", "CD" };
+
+static int config_fixed_tab(int config)
+{
+	return (config & UI_FIXED_MASK) >> UI_FIXED_SHIFT;
+}
+
+static int config_set_fixed(int config, int tab)
+{
+	return (config & ~UI_FIXED_MASK) | ((tab&3) << UI_FIXED_SHIFT);
+}
+
+static int next_visible_tab(int config, int start, int direction);
+static int tab_enabled(int config, int slot);
+static void change_tab(int next);
+
+static int config_save(int next)
+{
+	int r = ss_call(MC_UI_CONFIG, next);
+	if(r<0){
+		char *failed[] = { "Couldn't save UI settings", "Is the SD card writable?", "A or B: back" };
+		menu_modal(failed, 3);
+		modal_wait();
+		return 0;
+	}
+	ui_config = r;
+	menu_set_safe_area(!!(ui_config&UI_SAFE_TOP), !!(ui_config&UI_SAFE_BOTTOM));
+	menu_set_tabs(ui_config&UI_VISIBLE, !!(ui_config&UI_CD_VISIBLE));
+	int active_slot=view==MENU_VIEW_CD? 4 : view;
+	if((view<4 && !(ui_config&(1<<view))) || (view==MENU_VIEW_CD && !(ui_config&UI_CD_VISIBLE))){
+		int nextslot=next_visible_tab(ui_config, active_slot, 1);
+		change_tab(nextslot==4? MENU_VIEW_CD : nextslot);
+	}
+	return 1;
+}
+
+static void ui_settings_labels(void)
+{
+	for(int i=0; i<5; i++)
+		snprintf(ui_settings.items[i], 96, "%s tab: %s", i==0? "All" : i==1? "Favorites" : tab_names[i],
+		(i==4? ui_config&UI_CD_VISIBLE : ui_config&(1<<i))? "shown" : "hidden");
+	int def = ui_config&UI_LAST_TAB? 5 : ui_config&UI_DEFAULT_CD? 4 : config_fixed_tab(ui_config);
+	snprintf(ui_settings.items[5], 96, "Default tab: %s", def==5? "Last Used" :
+		def==0? "All" : def==1? "Favorites" : tab_names[def]);
+	snprintf(ui_settings.items[6], 96, "Enable Safe Area: %s",
+		(ui_config&UI_SAFE_TOP) && (ui_config&UI_SAFE_BOTTOM)? "On" : "Off");
+}
+
+static int tab_enabled(int config, int slot)
+{
+	return slot==4? !!(config&UI_CD_VISIBLE) : !!(config&(1<<slot));
+}
+
+static int next_visible_tab(int config, int start, int direction)
+{
+	for(int n=0; n<5; n++){
+		start = (start + direction + 5) % 5;
+		if(tab_enabled(config, start)) return start;
+	}
+	return 0;
+}
+
+static int config_set_default(int config, int choice)
+{
+	config &= ~(UI_LAST_TAB|UI_FIXED_MASK|UI_DEFAULT_CD);
+	if(choice==5) return config|UI_LAST_TAB;
+	if(choice==4) return config|UI_DEFAULT_CD;
+	return config_set_fixed(config, choice);
+}
+
+static int ui_settings_handle(int ctrl)
+{
+	if(BUTTON_DOWN(ctrl, PAD_B) || BUTTON_DOWN(ctrl, PAD_START)) return MENU_EXIT;
+	if(BUTTON_DOWN(ctrl, PAD_A)){
+		int next = ui_config;
+		if(ui_settings.current<5){
+			int slot=ui_settings.current;
+			if(slot==4) next ^= UI_CD_VISIBLE;
+			else next ^= 1<<slot;
+			if(!(next&UI_VISIBLE) && !(next&UI_CD_VISIBLE)) next=ui_config;
+			int def=next&UI_LAST_TAB? 5 : next&UI_DEFAULT_CD? 4 : config_fixed_tab(next);
+			if(def<5 && !tab_enabled(next, def))
+				next=config_set_default(next, next_visible_tab(next, def, 1));
+		}else if(ui_settings.current==5){
+			int def=next&UI_LAST_TAB? 5 : next&UI_DEFAULT_CD? 4 : config_fixed_tab(next);
+			for(int i=1; i<=6; i++){
+				int candidate=(def+i)%6;
+				if(candidate==5 || tab_enabled(next,candidate)){
+					next=config_set_default(next,candidate);
+					break;
+				}
+			}
+		}else if(ui_settings.current==6){
+			if((next&UI_SAFE_TOP) && (next&UI_SAFE_BOTTOM)) next &= ~(UI_SAFE_TOP|UI_SAFE_BOTTOM);
+			else next |= UI_SAFE_TOP|UI_SAFE_BOTTOM;
+		}
+		if(config_save(next)){
+			ui_settings_labels();
+			return MENU_RESTART;
+		}
+		return MENU_RESTART;
+	}
+	return menu_default(&ui_settings, ctrl);
+}
+
+static void ui_settings_run(void)
+{
+	memset(&ui_settings, 0, sizeof(ui_settings));
+	ui_settings.view = 10;
+	ui_settings.version = version;
+	ui_settings.handle = ui_settings_handle;
+	strcpy(ui_settings.title, "User Interface");
+	for(int i=0; i<7; i++) add_menu_item(&ui_settings, "");
+	ui_settings_labels();
+	menu_run(&ui_settings);
+}
+
+static int cd_checked, cd_ready;
+static int cd_settings_loaded;
+static int cd_status_value;
+static char cd_title[64], cd_id[24], cd_area[24];
+
+static void copy_field(char *dst, int size, char *src, int limit)
+{
+	int n=0;
+	if(size<=0) return;
+	while(n<size-1 && n<limit && src[n] && (u8)src[n]>=32 && (u8)src[n]<127){
+		dst[n]=src[n];
+		n++;
+	}
+	dst[n]=0;
+}
+
+static void cd_labels(MENU_DESC *m)
+{
+	if(!cd_checked){
+		snprintf(m->items[0], 96, "Disc: not checked");
+		snprintf(m->items[1], 96, "Use Refresh disc to check the drive");
+		m->items[2][0]=0;
+		snprintf(m->items[5], 96, "Refresh disc information");
+	}else if(!cd_ready){
+		snprintf(m->items[0], 96, "Disc: %s", cd_status_value==STATUS_OPEN? "tray open" : "no disc / not ready");
+		m->items[1][0]=0;
+		m->items[2][0]=0;
+		snprintf(m->items[5], 96, "Refresh disc information");
+	}else{
+		snprintf(m->items[0], 96, "Disc: %s", cd_title[0]? cd_title : "Saturn disc");
+		snprintf(m->items[1], 96, "Product: %s", cd_id);
+		snprintf(m->items[2], 96, "Area: %s", cd_area);
+		snprintf(m->items[5], 96, "Refresh disc information");
+	}
+	snprintf(m->items[3], 96, "Translations: %s", disc_translations<0? "update MCU" : disc_translations? "On" : "Off");
+	snprintf(m->items[4], 96, "Save location: %s", system_saves<0? "update MCU" : system_saves? "SD card" : "Console memory");
+	snprintf(m->items[6], 96, "Run disc");
+	m->items[7][0]=0;
+	m->items[8][0]=0;
+}
+
+static void cd_refresh(void)
+{
+	cd_checked = 1;
+	cd_ready = 0;
+	cdboot_drive_on();
+	cd_status_value = drive_wait(15000, 1);
+	if(cd_status_value==STATUS_PAUSE || cd_status_value==STATUS_STANDBY || cd_status_value==STATUS_PLAY){
+		if(cdboot_read_ip()==0){
+			char *ip = (char *)CDBOOT_IP;
+			int n=0;
+			while(n<63 && ip[0x60+n] && (u8)ip[0x60+n]>=32 && (u8)ip[0x60+n]<127){ cd_title[n]=ip[0x60+n]; n++; }
+			while(n>0 && cd_title[n-1]==' ') n--;
+			cd_title[n]=0;
+			copy_field(cd_id, sizeof(cd_id), (char *)(CDBOOT_IP+0x20), 10);
+			int id_len = strlen(cd_id);
+			cd_id[id_len++]=' ';
+			copy_field(cd_id+id_len, sizeof(cd_id)-id_len, (char *)(CDBOOT_IP+0x2a), 6);
+			copy_field(cd_area, sizeof(cd_area), (char *)(CDBOOT_IP+0x40), 16);
+			cd_ready=1;
+		}
+	}
+}
+
+static int cd_handle(int ctrl)
+{
+	if(BUTTON_DOWN(ctrl, PAD_B) || BUTTON_DOWN(ctrl, PAD_START)) return MENU_EXIT;
+	if(BUTTON_DOWN(ctrl, PAD_A)){
+		if(menu.current==3 && disc_translations>=0){
+			int r=ss_call(MC_DISC_PACKS, !disc_translations);
+			if(r>=0) disc_translations=r;
+		}else if(menu.current==4 && system_saves>=0){
+			int r=ss_call(MC_SYSTEM_SAVE, !system_saves);
+			if(r>=0) system_saves=r;
+		}else if(menu.current==5){
+			cd_refresh();
+		}else if(menu.current==6){
+			if(!cd_checked || !cd_ready) cd_refresh();
+			if(cd_ready){
+				/* Diagnostics may have turned the physical drive off since Refresh. */
+				cdboot_drive_on();
+				char *err=drive_boot(0);
+				if(err[0]){
+					char *msg[]={ err, "A or B: back" };
+					menu_modal(msg, 2); modal_wait();
+				}
+			}
+		}
+		cd_labels(&menu);
+		return MENU_RESTART;
+	}
+	return menu_default(&menu, ctrl);
+}
+
+static void cd_page_fill(void)
+{
+	int current = menu.current;
+	if(!cd_settings_loaded){
+		system_saves=ss_call(MC_SYSTEM_SAVE, 2);
+		disc_translations=ss_call(MC_DISC_PACKS, 2);
+		cd_settings_loaded=1;
+	}
+	memset(&menu, 0, sizeof(menu));
+	menu.view=MENU_VIEW_CD;
+	menu.version=version;
+	menu.handle=cd_handle;
+	strcpy(menu.title, "Physical CD");
+	for(int i=0; i<9; i++) add_menu_item(&menu, "");
+	menu.current = current<0? 0 : current>8? 8 : current;
+	cd_labels(&menu);
+}
 
 static void settings_labels(void)
 {
-	snprintf(settings.items[0], 96, "System-memory saves: %s",
-		system_saves<0? "update MCU firmware" : system_saves? "SD card (emulated)" : "Console memory");
+	snprintf(settings.items[0], 96, "Auto-boot disc on startup: %s",
+		ui_config&UI_AUTO_CD? "enabled" : "disabled");
 	snprintf(settings.items[1], 96, "Physical-disc translations: %s",
-		disc_translations<0? "update MCU firmware" : disc_translations? "On" : "Off");
-	snprintf(settings.items[2], 96, "Cart LED: %s", leds_on? "on" : "off");
+		disc_translations<0? "update MCU firmware" : disc_translations? "enabled" : "disabled");
+	snprintf(settings.items[2], 96, "Drive diagnostics");
+	snprintf(settings.items[3], 96, "System-memory saves: %s",
+		system_saves<0? "update MCU firmware" : system_saves? "SD card (emulated)" : "Console memory");
+	snprintf(settings.items[4], 96, "Cart LED: %s", leds_on? "enabled" : "disabled");
 }
 
 static int settings_handle(int ctrl)
@@ -1193,6 +1363,11 @@ static int settings_handle(int ctrl)
 		return MENU_EXIT;
 	if(BUTTON_DOWN(ctrl, PAD_A)){
 		if(settings.current==2)
+			diag_run();
+		else if(settings.current==0){
+			config_save(ui_config^UI_AUTO_CD);
+		}
+		else if(settings.current==4)
 			leds_toggle();
 		else if(settings.current==1 && disc_translations>=0){
 			int r = ss_call(MC_DISC_PACKS, !disc_translations);
@@ -1202,7 +1377,7 @@ static int settings_handle(int ctrl)
 				menu_modal(failed, 3);
 				modal_wait();
 			}
-		}else if(settings.current==0 && system_saves>=0){
+		}else if(settings.current==3 && system_saves>=0){
 			char *unsupported[] = { "This BIOS can't use SD system memory", "A or B: back" };
 			char *failed[] = { "Couldn't save the setting", "Is the SD card writable?", "A or B: back" };
 			if(!system_saves && !savemem_supported()){
@@ -1229,10 +1404,8 @@ static void system_settings(void)
 	settings.view = 8;
 	settings.version = version;
 	settings.handle = settings_handle;
-	strcpy(settings.title, "System settings");
-	add_menu_item(&settings, "");
-	add_menu_item(&settings, "");
-	add_menu_item(&settings, "");
+	strcpy(settings.title, "System");
+	for(int i=0; i<5; i++) add_menu_item(&settings, "");
 	system_saves = ss_call(MC_SYSTEM_SAVE, 2);
 	disc_translations = ss_call(MC_DISC_PACKS, 2);
 	settings_labels();
@@ -1245,8 +1418,8 @@ static void system_settings(void)
  * mounted, so the BIOS stops at its CD player. Returns only if it can't. */
 static void manage_saves(void)
 {
-	char *old[] = { "Manage saves needs newer firmware", "(update the MCU app)" };
-	char *fpga[] = { "Manage saves needs the new FPGA", "(the backup cartridge is not in it)" };
+	char *old[] = { "Manage System Memory needs newer firmware", "(update the MCU app)" };
+	char *fpga[] = { "Manage System Memory needs the new FPGA", "(the backup cartridge is not in it)" };
 	char *fail[] = { "Can't open the backup card" };
 	char *how[] = { "Memory Manager",
 		"Copy saves to or from the cartridge.",
@@ -1271,249 +1444,295 @@ static void manage_saves(void)
 	ab_wait();
 }
 
+static int about_handle(int ctrl)
+{
+	if(BUTTON_DOWN(ctrl, PAD_B) || BUTTON_DOWN(ctrl, PAD_START)) return MENU_EXIT;
+	return 0;
+}
+
+static void about_run(void)
+{
+	static char version_text[96];
+	memset(&about, 0, sizeof(about));
+	about.view = 11;
+	about.handle = about_handle;
+	strcpy(about.title, "About");
+	about.text_lines = 5;
+	snprintf(version_text, sizeof(version_text), "Kangaroo v%s", KANGAROO_VERSION);
+	about.text[0] = version_text;
+	about.text[1] = "Firmware for the SAROO Saturn cartridge";
+	about.text[2] = "Built on tpunix's SAROO hardware";
+	about.text[3] = "Translation packs by roo.lang";
+	about.text[4] = "github.com/savaughn/kangaroo";
+	menu_run(&about);
+}
+
 static int info_handle(int ctrl)
 {
 	if(BUTTON_DOWN(ctrl, PAD_B) || BUTTON_DOWN(ctrl, PAD_START))
 		return MENU_EXIT;
-	if(BUTTON_DOWN(ctrl, PAD_A) && info.current==INFO_MGR){
-		manage_saves();
-		return MENU_RESTART;
-	}
-	if(BUTTON_DOWN(ctrl, PAD_A) && info.current==INFO_DIAG){
-		diag_run();
+	if(BUTTON_DOWN(ctrl, PAD_A) && info.current==INFO_SOFTWARE){
+		ss_call(MC_FPGA_CHECK, 0);
+		software_fill();
+		menu_run(&software);
 		return MENU_RESTART;
 	}
 	if(BUTTON_DOWN(ctrl, PAD_A) && info.current==INFO_SETTINGS){
 		system_settings();
 		return MENU_RESTART;
 	}
-	if(info_confirm && (BUTTON_DOWN(ctrl, PAD_UP) || BUTTON_DOWN(ctrl, PAD_DOWN))){
-		info_confirm = 0;
-		info_labels();
-		menu_default(&info, ctrl);
+	if(BUTTON_DOWN(ctrl, PAD_A) && info.current==INFO_UI_SETTINGS){
+		ui_settings_run();
 		return MENU_RESTART;
 	}
-	if(BUTTON_DOWN(ctrl, PAD_A) && info.current==INFO_FLASH){
-		if(!info_staged)
-			return 0;
-		if(!info_confirm){
-			info_confirm = INFO_FLASH;
-			info_flash_label();
-			return MENU_RESTART;
-		}
-		info_confirm = 0;
-		flash_fpga();
+	if(BUTTON_DOWN(ctrl, PAD_A) && info.current==INFO_MGR){
+		manage_saves();
 		return MENU_RESTART;
 	}
-	if(BUTTON_DOWN(ctrl, PAD_A) && (info.current==INFO_APP || info.current==INFO_SS)){
-		int w = info.current-INFO_APP;
-		/* Only a file the MCU found usable asks for the second A. */
-		if(!fw_known || fw_why[w])
-			return 0;
-		if(!info_confirm){
-			info_confirm = info.current;
-			info_fw_label(w);
-			return MENU_RESTART;
-		}
-		info_confirm = 0;
-		update_fw(w);
-		info_labels();
+	if(BUTTON_DOWN(ctrl, PAD_A) && info.current==INFO_ABOUT){
+		about_run();
 		return MENU_RESTART;
 	}
 	return menu_default(&info, ctrl);
 }
 
+static int software_handle(int ctrl)
+{
+	if(BUTTON_DOWN(ctrl, PAD_B) || BUTTON_DOWN(ctrl, PAD_START))
+		return MENU_EXIT;
+	if(info_confirm && (BUTTON_DOWN(ctrl, PAD_UP) || BUTTON_DOWN(ctrl, PAD_DOWN))){
+		info_confirm = 0;
+		info_flash_label();
+		menu_default(&software, ctrl);
+		return MENU_RESTART;
+	}
+	if(BUTTON_DOWN(ctrl, PAD_A) && software.current==SW_FLASH){
+		if(!info_staged)
+			return 0;
+		if(!info_confirm){
+			info_confirm = 1;
+			info_flash_label();
+			return MENU_RESTART;
+		}
+		info_confirm = 0;
+		flash_fpga();
+		info_flash_label();
+		return MENU_RESTART;
+	}
+	return menu_default(&software, ctrl);
+}
+
 static void info_fill(void)
 {
-	char tmp[96], date[16];
-	int cur = info.current;
-	u16 fid = le16(INFO_ADDR+INFO_FPGA_ID);
-	u16 fver = le16(INFO_ADDR+INFO_FPGA_VER);
-	u32 staged = LE32((void *)(INFO_ADDR+INFO_STAGED));
-
 	memset(&info, 0, sizeof(info));
 	info.view = 6;
 	info.handle = info_handle;
 	info.version = version;
-	snprintf(info.title, sizeof(info.title), "Kangaroo v%s", KANGAROO_VERSION);
-	info.current = cur;
-
-	date_str(get_build_date(), date, sizeof(date));
-	snprintf(tmp, sizeof(tmp), "Saturn: ssfirm v%s, built %s", KANGAROO_VERSION, date);
-	add_menu_item(&info, tmp);
-
-	date_str(LE32((void *)INFO_ADDR), date, sizeof(date));
-	snprintf(tmp, sizeof(tmp), "MCU: mcuapp v%s, built %s",
-		(char *)(INFO_ADDR+INFO_MCU_VER), date);
-	add_menu_item(&info, tmp);
-
-	snprintf(tmp, sizeof(tmp), "FPGA: %c%c, HW%x.%x SW%x.%x (reg %04x)",
-		fid&0xff, fid>>8,
-		(fver>>12)&0xf, (fver>>8)&0xf, (fver>>4)&0xf, fver&0xf, fver);
-	add_menu_item(&info, tmp);
-
-	info_staged = staged!=0xffffffff;
-	info_staged_n = staged;
-	add_menu_item(&info, "");   /* INFO_FLASH, set by info_flash_label() */
-	add_menu_item(&info, "");   /* INFO_APP and INFO_SS, set by info_fw_label() */
-	add_menu_item(&info, "");
-	info_labels();
-	add_menu_item(&info, "System settings (A: open)");   /* INFO_SETTINGS */
-	add_menu_item(&info, "Drive diagnostics (A: run, about 10 s)");   /* INFO_DIAG */
-	add_menu_item(&info, "Manage saves (BIOS Memory Manager, A: open)");   /* INFO_MGR */
+	strcpy(info.title, "Settings menu");
+	add_menu_item(&info, "Software");
+	add_menu_item(&info, "System");
+	add_menu_item(&info, "User Interface");
+	add_menu_item(&info, "Manage System Memory");
+	add_menu_item(&info, "About");
 }
 
-/*
- * Z: the translation pack choice for a game. The MCU lists the packs that match
- * the game's disc (MC_TPICK_LIST, at TPICK_ADDR); A saves the highlighted choice
- * in /SAROO/trans.txt (MC_TPICK_SET), B leaves it. The first rows are the image
- * and its product ID and version; only the choices after them can be selected.
- * The saves row reports the global system setting.
- */
-#define TP_HEAD 4                       /* path, ID and version, note, saves */
-#define TP_ROWS (MENU_ITEMS-TP_HEAD)
+static void software_fill(void)
+{
+	static char text[3][96];
+	char date[16], mcu[32];
+	u16 fid, fver;
+	u32 staged=LE32((void *)(INFO_ADDR+INFO_STAGED));
+
+	memset(&software, 0, sizeof(software));
+	software.view=11;
+	software.handle=software_handle;
+	software.version=version;
+	strcpy(software.title, "Software");
+	date_str(get_build_date(), date, sizeof(date));
+	software.text_lines=3;
+	for(int i=0; i<3; i++) software.text[i]=text[i];
+	snprintf(software.text[0], 96, "Kangaroo v%s, built %s", KANGAROO_VERSION, date);
+	memcpy(mcu, (void *)(INFO_ADDR+INFO_MCU_VER), sizeof(mcu)-1);
+	mcu[sizeof(mcu)-1]=0;
+	for(int i=0; i<sizeof(mcu)-1 && mcu[i]; i++)
+		if((u8)mcu[i]<32 || (u8)mcu[i]>126) mcu[i]=0;
+	date_str(LE32((void *)INFO_ADDR), date, sizeof(date));
+	snprintf(software.text[1], 96, "MCU app %s, built %s", mcu, date);
+	fid=le16(INFO_ADDR+INFO_FPGA_ID);
+	fver=le16(INFO_ADDR+INFO_FPGA_VER);
+	snprintf(software.text[2], 96, "FPGA %c%c, HW%x.%x SW%x.%x",
+		fid&0xff, fid>>8, (fver>>12)&0xf, (fver>>8)&0xf, (fver>>4)&0xf, fver&0xf);
+	add_menu_item(&software, "");
+	info_staged=staged!=0xffffffff;
+	info_staged_n=staged;
+	info_confirm=0;
+	info_note[0]=0;
+	info_flash_label();
+}
+
+/* Z: per-game save and translation overrides, followed by matching packs. */
+#define TP_FIXED_ROWS 3 /* save setting, translation setting, pack heading */
+#define TP_HEAD       TP_FIXED_ROWS
 
 static MENU_DESC tp;
 static int tp_handle(int ctrl);
-static int tp_game, tp_n, tp_top, tp_cur, tp_saved, tp_stale, tp_capped, tp_saves;
+static int tp_game, tp_n, tp_top, tp_row, tp_saved, tp_capped, tp_saves;
+static int tp_save_override, tp_trans_override, tp_save_blocked;
 static char tp_name[TP_MAX][64], tp_id[24], tp_path[256];
 static u8 tp_kind[TP_MAX];
 
-static void tp_pages(void)
+static int tp_total_rows(void)
 {
-	snprintf(tp.pages, sizeof(tp.pages), "%d/%d", tp_cur+1, tp_n+2);
+	return TP_FIXED_ROWS + (tp_n? tp_n : 1);
 }
 
 static void tp_fill(void)
 {
 	char tmp[96];
+	int rows;
 
 	memset(&tp, 0, sizeof(tp));
 	tp.view = 7;
 	tp.handle = tp_handle;
 	tp.version = version;
-	snprintf(tp.title, sizeof(tp.title), "Translation pack and saves");
+	utf8_copy(tmp, game_title(tp_game), sizeof(tmp)-1);
+	snprintf(tp.title, sizeof(tp.title), "%s", tmp);
+	utf8_copy(tp.subtitle[0], tp_path, sizeof(tp.subtitle[0])-1);
+	utf8_copy(tp.subtitle[1], tp_id, sizeof(tp.subtitle[1])-1);
 	if(tp_capped)
-		snprintf(tp.tab, sizeof(tp.tab), "first %d packs only", TP_MAX);
-	utf8_copy(tmp, tp_path, 95);
-	add_menu_item(&tp, tmp);
-	add_menu_item(&tp, tp_id);
-	if(tp_stale==1)
-		add_menu_item(&tp, "Saved pack is gone: Automatic is used");
-	else if(tp_stale==2)
-		add_menu_item(&tp, "Saved pack isn't for this disc: none loads");
-	else if(tp_n==0)
-		add_menu_item(&tp, "No matching packs found");
-	else{
-		snprintf(tmp, sizeof(tmp), "%d matching pack%s", tp_n, tp_n==1? "" : "s");
-		add_menu_item(&tp, tmp);
-	}
-	if(tp_saves==2)
-		add_menu_item(&tp, "Saves: console memory (a ROM cart game)");
-	else if(!savemem_supported())
-		add_menu_item(&tp, "Saves: console memory (this BIOS has no SD saves)");
-	else if(tp_saves)
-		add_menu_item(&tp, "Saves: SD card (system setting)");
-	else
-		add_menu_item(&tp, "Saves: console memory (system setting)");
-	for(int i=tp_top; i<tp_top+TP_ROWS && i<tp_n+2; i++){
-		if(i==0)
-			add_menu_item(&tp, "Automatic");
-		else if(i==1)
-			add_menu_item(&tp, "None (no translation)");
+		snprintf(tp.tab, sizeof(tp.tab), "first %d matching packs", TP_MAX);
+	rows=menu_visible_rows(&tp);
+	if(rows<1) rows=1;
+	for(int i=tp_top; i<tp_top+rows && i<tp_total_rows(); i++){
+		if(i==0){
+			if(tp_save_blocked) add_menu_item(&tp, "Save location override: fixed by ROM cart");
+			else if(tp_save_override==1) add_menu_item(&tp, "Save location override: console memory");
+			else if(tp_save_override==2) add_menu_item(&tp, "Save location override: SD card");
+			else add_menu_item(&tp, "Save location override: use settings default");
+		}else if(i==1){
+			if(tp_trans_override==1) add_menu_item(&tp, "Apply Translations: enabled");
+			else if(tp_trans_override==2) add_menu_item(&tp, "Apply Translations: disabled");
+			else add_menu_item(&tp, "Apply Translations: enabled");
+		}else if(i==2)
+			add_menu_item(&tp, "Translation Pack");
+		else if(!tp_n)
+			add_menu_item(&tp, "No translation packs found");
 		else{
-			snprintf(tmp, sizeof(tmp), "%s%s", tp_name[i-2], tp_kind[i-2]==1? "  (next to the image)" : "");
-			add_menu_item(&tp, tmp);
+			int p=i-TP_FIXED_ROWS;
+			snprintf(tmp,sizeof(tmp),"%s%s",p==tp_saved? "* " : "  ",tp_name[p]);
+			add_menu_item(&tp,tmp);
 		}
-		tp.marks[tp.num-1] = i==tp_saved;
 	}
-	tp.current = TP_HEAD + tp_cur - tp_top;
-	tp_pages();
+	tp.current=tp_row-tp_top;
+}
+
+static int tp_selectable(int row)
+{
+	return row<2 || (row>=TP_FIXED_ROWS && tp_n>0);
+}
+
+static int tp_move(int direction)
+{
+	int next=tp_row+direction, rows=menu_visible_rows(&tp), oldtop=tp_top;
+	if(rows<1) rows=1;
+	while(next>=0 && next<tp_total_rows() && !tp_selectable(next)) next+=direction;
+	if(next<0 || next>=tp_total_rows()) return 0;
+	tp_row=next;
+	if(tp_row<tp_top) tp_top=tp_row;
+	else if(tp_row>=tp_top+rows) tp_top=tp_row-rows+1;
+	if(tp_top!=oldtop){ tp_fill(); return MENU_RESTART; }
+	menu_update(&tp,tp_row-tp_top);
+	return 0;
 }
 
 static int tp_handle(int ctrl)
 {
-	if(BUTTON_DOWN(ctrl, PAD_B))
-		return MENU_EXIT;
-	if(BUTTON_DOWN(ctrl, PAD_A)){
-		char *failed[] = { "Couldn't save the choice", "(is the SD card writable?)", "A or B: back" };
-		if(ss_call(MC_TPICK_SET, tp_game | (tp_cur<<9))==0)
-			return MENU_EXIT;
-		menu_modal(failed, 3);
-		modal_wait();
+	int row=tp_top+tp.current;
+	if(BUTTON_DOWN(ctrl, PAD_B)) return MENU_EXIT;
+	if(BUTTON_DOWN(ctrl, PAD_UP)) return tp_move(-1);
+	if(BUTTON_DOWN(ctrl, PAD_DOWN)) return tp_move(1);
+	if(!BUTTON_DOWN(ctrl, PAD_A)) return 0;
+	if(row==0){
+		if(tp_save_blocked) return 0;
+		char *failed[]={"Couldn't save this game's setting","Is the SD card writable?","A or B: back"};
+		int next=(tp_save_override+1)%3;
+		if(next==2 && !savemem_supported()){
+			char *unsupported[]={"This BIOS can't use SD system memory","A or B: back"};
+			menu_modal(unsupported,2); modal_wait(); return MENU_RESTART;
+		}
+		if(ss_call(MC_GAME_SAVE,tp_game|(next<<9))<0){ menu_modal(failed,3); modal_wait(); }
+		else{
+			tp_save_override=next;
+			tp_saves=next? next==2 : ss_call(MC_SYSTEM_SAVE,2)==1;
+		}
+		tp_fill();
 		return MENU_RESTART;
 	}
-	if(BUTTON_DOWN(ctrl, PAD_UP) && tp_cur>0){
-		tp_cur--;
-		if(tp_cur<tp_top){
-			tp_top = tp_cur;
-			tp_fill();
-			return MENU_RESTART;
-		}
-		tp_pages();
-		menu_update(&tp, tp.current-1);
-		return 0;
+	if(row==1){
+		char *failed[]={"Couldn't save this game's setting","Is the SD card writable?","A or B: back"};
+		int next=tp_trans_override==2? 1 : 2;
+		if(ss_call(MC_GAME_TRANS,tp_game|(next<<9))<0){ menu_modal(failed,3); modal_wait(); }
+		else tp_trans_override=next;
+		tp_fill();
+		return MENU_RESTART;
 	}
-	if(BUTTON_DOWN(ctrl, PAD_DOWN) && tp_cur<tp_n+1){
-		tp_cur++;
-		if(tp_cur>=tp_top+TP_ROWS){
-			tp_top = tp_cur-TP_ROWS+1;
-			tp_fill();
-			return MENU_RESTART;
-		}
-		tp_pages();
-		menu_update(&tp, tp.current+1);
-		return 0;
+	if(row>=TP_FIXED_ROWS && tp_n){
+		char *failed[]={"Couldn't save the pack choice","Is the SD card writable?","A or B: back"};
+		int p=row-TP_FIXED_ROWS;
+		if(ss_call(MC_TPICK_SET,tp_game|((p+2)<<9))<0){ menu_modal(failed,3); modal_wait(); }
+		else tp_saved=p;
+		tp_fill();
+		return MENU_RESTART;
 	}
 	return 0;
 }
 
 static void tpick_run(int idx)
 {
-	char *working[] = { "Translation packs", "Checking the packs for this game ..." };
-	char *old[] = { "Choosing a translation pack needs", "newer MCU firmware (mcuapp)", "A or B: back" };
-	char *busy[] = { "Can't list the packs now:", "a game is mounted", "A or B: back" };
-	char *bad[] = { "Can't list the packs:", "not a Saturn image?", "A or B: back" };
-	char *other[] = { "Can't list the packs", "", "A or B: back" };
+	char *working[]={"Translation packs","Checking this game's settings ..."};
+	char *old[]={"Z needs newer MCU firmware","(mcuapp)","A or B: back"};
+	char *busy[]={"Can't list the packs now:","a game is mounted","A or B: back"};
+	char *bad[]={"Can't list the packs:","not a Saturn image?","A or B: back"};
+	char *other[]={"Can't list the packs","","A or B: back"};
 	char err[32];
-	u8 *b = (u8 *)TPICK_ADDR;
+	u8 *b=(u8 *)TPICK_ADDR;
 	int r;
 
-	menu_modal(working, 2);
-	r = ss_call(MC_TPICK_LIST, idx);
+	menu_modal(working,2);
+	r=ss_call(MC_TPICK_LIST,idx);
 	if(r<0){
-		if(r==-1) menu_modal(old, 3);
-		else if(r==-2) menu_modal(busy, 3);
-		else if(r==-3) menu_modal(bad, 3);
-		else{
-			snprintf(err, sizeof(err), "(error %d)", r);
-			other[1] = err;
-			menu_modal(other, 3);
-		}
-		modal_wait();
-		return;
+		if(r==-1) menu_modal(old,3);
+		else if(r==-2) menu_modal(busy,3);
+		else if(r==-3) menu_modal(bad,3);
+		else{ snprintf(err,sizeof(err),"(error %d)",r); other[1]=err; menu_modal(other,3); }
+		modal_wait(); return;
 	}
-	tp_game = idx;
-	tp_n = b[TPK_COUNT];
-	if(tp_n>TP_MAX) tp_n = TP_MAX;
-	tp_capped = b[TPK_FLAGS]&1;
-	tp_cur = b[TPK_CUR];
-	if(tp_cur>tp_n+1) tp_cur = 0;
-	tp_stale = b[TPK_STALE];
-	tp_saves = b[TPK_SAVES];
-	/* Stale 2: no pack loads, so no row is the saved one. */
-	tp_saved = tp_stale==2? -1 : tp_cur;
-	tp_top = tp_cur>=TP_ROWS? tp_cur-TP_ROWS+1 : 0;
-	snprintf(tp_id, sizeof(tp_id), "%.10s  %.6s", (char *)(b+TPK_ID), (char *)(b+TPK_VER));
-	b[TPK_PATH+255] = 0;
-	strncpy(tp_path, (char *)(b+TPK_PATH)+(strncmp((char *)(b+TPK_PATH), "/SAROO/ISO/", 11)==0? 11 : 0), 255);
-	tp_path[255] = 0;
+	tp_game=idx;
+	tp_n=b[TPK_COUNT];
+	if(tp_n>TP_MAX) tp_n=TP_MAX;
+	tp_capped=b[TPK_FLAGS]&1;
+	tp_saves=b[TPK_SAVES];
+	tp_save_blocked=tp_saves==2;
+	tp_save_override=b[TPK_SAVE_OVERRIDE];
+	if(tp_save_override>2) tp_save_override=0;
+	tp_trans_override=b[TPK_TRANS_OVERRIDE];
+	if(tp_trans_override>2) tp_trans_override=0;
+	tp_saved=b[TPK_CUR]>=2 && b[TPK_CUR]<2+tp_n? b[TPK_CUR]-2 : -1;
+	char product[11], ver[7];
+	memcpy(product,b+TPK_ID,10); product[10]=0;
+	memcpy(ver,b+TPK_VER,6); ver[6]=0;
+	snprintf(tp_id,sizeof(tp_id),"%s  %s",product,ver);
+	b[TPK_PATH+255]=0;
+	strncpy(tp_path,(char *)(b+TPK_PATH)+(strncmp((char *)(b+TPK_PATH),"/SAROO/ISO/",11)==0? 11 : 0),255);
+	tp_path[255]=0;
 	for(int i=0; i<tp_n; i++){
-		u8 *e = b+TPK_PACKS+i*64;
-		tp_kind[i] = e[0];
-		memcpy(tp_name[i], e+1, 63);
-		tp_name[i][63] = 0;
+		u8 *e=b+TPK_PACKS+i*64;
+		tp_kind[i]=e[0];
+		memcpy(tp_name[i],e+1,63);
+		tp_name[i][63]=0;
 	}
+	tp_top=0;
+	tp_row=0;
 	tp_fill();
 	menu_run(&tp);
 }
@@ -1524,17 +1743,69 @@ static int row_game(int idx)
 	return idx==ngames+ROW_LAST? last_game() : idx;
 }
 
+static int tab_slot(int tab)
+{
+	return tab==MENU_VIEW_CD? 4 : tab;
+}
+
+static int tab_view_at(int slot)
+{
+	return slot==4? MENU_VIEW_CD : slot;
+}
+
+static int next_tab_view(int current, int direction)
+{
+	int slot=tab_slot(current);
+	for(int n=0; n<5; n++){
+		slot=(slot+direction+5)%5;
+		if(tab_enabled(ui_config, slot)) return tab_view_at(slot);
+	}
+	return 0;
+}
+
+static void change_tab(int next)
+{
+	int oldslot=tab_slot(view), newslot=tab_slot(next);
+	if(oldslot>=0 && oldslot<5){
+		tab_page[oldslot]=page; tab_current[oldslot]=menu.current;
+		tab_category_open[oldslot]=category_open;
+		tab_category_selected[oldslot]=category_selected;
+	}
+	if(view==MENU_VIEW_CD){
+		cdboot_drive_off();
+		cd_checked=0;
+		cd_ready=0;
+	}
+	view=next;
+	category_open=tab_category_open[newslot];
+	category_selected=tab_category_selected[newslot];
+	page=tab_page[newslot];
+	menu.current=tab_current[newslot];
+	if(newslot<5){
+		int r=ss_call(MC_UI_LASTTAB, newslot);
+		if(r>=0) last_tab=r;
+	}
+	fill_page();
+}
+
 static int handle(int ctrl)
 {
 	if(show_log)
 		return handle_log(ctrl);
-	if(BUTTON_DOWN(ctrl, PAD_LT) || BUTTON_DOWN(ctrl, PAD_RT)){
-		view = (view + (BUTTON_DOWN(ctrl, PAD_RT)? 1 : 3))&3;
-		category_open = 0;
-		page = 0;
-		menu.current = 0;
-		fill_page();
+	if(view==MENU_VIEW_CD && BUTTON_DOWN(ctrl, PAD_B)){
+		change_tab(next_tab_view(view, -1));
 		return MENU_RESTART;
+	}
+	if(BUTTON_DOWN(ctrl, PAD_LT) || BUTTON_DOWN(ctrl, PAD_RT)){
+		change_tab(next_tab_view(view, BUTTON_DOWN(ctrl, PAD_RT)? 1 : -1));
+		return MENU_RESTART;
+	}
+	if(view==MENU_VIEW_CD){
+		if(BUTTON_DOWN(ctrl, PAD_START)){
+			/* Fall through to the common Start menu below. */
+		}else if(BUTTON_DOWN(ctrl, PAD_A) || BUTTON_DOWN(ctrl, PAD_UP) || BUTTON_DOWN(ctrl, PAD_DOWN))
+			return cd_handle(ctrl);
+		else return 0;
 	}
 	if(BUTTON_DOWN(ctrl, PAD_B) && category_open){
 		category_open = 0;
@@ -1566,13 +1837,20 @@ static int handle(int ctrl)
 	}
 
 	if(BUTTON_DOWN(ctrl, PAD_START)){
-		/* Start opens the build information page; A still boots. */
+		/* Start opens the menu actions; A still boots. */
+		int slot=tab_slot(view);
+		tab_current[slot]=menu.current;
+		tab_page[slot]=page;
+		tab_category_open[slot]=category_open;
+		tab_category_selected[slot]=category_selected;
 		ss_call(MC_FPGA_CHECK, 0);
-		info_fw_read();
-		info_confirm = 0;
-		info_note[0] = 0;
 		info_fill();
 		menu_run(&info);
+		if(view<4 && !(ui_config&(1<<view))){
+			int next=0;
+			for(int i=0; i<4; i++) if(ui_config&(1<<i)){ next=i; break; }
+			change_tab(next);
+		}else fill_page();
 		return MENU_RESTART;
 	}
 	if(BUTTON_DOWN(ctrl, PAD_A)){
@@ -1670,6 +1948,14 @@ int _main(void)
 	}
 	console_area = smpc_area();
 	ss_call(MC_AREA, console_area);
+	ui_config = ss_call(MC_UI_CONFIG, 0xffff);
+	if(ui_config<0) ui_config=0x058f;
+	if(!(ui_config&UI_VISIBLE) && !(ui_config&UI_CD_VISIBLE)) ui_config|=1;
+	last_tab = ss_call(MC_UI_LASTTAB, 0xffff);
+	if(last_tab<0 || last_tab>4) last_tab=0;
+	disc_present=!!(ui_config&UI_CD_VISIBLE); /* CD tab uses explicit Refresh; no live polling. */
+	menu_set_safe_area(!!(ui_config&UI_SAFE_TOP), !!(ui_config&UI_SAFE_BOTTOM));
+	menu_set_tabs(ui_config&UI_VISIBLE, disc_present);
 	trace(6, hello);
 	trace(7, console_area);
 #ifdef BOOT_PROBE
@@ -1684,7 +1970,7 @@ int _main(void)
 	 * disc check. A button in that window gives the menu and no disc check;
 	 * with Recent empty the start-up is the usual one. Any button held at
 	 * power-on means no autostart. */
-	int listed = 0, autogo = 0, skip_disc = quick;
+	int listed = 0, autogo = 0, skip_disc = quick || pad!=0;
 	if((hello & HELLO_COLD) && (hello & HELLO_AUTO) && !pad){
 		ngames = ss_call(MC_LIST, 0);
 		if(ngames<0)
@@ -1696,7 +1982,7 @@ int _main(void)
 			skip_disc = !autogo;
 		}
 	}
-	if((hello & HELLO_COLD) && !skip_disc && !autogo)
+	if((hello & HELLO_COLD) && !skip_disc && !autogo && (ui_config&UI_AUTO_CD))
 		autoboot();
 
 	/* From here on the FPGA answers the CD-block registers. */
@@ -1709,11 +1995,13 @@ int _main(void)
 		if(ngames>LIST_MAX) ngames = LIST_MAX;
 	}
 	build_categories();
-	view = 0;
-	build_view();
+	int default_tab=ui_config&UI_LAST_TAB? last_tab : ui_config&UI_DEFAULT_CD? 4 : config_fixed_tab(ui_config);
+	if(!tab_enabled(ui_config, default_tab)){
+		for(int i=0; i<5; i++) if(tab_enabled(ui_config,i)){ default_tab=i; break; }
+	}
+	view=default_tab==4? MENU_VIEW_CD : default_tab;
 
-	snprintf(version, sizeof(version), "A:boot C:fast  MCU %06x SS %06x",
-		LE32((void *)INFO_ADDR)&0xffffff, get_build_date()&0xffffff);
+	snprintf(version, sizeof(version), "Kangaroo v%s", KANGAROO_VERSION);
 
 	memset(&menu, 0, sizeof(menu));
 	menu.handle = handle;
