@@ -1,6 +1,11 @@
 # Saving to the SD card through the BIOS backup library (route B; built with SAROO's boot)
 
-Status: built the way "Update 2026-11-03" below describes, as the per-game "Saves: SD card" setting (`saturn/savemem.c`, `mcu/savemem.c`). Each such game gets two devices: system memory (device 0) and the emulated backup cart (device 1), unless `saroocfg.txt` names a cart mode for it (`cart = 4m` keeps its RAM cart). Tested in `fwtest` and Mednafen's BIOS; on a console, OutRun (Japan) with system memory only. The sections before the update record why it was first judged not buildable, through the BIOS's own boot. For copying console-memory saves to the SD card by hand,
+Status (2026-11-04): the global **Start → System settings → System-memory
+saves** choice replaces the per-game Z-panel toggle. It applies to SD images
+and physical discs, including discs without translation packs. Backup-cart
+selection stays independent. See [the current firmware guide](README.md#emulated-system-memory).
+The global setting and physical-disc save integration need console validation.
+The sections below record the earlier implementation and investigation. For copying console-memory saves to the SD card by hand,
 for any game, this route is replaced by **Manage saves** on the Start page: it
 opens the BIOS Memory Manager over the emulated backup card, loaded from
 `/SAROO/BACKUP/CONSOLE/` (`firmware/README.md`, "Manage saves"; not run on a

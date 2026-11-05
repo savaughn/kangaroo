@@ -408,3 +408,31 @@ checked.
   Record the time to first CRC error and the count.
 - Result: A fails and B does not, repeatably, supports the suspect. Both failing
   at about the same rate refutes it. No failure in the budget is inconclusive.
+
+
+
+
+# Start Menu and Main UI Improvements
+
+Start menu:
+
+1. remove update mcu/ssfirm
+2. Remove the build information header text
+3. put versions in Software Info
+4. remove opening instructions (A: open) and (A: run)
+5. update "Manage Saves" to "Manage System Memory"
+6. Update the kangaroo title to "Kangaroo v\<version number>-\<builddate>"
+7. remove Systems Setting header text (not the title text at top of screen)
+8. do we still need drive diagnostics? currently it justreturns disc not ready and 0 on everything
+9. add UI settings entry
+   1. Visible tabs (allow users to disable 3 out of 4 tabs in any combination)
+   2. Default tab to open to
+       a. default tab selected
+       b. last tab used
+   
+Main UI:
+1. save last position in each tab
+2. research a new CD tab when a disc is inserted
+    a. what can it display?
+     b. show disc settings (enable translations, save location: system or emulated memory)
+    c. run button

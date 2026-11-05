@@ -26,8 +26,9 @@ per-game hooks. Those hooks and rendering choices are not part of firmware.
 
 Optional pack sections provide movie/audio cue signals and replacement
 sectors. Invalid or mismatched packs are not activated. No-pack boot follows
-the normal drive path. Real-disc translation boot and other language
-extensions are not implemented by this loader.
+the normal drive path. Other language extensions are not implemented by this
+loader. A pack with a `DISC` section can also run from a physical disc, without its
+replaced sectors or cues: see [REAL_DISC_PACKS.md](REAL_DISC_PACKS.md).
 
 Implementation: [mcu/trans.c](mcu/trans.c), its declarations in
 [mcu/fw.h](mcu/fw.h), and the existing boot/read/play integration in the MCU.
