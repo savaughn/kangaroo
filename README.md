@@ -202,3 +202,12 @@ differs from SAROO's MCU firmware, the menu, and `saroocfg.txt`.
 `build.sh` also builds host code with `-std=gnu89` plus some `-Wno-*` flags,
 disables `_FORTIFY_SOURCE` (binutils' `ar` deliberately writes one byte past
 each header field), and skips the info manuals.
+
+## License
+
+Kangaroo is a modified version of [SAROO](https://github.com/tpunix/SAROO) by
+tpunix and, like SAROO, is licensed under the GNU General Public License,
+version 3.0 only (GPL-3.0-only). See [`LICENSE`](LICENSE) for the full text
+and [`NOTICE`](NOTICE) for which parts come from SAROO and which third-party
+components keep their own terms. The SEGA system area binaries in
+`firmware/saturn/sega/` are not covered by the GPL.
