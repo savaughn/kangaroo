@@ -1,0 +1,41 @@
+Kangaroo
+Copyright (C) Spencer Vaughn
+
+Kangaroo is a modified version of SAROO by tpunix
+(https://github.com/tpunix/SAROO), which is licensed under the GNU General
+Public License, version 3.0 only. Kangaroo is distributed under the same
+license, GPL-3.0-only. The full text is in LICENSE.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE. See the GNU General Public License for details.
+
+Derived from SAROO
+------------------
+- firmware/fpga/rtl/      SAROO's SSMaster FPGA design. Kangaroo replaces the
+                          SDRAM scheduler and adjusts the build files.
+- firmware/saturn/        Based on SAROO's Firm_Saturn. printk.c is
+                          unchanged; conio.c, the menu, save and boot code
+                          are modified or new.
+- firmware/mcu/           A new CD-block firmware. The Makefile builds SAROO's
+                          Firm_MCU SD, UART and printk drivers from a SAROO
+                          checkout (../../SAROO), which is not included here.
+- emu/mednafen/saroo/     Host shims that compile Kangaroo's MCU code inside
+                          Mednafen.
+
+Files changed from SAROO carry their history in this repository's git log.
+
+Third-party components
+----------------------
+These keep their own license terms; this notice does not relicense them.
+
+- firmware/mcu/fatfs/     FatFs R0.15 by ChaN. BSD-style 1-clause license
+                          (see the header of ff.c).
+- mcu-gcc/                Downloads CMSIS_5 / RTX5 by Arm at build time
+                          (Apache-2.0). Not included in this repository.
+- emu/mednafen/patches/   A patch against Mednafen 1.32.1 (GPL-2.0-or-later).
+- toolchain/patches/      Patches against GCC 3.4.3, binutils 2.15 and
+                          newlib 1.12.0, under those projects' licenses.
+- firmware/saturn/sega/   Saturn system area binaries (sys_*.bin), copyright
+                          SEGA. Carried over from SAROO's Firm_Saturn/sega.
+                          They are not covered by the GPL or by this notice.
