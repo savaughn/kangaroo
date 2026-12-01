@@ -28,6 +28,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdarg.h>
+#include <errno.h>
 #include <pthread.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -832,6 +833,14 @@ FRESULT f_unlink(const TCHAR *path)
 FRESULT f_rename(const TCHAR *from, const TCHAR *to)
 {
 	return rename(from, to)? FR_DENIED : FR_OK;
+}
+
+/* trans.c's pack verification record directory. */
+FRESULT f_mkdir(const TCHAR *path)
+{
+	if(!mkdir(path, 0755))
+		return FR_OK;
+	return errno==EEXIST? FR_EXIST : FR_NO_PATH;
 }
 
 FRESULT f_opendir(DIR *dp, const TCHAR *path)
