@@ -1,18 +1,19 @@
 # Building the bitstreams
 
 Toolchain: **Quartus Prime Lite 25.1std.0 Build 1129** (10/21/2025) on the
-Linux PC (`linux-host.local`, Ubuntu 22.04), installed in
+Linux PC (Ubuntu 22.04), installed in
 `~/intelFPGA_lite/25.1std`. Setup is in `LINUX_SETUP.md`. The stock project
 was last saved with Quartus 14.1.1 and opens and builds unchanged in 25.1.
 
 From the Mac:
 
 ```bash
-cd firmware/fpga && LINUX=linux-host.local build/remote_build.sh stock rtl
+cd firmware/fpga && LINUX=user@linux-host.local build/remote_build.sh stock rtl
 ```
 
 This copies `stock/` and `rtl/` to `~/saroo-fpga/` on the Linux PC,
-compiles both, and copies the results into `out/<stock|rtl>/`:
+compiles both, and copies the results into `out/<stock|rtl>/`. `out/` and
+`build/*.summary.txt` are build output and are not kept in the repository:
 
 - `SSMaster.rbf`: the SD-card update file
 - `SSMaster.sof`, `ssmaster.jic`: for JTAG (`make_jic.tcl` builds the
