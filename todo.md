@@ -29,7 +29,9 @@ menu entry is still open.
 
 Test: Mednafen for the menu path; hardware for the boot.
 
-## 2. Mailbox round trip and TOC logging (rip phase 1, light)
+## 2. Mailbox round trip and TOC logging (rip phase 1, removed 2026-11-09)
+
+Written as Drive diagnostics on the Start page, then removed with the rip plan.
 
 From [firmware/RIP_TO_SD.md](firmware/RIP_TO_SD.md), phasing step 1.
 
@@ -105,9 +107,10 @@ Test: hardware and Mednafen (`--eng`).
   write can brick the cart. Today these come from the Mac through
   `install.sh`.
 
-## 7. Rip disc to SD (heavy)
+## 7. Rip disc to SD (abandoned 2026-11-09)
 
-From [firmware/RIP_TO_SD.md](firmware/RIP_TO_SD.md).
+Abandoned: the console can't read a disc's audio tracks. The record is in
+[firmware/RIP_TO_SD.md](firmware/RIP_TO_SD.md). What follows is the old entry.
 
 - Now a homebrew disc image in `/SAROO/ISO` that boots like a game, then copies
   the disc in the real drive. No menu change.
@@ -423,7 +426,7 @@ Start menu:
 5. update "Manage Saves" to "Manage System Memory"
 6. Update the kangaroo title to "Kangaroo v\<version number>-\<builddate>"
 7. remove Systems Setting header text (not the title text at top of screen)
-8. do we still need drive diagnostics? currently it justreturns disc not ready and 0 on everything
+8. ~~do we still need drive diagnostics?~~ Removed 2026-11-09 with the rip plan.
 9. add UI settings entry
    1. Visible tabs (allow users to disable 3 out of 4 tabs in any combination)
    2. Default tab to open to
@@ -449,7 +452,7 @@ Implemented; hardware verification pending:
 
 - Main title is version only; Start hint says Settings. The compact Settings menu contains Software, System, User Interface, Manage System Memory, and About.
 - Software is a full screen with versions/build dates and FPGA update. About contains the project description, SAROO credit, and repository address.
-- System rows: CD startup auto-boot, physical-disc translations, drive diagnostics, system-memory saves, cart LED.
+- System rows: CD startup auto-boot, physical-disc translations, system-memory saves, cart LED.
 - User Interface: five independent shown/hidden tab choices (including CD), one default-tab selector (visible tab or Last Used), and one Enable Safe Area toggle. At least one tab stays visible. Existing preferences migrate to the new four-byte `/SAROO/ui.cfg` format.
 - Each tab remembers its page/cursor during the menu session, including an open category. CD participates in fixed-default and last-used selection.
 - CD page: title, product/version, area, translations, save location, Refresh and Run. It uses manual refresh; insertion is not monitored while the physical drive is off. Disc options use existing global physical-disc settings.

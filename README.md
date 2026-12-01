@@ -94,10 +94,10 @@ The main push for this firmware is translation. Kangaroo loads `.eng` translatio
 
 **Not yet**
 
-- Ripping a disc in the drive to the SD card. The plan is now a homebrew disc
-  image in `/SAROO/ISO/Disc Ripper/`, not a menu feature, and it is on hold
-  ([`firmware/RIP_TO_SD.md`](firmware/RIP_TO_SD.md)). Only its measuring step,
-  **Drive diagnostics** on the Start page, is written.
+- Ripping a disc in the drive to the SD card was abandoned: the console can't
+  read a disc's audio tracks, so a rip would have silent music
+  ([`firmware/RIP_TO_SD.md`](firmware/RIP_TO_SD.md)). Its measuring step,
+  **Drive diagnostics** on the Start page, was removed with it.
 - Time played per game ([`firmware/PLAY_TIME.md`](firmware/PLAY_TIME.md)).
 - Updating the MCU app and ssfirm from the Start page
   ([`firmware/FIRMWARE_UPDATE.md`](firmware/FIRMWARE_UPDATE.md)). `install.sh`
