@@ -159,6 +159,23 @@ must merge or drop some; the limit is what MCU RAM reserves (12 bytes per run).
 There is no separate limit on total sectors. `BLOB`'s 8 MiB limit does not apply
 to `FMAP`, because replacement data stays on the SD card and is never loaded.
 
+### `XTND`
+
+`XTND` (version 2 only, 4 bytes: u32 count N, 1 to 262,144) appends N sectors
+to track 1 of an SD image, for packs whose files no longer fit the original
+data track. When the pack activates, `disc_extend(N)` moves every later
+track (pregap, INDEX 01 and stored range) and the leadout N sectors later;
+their file offsets are unchanged, so CD-DA plays as before at the new FADs.
+`disc_read` serves FADs from track 1's `store_end` for N sectors as
+zero-filled Mode 1 sectors and passes them through the FMAP lookup, so runs
+there verify against zero data. The shift is applied before the runs are
+verified and before the menu hands the disc to the BIOS, so the console reads
+a TOC with the longer track 1. `trans_reset` and `disc_open` undo it. The
+loader rejects `XTND` in a version 1 pack, with the wrong length, on a
+physical-disc boot, or when the leadout would pass 99:58:00. Firmware without
+this support ignores the section, then rejects the pack because the appended
+runs are not on a data track, so the game boots unmodified.
+
 ### Version handling
 
 | Pack | Current loader | Older loader |
@@ -182,6 +199,8 @@ on the UART, and `event ff23 <ms> <sectors>` (`ffff`: no pack active) in
 grows with the replaced sectors, because the check reads both copies of each
 one: a 10,805-sector pack took 16.4 s on a physical Saturn, about 1.5 ms per
 sector, so 3,293 sectors should take about 5 s. The check is deliberately full.
+A whole-game pack such as Grandia disc 1 (102,299 sectors) should take about
+2.5 minutes on its first load; later loads use the verified-pack cache.
 
 During play, a replaced sector costs one extra 2048-byte SD read on the drive
 thread, from a pack file kept open for the session. Sector data is not

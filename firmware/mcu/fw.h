@@ -221,6 +221,9 @@ extern int disc_ready;
 int  disc_open(const char *path);
 void disc_close(void);
 int  disc_track_of(u32 fad);            /* 0-based, or -1 past the leadout */
+int  disc_extend(u32 n);                /* pack XTND: append n sectors to track 1 */
+u32  disc_extra_start(void);
+u32  disc_extra_count(void);
 int  disc_read(u32 fad, u8 *raw);       /* fills a 2352-byte raw sector, returns 0 */
 void disc_build_toc(u8 *toc);           /* 408 bytes, big-endian words */
 extern int console_area;                /* SMPC area code, 0 if unknown */

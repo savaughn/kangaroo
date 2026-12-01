@@ -13,7 +13,7 @@ typedef struct { u32 magic, key, size, date_time, checksum, record_crc; } VERIFY
 static int verify_record(const char *path, const FILINFO *info, int write, u32 *checksum);
 
 typedef struct { u32 off, len; } SECTION;
-static SECTION mtch, blob, entr, cues, filesec, discsec;
+static SECTION mtch, blob, entr, cues, filesec, discsec, xtndsec;
 static int active;
 /* Stays open while a pack with replacement sectors is active. */
 static FIL pack_fp;
@@ -96,6 +96,8 @@ void trans_reset(void)
 	memset(&cues, 0, sizeof(cues));
 	memset(&filesec, 0, sizeof(filesec));
 	memset(&discsec, 0, sizeof(discsec));
+	memset(&xtndsec, 0, sizeof(xtndsec));
+	disc_extend(0);
 	cue_count=0;
 	file_count=0;
 	run_count=0;
@@ -254,6 +256,7 @@ static int trans_open(const char *path, int list_only)
 		if(!memcmp(row, "ENTR", 4)) entr=s;
 		if(!memcmp(row, "CUES", 4)) cues=s;
 		if(!memcmp(row, "DISC", 4)) discsec=s;
+		if(!memcmp(row, "XTND", 4)) xtndsec=s;
 		/* Version 2 replaces FILE with FMAP; version 1 ignores FMAP as unknown. */
 		if(!memcmp(row, "FILE", 4)){
 			if(version!=1) goto done;
@@ -315,6 +318,13 @@ static int trans_open(const char *path, int list_only)
 		if(discsec.len!=4 || memcmp(m, disc_id, 16) || !entry_ok(m, e, &en)) goto done;
 	}else if(!identity_ok(m, e, &en, list_only)) goto done;
 	entry_fad = en.fad;
+	/* XTND: sectors appended to track 1 (SD images only). Applied before the
+	 * runs are verified, so runs there check against zero-filled sectors. */
+	if(xtndsec.len){
+		u8 xb[4];
+		if(version==1 || disc_id || xtndsec.len!=4 || !read_at(&pack_fp, xtndsec.off, xb, 4)) goto done;
+		if(!list_only && disc_extend(le32(xb))) goto done;
+	}
 	entry_off = en.off;
 	entry_addr = en.addr;
 	memcpy(original, en.orig, 12);
