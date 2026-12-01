@@ -1,7 +1,7 @@
 # Linux build machine setup
 
-The Quartus build runs on the Linux PC (`linux-host.local`,
-192.168.x.x). The Mac drives it over SSH.
+The Quartus build runs on a Linux PC on the same network. The Mac drives it
+over SSH.
 
 ## 1. SSH server and the Mac's key
 
@@ -22,7 +22,7 @@ prints one line starting `ssh-ed25519`. Add that line to
 Check from the Mac:
 
 ```bash
-ssh <linux-user>@linux-host.local 'uname -a; df -h ~'
+ssh <linux-user>@<linux-host>.local 'uname -a; df -h ~'
 ```
 
 ## 2. Quartus Prime Lite

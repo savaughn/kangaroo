@@ -30,8 +30,8 @@ matches the simulation (about half of stock reads late at NW=3).
 
 | File | What |
 |---|---|
-| `out/stock/SSMaster.rbf` | The stock source (`SAROO/FPGA`), rebuilt with our Quartus. Use it to check the toolchain. |
-| `out/rtl/SSMaster.rbf` | The new scheduler. |
+| `out/stock/SSMaster.rbf` | Build output, not in the repository (see `BUILD.md`). The stock source (`SAROO/FPGA`), rebuilt with our Quartus. Use it to check the toolchain. |
+| `out/rtl/SSMaster.rbf` | Build output, not in the repository. The new scheduler. |
 | `../../reference/v0.9/SAROO/update/SSMaster.rbf` | The shipped SAROO v0.9 bitstream: **the way back**. MD5 `1ff99c0e427ebe5c4c91bb060fd74d7d`, 122 527 bytes. |
 
 ## Flashing
