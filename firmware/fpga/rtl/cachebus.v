@@ -5,10 +5,13 @@
 // POSTED=0 (STM32 bus): as stock. Writes hold nwait low until the SDRAM
 // write is issued; the bus keeps addr/wdata stable meanwhile.
 //
-// POSTED=1 (Saturn A-bus): writes are captured into a 2-entry buffer in the
-// clock they are seen and nwait stays high. Games that turn external wait
-// off end the write cycle on their own schedule, so the data has to be
-// taken there and then (stock latched it whenever memhub got round to it).
+// POSTED=1 (Saturn A-bus): writes go into a 2-entry buffer and nwait stays
+// high. Games that turn external wait off end the write cycle on their own
+// schedule, so the write can't wait for the SDRAM (stock latched it whenever
+// memhub got round to it). The address and byte strobes are taken in the
+// clock the write is seen. The data is sampled for WTRACK more clocks while
+// CS is low, and the last sample is the one written: a data line can still
+// be moving in the first clock (see the write tracking section).
 // Reads wait for the buffer to drain, so they see their own writes.
 //
 // Both:
@@ -31,6 +34,7 @@ module cachebus(
 );
 
 	parameter POSTED = 0;
+	parameter WTRACK = 4;   // POSTED: clocks of write data sampling after wr
 
 ///////////////////////////////////////////////////////
 // Pins                                              //
@@ -108,6 +112,53 @@ module cachebus(
 
 
 ///////////////////////////////////////////////////////
+// write tracking (POSTED=1)                         //
+///////////////////////////////////////////////////////
+
+	// wr comes 30-40 ns after CS falls. On a console, a data line was seen
+	// to settle later than that (tpunix/SAROO PR 387: bit 13 stored wrong
+	// with the data taken in the wr clock, right with it taken 40 ns later).
+	// So the write is held here first: h_addr and h_mask from the wr clock,
+	// h_data sampled again every clock for WTRACK clocks, or until CS rises
+	// if the cycle is shorter. The clock after the last sample (trk_done)
+	// it goes into the write buffer and into bus A's own cache line.
+	//
+	// Nothing can overtake it: the next access is at least one A-bus clock
+	// after CS rises, and by then the write is in the buffer.
+
+	reg[2:0] trk;
+	reg trk_done;
+	reg[25:0] h_addr;
+	reg[ 1:0] h_mask;
+	reg[15:0] h_data;
+
+	always @(negedge reset or posedge clk)
+	begin
+		if(reset==0) begin
+			trk <= 0;
+			trk_done <= 0;
+		end else if(POSTED!=0) begin
+			trk_done <= 0;
+			if(wr_ev) begin
+				h_addr <= addr;
+				h_mask <= mask;
+				h_data <= wdata;
+				trk <= WTRACK;
+				if(WTRACK==0) trk_done <= 1;
+			end else if(trk!=0) begin
+				if(cs) h_data <= wdata;
+				if(trk==1 || !cs) begin
+					trk <= 0;
+					trk_done <= 1;
+				end else begin
+					trk <= trk-1'b1;
+				end
+			end
+		end
+	end
+
+
+///////////////////////////////////////////////////////
 // posted write buffer (POSTED=1)                    //
 ///////////////////////////////////////////////////////
 
@@ -116,7 +167,7 @@ module cachebus(
 	reg[ 1:0] wb_mask0, wb_mask1;
 	reg[15:0] wb_data0, wb_data1;
 	wire wb_pop = (POSTED!=0) && ack && wb_n!=0;
-	wire wb_push = (POSTED!=0) && wr_ev;
+	wire wb_push = (POSTED!=0) && trk_done;
 
 	// The request address only changes source when the write buffer's
 	// head changes (push into an empty buffer, or a pop). A read address
@@ -138,9 +189,9 @@ module cachebus(
 			case({wb_push, wb_pop})
 			2'b10: begin
 				if(wb_n==0) begin
-					wb_addr0 <= addr; wb_mask0 <= mask; wb_data0 <= wdata;
+					wb_addr0 <= h_addr; wb_mask0 <= h_mask; wb_data0 <= h_data;
 				end else begin
-					wb_addr1 <= addr; wb_mask1 <= mask; wb_data1 <= wdata;
+					wb_addr1 <= h_addr; wb_mask1 <= h_mask; wb_data1 <= h_data;
 				end
 				if(wb_n!=2) wb_n <= wb_n+1'b1;
 			end
@@ -150,10 +201,10 @@ module cachebus(
 			end
 			2'b11: begin
 				if(wb_n==1) begin
-					wb_addr0 <= addr; wb_mask0 <= mask; wb_data0 <= wdata;
+					wb_addr0 <= h_addr; wb_mask0 <= h_mask; wb_data0 <= h_data;
 				end else begin
 					wb_addr0 <= wb_addr1; wb_mask0 <= wb_mask1; wb_data0 <= wb_data1;
-					wb_addr1 <= addr; wb_mask1 <= mask; wb_data1 <= wdata;
+					wb_addr1 <= h_addr; wb_mask1 <= h_mask; wb_data1 <= h_data;
 				end
 			end
 			default: ;
@@ -216,8 +267,16 @@ module cachebus(
 			cache_update <= 0;
 			late <= 0;
 
-			// own-line update when the write is accepted
-			if(wr_ev && (POSTED!=0 || state==B_IDLE)) begin
+			// own-line update when the write is accepted (POSTED: when its
+			// data is final)
+			if(POSTED!=0) begin
+				if(trk_done) begin
+					cache_update <= 1;
+					upd_mask <= h_mask;
+					upd_addr <= h_addr;
+					upd_data <= h_data;
+				end
+			end else if(wr_ev && state==B_IDLE) begin
 				cache_update <= 1;
 				upd_mask <= mask;
 				upd_addr <= addr;
@@ -281,7 +340,10 @@ module cachebus(
 			cache_invalid <= rd_go;
 
 			// write buffer full: this write is lost
-			if(POSTED!=0 && wr_ev && wb_n==2 && !wb_pop)
+			if(POSTED!=0 && trk_done && wb_n==2 && !wb_pop)
+				late <= 1;
+			// the bus came back while a write was still being tracked
+			if(POSTED!=0 && (wr_ev || (rd && cs)) && (trk!=0 || trk_done))
 				late <= 1;
 		end
 	end

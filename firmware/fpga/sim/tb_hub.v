@@ -18,7 +18,15 @@
 // data buffer and SCU setup). A read passes when rdata is the expected
 // word at the deadline and still at the CS rise.
 //
-// Defines: STOCK (stock memhub from ../stock), SEED, NOPS, PHASES.
+// Write data: the bus holds the complement of the new word (every bit has
+// to change, the worst case for a late line) until WDATA_DELAY ns after CS
+// falls. WR_TIGHT ends the data 5 ns after CS rises and starts the next
+// cycle one A-bus clock earlier (A0WPC=0: no precharge clock after a write).
+//
+// NWW_ gives writes their own wait count (CS low for NWW+1 clocks).
+//
+// Defines: STOCK (stock memhub from ../stock), SEED, NOPS, PHASES,
+// WDATA_DELAY_NS, WR_TIGHT, NWW_.
 
 `timescale 1ns/1ps
 
@@ -42,6 +50,19 @@ module tb_hub;
 	parameter integer CS_GAP = `CS_GAP_;
 	parameter real T_OUT = 12.0;
 	parameter integer MCU_IDLE_MAX = 3;
+`ifndef WDATA_DELAY_NS
+	`define WDATA_DELAY_NS `TAB_NS
+`endif
+	parameter real WDATA_DELAY = `WDATA_DELAY_NS;
+`ifndef NWW_
+	`define NWW_ `NW_
+`endif
+	parameter integer NWW = `NWW_;
+`ifdef WR_TIGHT
+	parameter integer WR_TIGHT = 1;
+`else
+	parameter integer WR_TIGHT = 0;
+`endif
 
 `ifndef SEED
 	`define SEED 1
@@ -252,12 +273,13 @@ module tb_hub;
 			spost_t = $realtime;
 			if(en[1]) ref_mem[a[20:1]][15:8] = w[15:8];
 			if(en[0]) ref_mem[a[20:1]][ 7:0] = w[ 7:0];
-			abus_clk(1);
+			SS_DATA = ~{w[7:0], w[15:8]};
+			#(WDATA_DELAY);
 			SS_DATA = {w[7:0], w[15:8]};
-			abus_clk(NW);
+			#((NWW+1)*TAB - WDATA_DELAY);
 			SS_CS0 = 1;
 			SS_WR0 = 1; SS_WR1 = 1;
-			abus_clk(1);
+			if(WR_TIGHT) #5; else abus_clk(1);
 			SS_DATA = 16'hzzzz;
 			a_writes = a_writes + 1;
 		end
@@ -295,7 +317,7 @@ module tb_hub;
 				if(is_rd) begin
 					if(!was_read || idle) begin
 						SS_RD = 1;
-						abus_clk(idle + CS_GAP - (was_read ? 1 : 0));
+						abus_clk(idle + CS_GAP - ((was_read || WR_TIGHT) ? 1 : 0));
 					end else begin
 						// back-to-back: RD stays low, CS high CS_GAP clocks
 						abus_clk(CS_GAP - 1);
@@ -326,9 +348,11 @@ module tb_hub;
 		input integer region;   // 0: own region, 1: Saturn region
 		integer waited;
 		reg[15:0] exp, old, exp2;
-		reg may_old;
+		reg may_old, may_mid;
+		realtime t_op;
 		begin
 			@(posedge mclk);
+			t_op = $realtime;
 			addr_b <= a;
 			wdata_b <= w;
 			mask_b <= m;
@@ -355,11 +379,15 @@ module tb_hub;
 			if(waited > b_wait_max) b_wait_max = waited;
 			#1;
 			exp2 = ref_mem[a[20:1]];
+			// the Saturn wrote this word again while the read waited: the
+			// word before that write is a value the SDRAM really held
+			may_mid = (region==1) && spost_idx==a[20:1] && spost_t > t_op;
 			if(we) begin
 				if(m[1]==0) ref_mem[a[20:1]][15:8] = w[15:8];
 				if(m[0]==0) ref_mem[a[20:1]][ 7:0] = w[ 7:0];
 				inflight = 0;
-			end else if(rdata_b !== exp && rdata_b !== exp2 && !(may_old && rdata_b === old)) begin
+			end else if(rdata_b !== exp && rdata_b !== exp2 && !(may_old && rdata_b === old)
+			            && !(may_mid && rdata_b === spost_old)) begin
 				b_fail = b_fail + 1;
 				if(b_fail <= 10)
 					$display("[%0t] B read %h: got %h want %h (phase %0d)", $realtime, a, rdata_b, exp, phase);
@@ -428,13 +456,14 @@ module tb_hub;
 	integer total_fail;
 
 	initial begin
-		$display("tb_hub: %s, seed %0d, TAB %0.2f ns, NW %0d, CS_GAP %0d",
+		$display("tb_hub: %s, seed %0d, TAB %0.2f ns, NW %0d, CS_GAP %0d, write data %0.1f ns after CS%s",
 `ifdef STOCK
 			"stock",
 `else
 			"new",
 `endif
-			`SEED, TAB, NW, CS_GAP);
+			`SEED, TAB, NW, CS_GAP, WDATA_DELAY, WR_TIGHT ? ", tight writes" : "");
+		if(NWW != NW) $display("        writes: NW %0d", NWW);
 		#100 nreset = 1;
 		// power-up: tPOR is 200 us
 		#210000;

@@ -29,6 +29,13 @@ module tb_bk;
 	parameter integer NW = 3;       // CS low for NW+1 clocks (ASR0 CS0 = 0x2330)
 	parameter integer CS_GAP = 2;
 	parameter real T_OUT = 12.0;
+`ifndef WDATA_DELAY_NS
+	`define WDATA_DELAY_NS 34.92
+`endif
+	// On CS0 and CS1 the bus holds the complement of the new word until this
+	// long after CS. Register writes (CS2) are latched in the wr clock, as
+	// stock does, so they always get their data after one A-bus clock.
+	parameter real WDATA_DELAY = `WDATA_DELAY_NS;
 
 	integer seed;
 	initial seed = `SEED;
@@ -216,9 +223,10 @@ module tb_bk;
 			SS_CS0 = (cs!=0); SS_CS1 = (cs!=1); SS_CS2 = (cs!=2);
 			SS_WR0 = ~en0;
 			SS_WR1 = ~en1;
-			abus_clk(1);
+			ss_drv = ~d;
+			#((cs==2) ? TAB : WDATA_DELAY);
 			ss_drv = d;
-			abus_clk(NW);
+			#((NW+1)*TAB - ((cs==2) ? TAB : WDATA_DELAY));
 			SS_CS0 = 1; SS_CS1 = 1; SS_CS2 = 1;
 			SS_WR0 = 1; SS_WR1 = 1;
 			abus_clk(1);

@@ -1,6 +1,6 @@
 out/stock/memhub.v:191: warning: Port 8 (cmd_addr) of module tsdram expects 32 bit(s), given 26.
 out/stock/memhub.v:191:        : Padding 6 high bits of the port.
-tb_hub: stock, seed 42, TAB 34.92 ns, NW 15, CS_GAP 2
+tb_hub: stock, seed 42, TAB 34.92 ns, NW 15, CS_GAP 2, write data 34.9 ns after CS              
 phase 1: A reads 1403 writes 597 | late/changed 0 wrong 0 | max CS->data 216.0 ns, min slack 330.7 ns (deadline 546.7 ns after CS)
          B ops 0 fail 0 max wait 0 clk | SDRAM errors 0, REF 176, max refresh debt 0 | stat 0000
          CS->data histogram (10 ns bins): 0:104 20:344 110:305 120:238 130:204 140:201 160:2 170:1 180:1 210:3
@@ -17,4 +17,4 @@ phase 4: A reads 0 writes 0 | late/changed 0 wrong 0 | max CS->data 0.0 ns, min 
          B ops 1465 fail 0 max wait 23 clk | SDRAM errors 0, REF 1228, max refresh debt 6 | stat 0000
          CS->data histogram (10 ns bins):
 RESULT FAIL: 3 failures, 0 SDRAM errors
-tb_hub.v:476: $finish called at 9830112960 (1ps)
+tb_hub.v:505: $finish called at 9830112960 (1ps)

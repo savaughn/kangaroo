@@ -157,6 +157,8 @@ should show the reported failures.
 
 ### 6. Backup RAM cart (SAVES.md steps 2 and 3)
 
+(Test 7, Saturn-side writes, is at the end of this file.)
+
 The window, the MCU's load and flush, and the menu bit are written; none of it
 has run on a console. CS1 timing on the real A-bus is unmeasured. Needs the new
 bitstream, the new `mcuapp.bin` and `ssfirm.bin`, and `backup = cart` for the
@@ -222,3 +224,39 @@ Power loss during a flush (the part the emulator can only model by sector):
   several times; each remount must show either the old or the new save, never
   neither. A leftover `FLUSH.JNL` is cleared by the next mount ("backup:
   recovered NAME").
+
+### 7. Saturn-side write test
+
+Nothing above writes the cart from the Saturn and reads it back in bulk:
+the games in test 2 would not show one wrong bit in a million words, and
+the MCU-side SDRAM test doesn't use the A-bus. This test decides whether
+the late write sampling (DESIGN.md section 3.4) matters on our console,
+and checks it once a bitstream with it exists.
+
+The tool is RAMCART-Stress from tpunix/SAROO pull request 387
+(`tools/RAMCART-Stress`, a jo engine project with Windows build scripts;
+not built here yet). It sets Sega's ASR0, writes and reads the whole cart
+with CD loads running, and re-reads every error to sort it:
+
+- **STORED BAD:** the wrong word is in the RAM. The write took bad data.
+- **READ BAD:** the RAM is right and one read was wrong. The read was late.
+
+It destroys the cart RAM, and a failing cart timing can damage anything
+in the SDRAM, the backup cart included. Copy `/SAROO/BACKUP` off the card
+first.
+
+Run it for at least 20 runs with CD load on, then 20 with it off, on:
+
+1. **The bitstream on the cart now** (data taken in the `ss_wr_start`
+   clock). Any STORED BAD means our console has the late data line too.
+   Zero in 40 runs means it is at least much rarer here.
+2. **The bitstream with the late sampling** (`out/rtl/SSMaster.rbf` as
+   built on 2026-11-30, MD5 `e02755ec…`; timing met, never flashed), after
+   it has passed the MCU-side SDRAM test. Pass: zero errors of either
+   kind.
+
+Its tests 11 and 12 (the 8 MB above the cart, and AA24) are outside what
+Kangaroo sets up. Test 11 writes 0x22800000 up, where Kangaroo keeps
+translation data, so boot the disc with no translation pack. Test 12
+needs the MCU's ROMCTL command, which the Kangaroo MCU doesn't have; its
+result there doesn't count either way.

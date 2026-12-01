@@ -84,6 +84,21 @@ measurement:
 With NW=3, the data has to be in `rdata` 127.7 ns after CS falls (at
 26.8 MHz, 137 ns).
 
+When the Saturn's write data is valid on the cart side of the bus is not
+in any of these sources. The only measurement is from someone else's
+console (the hardware log in tpunix/SAROO pull request 387,
+`FPGA/ABUS_EXP_NOTES.md`):
+
+- A design that took the write data 40–50 ns after CS fell stored bit 13
+  wrong a few times per 4 MB write test, at SAROO's own ASR0 as well as
+  Sega's. With the data taken about 40 ns later it stored none wrong in
+  163 runs.
+- Its read path failed on that console when its simulated worst case was
+  130 ns after CS, and passed at 110 ns. Ours is 105 ns.
+
+Section 3.4 takes the write data late for that reason. None of this is
+measured on our console (TESTPLAN.md, test 7).
+
 ## 3. Design
 
 ### 3.1 Bus A gets the SDRAM in the clock it asks
@@ -143,15 +158,28 @@ With NW=3, the data has to be in `rdata` 127.7 ns after CS falls (at
   count covers it, and the stock counter, which reloads on each refresh,
   ran about 1% slower than the 7.81 µs average.
 
-### 3.4 Saturn writes are posted
+### 3.4 Saturn writes are posted, and their data is taken late
 
-- Bus A writes go into a 2-entry buffer in the clock `ss_wr_start` fires.
-- Stock instead latched `SS_DATA` when `memhub` reached IDLE, which could
-  be after the Saturn had ended the cycle.
-- Bus A's own cache line is updated at the same time. A Saturn read waits
-  for the buffer to drain, so it sees its own writes.
-- The next Saturn access is at least one A-bus cycle away (about 175 ns),
-  and bus A has priority, so the buffer empties long before then.
+- `ss_wr_start` fires 30–40 ns after CS falls. Bus A takes the address
+  and the byte strobes in that clock.
+- The data is sampled again in each of the next 4 clocks (`WTRACK` in
+  `cachebus.v`) while CS is low. The word written is the one on the bus
+  80–90 ns after CS falls. If CS rises first, it is the last sample
+  before the rise.
+- The first version of this design took the data in the `ss_wr_start`
+  clock, 40–50 ns after CS falls. Section 2 has the report that this is
+  too early for at least one console.
+- Stock latched `SS_DATA` when `memhub` reached IDLE. That is later than
+  40–50 ns, but it could also be after the Saturn had ended the cycle.
+- The clock after the last sample, the write goes into a 2-entry buffer
+  and into bus A's own cache line. That is 90–100 ns after CS falls, or
+  within 20 ns of CS rising in a shorter cycle.
+- A Saturn read waits for the buffer to drain, so it sees its own writes.
+  The next access can't start sooner than one A-bus clock after CS rises,
+  so the write is in the buffer before anything can overtake it. Bus A has
+  priority, so the buffer is empty again before the next write arrives.
+- Writes to the SAROO and CD-block registers are still latched in the
+  `ss_wr_start` clock, as stock does.
 
 ### 3.5 Cache coherence (`cacheblk.v`)
 
@@ -244,6 +272,10 @@ read was 105 ns after CS against 127.7 ns, so 22.6 ns of slack.
   2. Saturn against the STM32.
   3. Both buses writing lines the other is reading.
   4. STM32 alone (refresh batching).
+- **Write data.** The bus holds the complement of the new word, so every
+  bit has to change, until `WDATA_DELAY_NS` after CS falls (default: one
+  A-bus clock). `WR_TIGHT` drops the precharge clock after a write, and
+  `NWW_` gives writes their own wait count.
 - **Checks.** Every Saturn read is checked at the deadline and again at
   the CS rise. Every STM32 read is checked against a reference memory.
 - **SDRAM model.** `sim/sdram_model.v` checks every command: bank state,
@@ -259,19 +291,30 @@ run had an SDRAM protocol error.
 | stock, NW=3 | 14 692 | 7 838 (53%) | 127.6 / 127.7 ns | 16 |
 | stock, NW=8 | 9 821 | 12 | 296.5 / 302.3 ns | 0 |
 | stock, NW=15 | 9 856 | 2 (stale cache, phase 3) | 318.5 / 546.7 ns | 1 |
-| **new, NW=3, seeds 21–23** | 14 672–14 833 | **0** | 105.0 / 127.7 ns | 0 |
-| **new, NW=3, 1-clock CS gap, seeds 11–12** | 14 738, 14 730 | **0** | 105.0 / 127.7 ns | 0 |
-| **new, NW=3, 26.8 MHz** | 14 664 | **0** | 102.5 / 137.0 ns | 0 |
+| **new, NW=3, seeds 21–23** | 14 678–14 815 | **0** | 105.0 / 127.7 ns | 0 |
+| **new, NW=3, 1-clock CS gap, seeds 11–12** | 14 752, 14 620 | **0** | 105.0 / 127.7 ns | 0 |
+| **new, NW=3, 26.8 MHz** | 14 632 | **0** | 102.5 / 137.0 ns | 0 |
 | **new, NW=8** | 9 747 | **0** | 105.0 / 302.3 ns | 0 |
 | **new, NW=15** | 9 762 | **0** | 105.0 / 546.7 ns | 0 |
+| **new, NW=3, write data valid 79.9 ns after CS** (seed 61; seed 62 at 26.8 MHz) | 14 613, 14 673 | **0** | 105.0 / 127.7 ns, 102.5 / 137.0 ns | 0 |
+| **new, the same, no precharge clock after a write, 1-clock CS gap** (seed 63; seed 26 at 26.8 MHz) | 14 730, 14 716 | **0** | 105.0 / 127.7 ns, 102.8 / 137.0 ns | 0 |
+| **new, write cycles of 70 ns** (CS low 2 clocks, data valid at 45 ns) | 14 692 | **0** | 105.1 / 127.7 ns | 0 |
+
+The write-data runs are what the late sampling in section 3.4 is for.
+With the data taken in the `ss_wr_start` clock, the design passed with
+the data valid 34.9 ns after CS and stored wrong words from 40 ns (5
+failures in 6 000 operations at 40 ns, 323 at 45 ns, seed 21). The backup
+cart testbench (`tb_bk.v`) has the same delay on CS0 and CS1 writes and
+passes at 79.9 ns (seeds 1 and 7).
 
 Where it stops working (these define what hardware must confirm):
 
 | Variation | Result |
 |---|---|
-| RD falls with CS instead of one clock before | 63 of 9 839 reads miss: the guard depends on the RD lead |
+| Write data valid 90 ns after CS | 439 of 9 769 reads wrong, and 376 STM32 reads: the last sample is 80–90 ns after CS |
+| RD falls with CS instead of one clock before | 105 of 9 824 reads miss: the guard depends on the RD lead |
 | `G_WIN=2` with a 1-clock CS gap | Passes seed 52, but only 2.7 ns of slack, and seed 11 had 3 misses. This is why `G_WIN` defaults to 0 |
-| NW=2 (92.8 ns window) | 3 321 of 9 792 miss (the row conflicts). No game in the patch list uses NW<3 |
+| NW=2 (92.8 ns window) | 3 328 of 9 810 miss (the row conflicts). No game in the patch list uses NW<3 |
 
 Cost to the STM32: in the testbench's back-to-back Saturn traffic, an
 STM32 access can wait up to about 3.5 µs (about 340 clocks), against 34 on
@@ -304,6 +347,10 @@ flashed from SD; the procedure and the full results are in
   correctly" screen and X-Men vs. Street Fighter corrupts its graphics
   and crashes at the menu. Fighters Megamix runs on both (test 2).
 
+These runs were on the bitstream that took write data in the
+`ss_wr_start` clock. The late sampling of section 3.4 is simulated and
+built (BUILD.md, 2026-11-30), and has not been flashed.
+
 This is consistent with the timing model in section 2, including the
 one-clock RD lead the guard relies on, but it doesn't measure it. The
 `0x2e` counter does (test 3); the MCU now logs it, and it hasn't been read
@@ -316,6 +363,12 @@ coherence fixes are not tested on hardware yet (test 5).
   manual text. The figures are images we haven't read. The six games in
   section 5.1 now pass, but only the `0x2e` counter, or a logic
   analyser, measures the margin.
+- The late write sampling (section 3.4) builds and meets timing (+0.149 ns
+  setup, BUILD.md), and has not run on the cart. When it does: the
+  MCU-side SDRAM test first, then TESTPLAN.md test 7.
+- Register writes are latched 40–50 ns after CS falls, as on stock. If
+  test 7 shows wrong stored words on the old bitstream, they are exposed
+  to the same late data line.
 - SDRAM pin timing isn't constrained in `SSMaster.sdc`, stock or new.
   Keeping the stock capture alignment keeps the board behaviour, but a
   different fit could move it. If a build shows SDRAM errors that the
