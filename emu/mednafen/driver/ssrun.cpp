@@ -150,15 +150,18 @@ static void usage(void)
 	"             [--shot t1,t2,...] [--shot-every S [--shot-from T]] [--bios-jp F] [--bios-us F] [--region R] [--cart-rom F] [--fast]\n"
 	"             [--press t:button[:dur]]... [--cart auto|none|ram4] [--latency-ns N]\n"
 	"             [--eng pack.eng] [--fwlog N] [--busy-us N] [--mednafen-timing]\n"
-	"             [--load ADDR:FILE[@T]]... [--dump ADDR:LEN:FILE]... [-v]\n");
+	"             [--load ADDR:FILE[@T]]... [--dump ADDR:LEN:FILE]... [--swap T[:DISC]]... [-v]\n");
  exit(2);
 }
 
 int main(int argc, char** argv)
 {
  std::string cue, out, eng, backend = "saroo", cart = "auto";
- std::string bios_jp = "/Users/user/Documents/bios/sega_101.bin";
- std::string bios_us = "/Users/user/Documents/bios/mpr-17933.bin";
+ // Default BIOS images: ~/Documents/bios/. --bios-jp and --bios-us override them.
+ const char* home = getenv("HOME");
+ const std::string bios_dir = std::string(home ? home : ".") + "/Documents/bios/";
+ std::string bios_jp = bios_dir + "sega_101.bin";
+ std::string bios_us = bios_dir + "mpr-17933.bin";
  std::string cart_rom;	// ROM for --cart ar4mp, e.g. firmware/saturn/test/cdboot_test.bin
  std::string region;	// ss.region (jp, na, eu, kr, tw, as, br, la); empty: from the disc
  double seconds = 30, shot_every = 0, shot_from = 0;
@@ -169,9 +172,16 @@ int main(int argc, char** argv)
  std::vector<Dump> dumps;
  struct Load { uint32 addr; std::string file; double t; bool done; };
  std::vector<Load> loads;
+ // --swap T[:DISC]: open the tray at T and close it 1 s later on disc DISC of an
+ // .m3u --cue (default: the next one). Mednafen's stock CD block sees a lid open.
+ struct Swap { double t; int disc; int stage; };
+ std::vector<Swap> swaps;
  const char* latency = nullptr;
  const char* fwlog = nullptr;
  const char* busy_us = nullptr;
+ // --state-in F: restore a Mednafen save state before the first frame (times then
+ // count from 0); --state-out F: save one after the last frame. Stock backend.
+ std::string state_in, state_out;
 
  for(int i = 1; i < argc; i++)
  {
@@ -201,6 +211,8 @@ int main(int argc, char** argv)
   else if(a == "--region") region = next();
   else if(a == "--cart-rom") cart_rom = next();
   else if(a == "--fast") fast = true;
+  else if(a == "--state-in") state_in = next();
+  else if(a == "--state-out") state_out = next();
   else if(a == "--cart") cart = next();
   else if(a == "--vdp2") dump_vdp2 = true;
   else if(a == "--latency-ns") latency = argv[++i];
@@ -241,6 +253,12 @@ int main(int argc, char** argv)
    size_t c1 = d.find(':'), c2 = d.find(':', c1 + 1);
    if(c1 == std::string::npos || c2 == std::string::npos) usage();
    dumps.push_back({(uint32)strtoul(d.c_str(), nullptr, 0), (uint32)strtoul(d.c_str() + c1 + 1, nullptr, 0), d.substr(c2 + 1)});
+  }
+  else if(a == "--swap")
+  {
+   std::string d = next();
+   size_t c = d.find(':');
+   swaps.push_back({atof(d.c_str()), (c == std::string::npos) ? -1 : atoi(d.c_str() + c + 1), 0});
   }
   else if(a == "-v") verbose = true;
   else usage();
@@ -338,6 +356,14 @@ int main(int argc, char** argv)
  uint32 last_crc = 0;
  int frame = 0;
 
+ if(!state_in.empty())
+ {
+  char rb[PATH_MAX];
+  if(!MDFNI_LoadState(realpath(state_in.c_str(), rb) ? rb : state_in.c_str(), nullptr))
+  { fprintf(stderr, "can't load state %s\n", state_in.c_str()); return 1; }
+  fprintf(stderr, "ssrun: state loaded from %s\n", state_in.c_str());
+ }
+
  while((double)cycles / clock < seconds)
  {
   const double t = (double)cycles / clock;
@@ -364,6 +390,24 @@ int main(int argc, char** argv)
     l.done = true;
    }
 
+  for(auto& sw : swaps)
+  {
+   static int cur_disc = 0;
+   if(sw.stage == 0 && t >= sw.t)
+   {
+    MDFNI_SetMedia(0, 0, cur_disc, 0);	// Tray Open
+    fprintf(stderr, "ssrun: %.2f s tray open\n", t);
+    sw.stage = 1;
+   }
+   else if(sw.stage == 1 && t >= sw.t + 1.0)
+   {
+    cur_disc = (sw.disc >= 0) ? sw.disc : cur_disc + 1;
+    MDFNI_SetMedia(0, 2, cur_disc, 0);	// Tray Closed, disc cur_disc
+    fprintf(stderr, "ssrun: %.2f s tray closed on disc %d\n", t, cur_disc);
+    sw.stage = 2;
+   }
+  }
+
   EmulateSpecStruct es;
   es.surface = &surf;
   es.LineWidths = lw.data();
@@ -375,11 +419,11 @@ int main(int argc, char** argv)
   MDFNI_Emulate(&es);
   cycles += es.MasterCycles;
   frame++;
-  /* SSRUN_PC=file: master SH-2 PC and PR at the end of each frame, to find
+  /* SSRUN_PC=file: master and slave SH-2 PC and PR at the end of each frame, to find
      where a game is stuck. */
   static FILE* pcf = getenv("SSRUN_PC")? fopen(getenv("SSRUN_PC"), "w") : NULL;
   if(pcf)
-   fprintf(pcf, "%.3f %08x %08x\n", (double)cycles / clock, MDFN_IEN_SS::CPU[0].PC, MDFN_IEN_SS::CPU[0].PR);
+   fprintf(pcf, "%.3f %08x %08x  slave %08x %08x\n", (double)cycles / clock, MDFN_IEN_SS::CPU[0].PC, MDFN_IEN_SS::CPU[0].PR, MDFN_IEN_SS::CPU[1].PC, MDFN_IEN_SS::CPU[1].PR);
 
   const double tn = (double)cycles / clock;
   const bool want_shot = next_shot < shots.size() && tn >= shots[next_shot];
@@ -425,6 +469,13 @@ int main(int argc, char** argv)
   for(uint32 i = 0; i < d.len; i++)
    fputc(gi->CheatInfo.MemRead(d.addr + i), df);
   fclose(df);
+ }
+ if(!state_out.empty())
+ {
+  if(!MDFNI_SaveState(state_out.c_str(), nullptr, nullptr, nullptr, nullptr))
+   fprintf(stderr, "can't save state %s\n", state_out.c_str());
+  else
+   fprintf(stderr, "ssrun: state saved to %s\n", state_out.c_str());
  }
  MDFNI_CloseGame();
  MDFNI_Kill();
