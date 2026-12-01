@@ -93,53 +93,21 @@ void cdboot_drive_off(void)
 int cdboot_drive_status(void)
 {
 	int s = (CR1>>8)&0x0f;
-	if(s==STATUS_BUSY)
+	if(s==STATUS_BUSY){
+		/* After CDON the registers hold "CDBLOCK" (CR1 0043, which reads as BUSY),
+		 * and with a disc in the drive they stay that way until the host sends a
+		 * command (seen on a console: 20 s of it, the disc spinning). Give the
+		 * block a moment, then ask; no answer yet still counts as busy. */
+		if(CR2==0x4442 && CR3==0x4c4f && CR4==0x434b){
+			for(int i=0; i<500000; i++)
+				__asm volatile("":::"memory");
+			s = cd_status();
+			if(s==STATUS_REJECT)
+				s = STATUS_BUSY;
+		}
 		return s;
-	return cd_status();
-}
-
-/* Get TOC (0x0200), the way the BIOS and SAROO's cdc_get_toc do it: the
- * response is CR2 = 0xcc words, DRDY rises, the data port gives 102 entries
- * of 32 bits, End Transfer closes it (mcu/cdb.c cmd_get_toc is the other
- * side). Entries 0-98 are tracks 1-99 (control<<4|ADR, then a 24-bit FAD, or
- * ffffffff); 99 is A0 (byte 1 first track, byte 2 disc type), 100 is A1 (byte
- * 1 last track), 101 the lead-out. While the drive is still reading the disc
- * the command answers with the WAIT flag and no data: asked again for about
- * 5 s. Changes no selector, filter or play state. 0, or -1 not answered or
- * rejected, -2 still busy, -3 no data transfer offered, -4 DRDY never came,
- * -5 an unexpected length. */
-int cdboot_read_toc(u32 *toc)
-{
-	CDCMD r;
-	int res = -2;
-
-	for(int n=0; n<50; n++){
-		HIRQ = ~HIRQ_DRDY;
-		if(cd_cmd(0, 0x0200, 0, 0, 0, &r))
-			return -1;
-		int st = r.cr1>>8;
-		if(st&STATUS_WAIT){
-			msleep(100);
-			continue;
-		}
-		if(!(st&STATUS_TRANSFER) || r.cr2!=0xcc){
-			res = (st&STATUS_TRANSFER)? -5 : -3;
-			break;
-		}
-		int i;
-		for(i=0; i<0x240000 && !(HIRQ&HIRQ_DRDY); i++);
-		if(i==0x240000)
-			res = -4;
-		else{
-			for(i=0; i<102; i++)
-				toc[i] = CDB_DATA;
-			res = 0;
-		}
-		break;
 	}
-	if(res!=-2)
-		cd_end_trans();
-	return res;
+	return cd_status();
 }
 
 /******************************************************************************/
@@ -313,7 +281,10 @@ int cdboot_read_ip(void)
 	if(cd_cmd(0, 0x1080, 150, 0x0080, 16, NULL))   /* play FAD 150, 16 sectors */
 		return -1;
 
-	for(int i=0; i<5000 && n<16; i++){              /* about 5 s */
+	/* By the clock: the count this used ran out in well under a second on a
+	 * console, before a paused drive had found the sector (-3 every time). */
+	reset_timer();
+	while(n<16 && TICK2MS(get_timer())<8000){
 		CDCMD r;
 		if(cd_cmd(0, 0x5100, 0, 0, 0, &r))          /* sectors in selector 0 */
 			continue;

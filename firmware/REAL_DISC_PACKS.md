@@ -173,7 +173,8 @@ hook point hasn't been found.
 - **Saturn-side CD-block emulation.** No hook on a game's direct register access.
 
 Ripping the disc (`RIP_TO_SD.md`) is the other way to get a whole translation from
-owned media, with every feature working. It's on hold and has its own plan.
+owned media, with every feature working. It was abandoned: the console can't read
+a disc's audio tracks.
 
 ## Memory and sizes
 

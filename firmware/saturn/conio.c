@@ -550,7 +550,11 @@ u32 conio_getc(void)
 			return 0;
 		}
 		if(pdat & curr_pdat & DPAD_BITS){
-			if(get_timer()<dpad_ready)
+			/* A deadline further off than the gap is stale: reset_timer() ran since
+			 * (msleep, the disc read), and the d-pad stayed dead until the timer
+			 * caught up with it. */
+			u32 now = get_timer();
+			if(now<(u32)dpad_ready && (u32)dpad_ready-now<=(u32)MS2TICK(DPAD_TAP_GAP))
 				return 0;
 			dpad_ready = get_timer() + MS2TICK(DPAD_TAP_GAP);
 		}
@@ -610,6 +614,7 @@ static int menu_row_start(MENU_DESC *menu)
 {
 	int y = menu->view==7? 76 : menu_compact_view(menu->view)? 36 : 60;
 	if(menu_compact_view(menu->view)) y += menu->text_lines*16;
+	if(menu->view==MENU_VIEW_CD && menu->text_lines) y += menu->text_lines*16 + 8;   /* the disc's text, then a rule */
 	return y + (menu_safe_top? 0 : -12);
 }
 
@@ -669,7 +674,7 @@ static void draw_footer(MENU_DESC *menu)
 	if(menu->view!=3 && menu->view!=4 && menu->view<6)
 		x = draw_hint(3, x, MENU_HINT_Y, "favorite");
 	if(menu->view==MENU_VIEW_CD)
-		x = draw_hint(1, x, MENU_HINT_Y, "back");
+		x = draw_hint(3, x, MENU_HINT_Y, "refresh");
 	if(menu->view<4 || menu->view==5 || menu->view==MENU_VIEW_CD)
 		x = draw_hint(9, x, MENU_HINT_Y, "settings");
 	if(menu->view>=4 && menu->view!=MENU_VIEW_CD)
@@ -939,6 +944,13 @@ void draw_menu_frame(MENU_DESC *menu)
 	if(menu_compact_view(menu->view)){
 		for(int i=0; i<menu->text_lines && i<6; i++)
 			menu_draw_string(8, 36+top+i*16, STYLE(UI_TEXT,UI_BG), menu->text[i], 8, 310);
+	}
+
+	if(menu->view==MENU_VIEW_CD && menu->text_lines){
+		/* What is known about the disc: text, not rows. */
+		for(int i=0; i<menu->text_lines && i<6; i++)
+			menu_draw_string(MENU_TEXT_LB, 60+top+i*16, STYLE(UI_TEXT,UI_BG), menu->text[i], MENU_TEXT_LB, 310);
+		put_hline(60+top+menu->text_lines*16+3, 0, 319, UI_PANEL);
 	}
 
 	menu_update(menu, -1);

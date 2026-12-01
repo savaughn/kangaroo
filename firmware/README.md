@@ -353,7 +353,7 @@ boot log shows **page** and **back**.
 | Button | Action |
 |---|---|
 | A | boot with the configured timing |
-| Start | open the Start page (build information, FPGA, MCU app and ssfirm updates, system settings, drive diagnostics, Manage saves); press Start again, or B, to close it |
+| Start | open the Start page (build information, FPGA, MCU app and ssfirm updates, system settings, Manage saves); press Start again, or B, to close it |
 | C | boot with fast loading (no seek or sector timing) |
 | X | add or remove the selected game from Favorites |
 | Z | open the selected game's panel: choose a translation pack and view the global save destination ("Emulated system memory" below) |
@@ -381,15 +381,7 @@ staged file first and refuses a wrong size or header (the row says so), copies
 and reads it back, keeps the old file as `mcuapp.bak` or `ssfirm.bak`, then
 swaps the names; see [FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md) for the one
 power-loss window and how to recover from it on a PC. Power cycle afterwards. **System settings** contains the saved system-memory
-destination, physical-disc translation toggle and cart LED switch. **Drive diagnostics** (A) is the
-first step toward ripping a disc ([RIP_TO_SD.md](RIP_TO_SD.md)): it times the mailbox
-and a burst of 16-bit accesses to the cart SDRAM, reads the disc's TOC from the
-real drive without resetting the console, shows the summary and has the MCU
-append the full text (timings, each track's control/ADR and FAD) to
-`/SAROO/fw_bootlog.txt`. It takes a few seconds, writes nothing else to the
-card, and leaves the drive off as **Boot the CD in the drive** does. The next
-boot's log, written when the menu starts after a game, replaces the file. It is
-untested on hardware.
+destination, physical-disc translation toggle and cart LED switch.
 
 **Manage saves** (A, then A again on its screen; B cancels) opens the BIOS's
 own Memory Manager over the SD-backed backup card for any game's saves, with no
@@ -460,10 +452,10 @@ not been on hardware yet.
 - Running the MCU app and ssfirm updates on hardware. They are written and
   tested in the emulator only ([FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md)).
   Nothing updates the MCU's flash or bootloader.
-- Ripping a disc to the SD card. The plan, with open questions, is in
-  [RIP_TO_SD.md](RIP_TO_SD.md); only the measuring step (Start page, Drive
-  diagnostics) is written, and nothing in it is tested on
-  hardware. The rest is on hold.
+- Ripping a disc to the SD card was abandoned: a first build copied data tracks
+  on a console, but the CD block never hands over audio sectors
+  ([RIP_TO_SD.md](RIP_TO_SD.md)). The measuring step (Start page, Drive
+  diagnostics) was removed with it.
 - Saves on the SD card: global system-memory routing is described above.
   The existing hook and backup cart have console evidence for OutRun (Japan)
   and Dragon Force (USA); the new global setting and physical-disc save path

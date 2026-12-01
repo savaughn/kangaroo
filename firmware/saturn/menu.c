@@ -375,7 +375,7 @@ static void fill_page(void)
 	if(view==MENU_VIEW_CD){
 		cd_page_fill();
 		menu.handle=handle;
-		menu.current=tab_current[4];
+		menu.current=tab_current[4]<0? 0 : tab_current[4]>2? 2 : tab_current[4];
 		return;
 	}
 	build_view();
@@ -469,13 +469,22 @@ static void trace(int step, int v)
 
 static int drive_wait(int ms, int cancel)
 {
-	int s;
+	int s, armed = 0;
 	reset_timer();
 	while(1){
-		if(cancel && pad_read()>0)
+		/* cancel 2: a new press cancels, not the one still held from the button
+		 * that led here. */
+		int p = cancel? pad_read() : 0;
+		if(cancel==2){
+			if(p==0) armed = 1;             /* -1 is "no new reading", not a release */
+			else if(p>0 && armed) return -1;
+		}else if(cancel && p>0)
 			return -1;
 		s = cdboot_drive_status();
-		if(s==STATUS_PAUSE || s==STATUS_STANDBY || s==STATUS_PLAY || s>=STATUS_OPEN)
+		/* Only a real answer ends the wait. Just after CDON the block is still in
+		 * reset: its registers read as junk and a command gets no reply (0xff),
+		 * which used to end this at once as "not ready". */
+		if(s==STATUS_PAUSE || s==STATUS_STANDBY || s==STATUS_PLAY || s==STATUS_OPEN || s==STATUS_NODISC)
 			return s;
 		if(TICK2MS(get_timer())>ms)
 			return s;
@@ -841,253 +850,6 @@ static void flash_fpga(void)
 	snprintf(info_note, sizeof(info_note), "No update written (file missing?)");
 }
 
-/*
- * Drive diagnostics (rip phase 1, firmware/RIP_TO_SD.md): times the mailbox
- * and bursts to the cart SDRAM, reads the disc's TOC from the real drive, and
- * has the MCU append the text to /SAROO/fw_bootlog.txt. Writes nothing else.
- *
- * SS_TIMER ticks once per 100 FPGA clocks (ss_timer_feed in SSMaster.v); the
- * FPGA clock is the 50 MHz oscillator x2 (mainpll.v), so 1 tick = 1 us. The
- * rate is from the RTL, not measured: the log also gives the ticks that
- * SS_TIMER counted in a 20 ms msleep (FRT based), which should be near 20000.
- *
- * The cart-SDRAM scratch is Saturn 0x22200000 (window offset 0x200000, in the
- * ROM-cart half, past ssfirm.bin and its font which end at 0x76000). Nothing in
- * mcu/ uses it: LIST/META/MSG/INFO/TPICK/CLOG/PATH sit at 0x80000-0xc7000 (fw.h), the
- * RAM cart at 0x400000-0x7fffff and translation packs at 0x800000-0xffffff;
- * only load_rom() reaches over it, and that replaces the menu. The test
- * saves and restores what it overwrites anyway.
- */
-#define DIAG_MAX     4000      /* mcu/fw.h: longest MC_DIAG text */
-#define DIAG_TICK_HZ 1000000
-#define DIAG_CALLS   1000
-#define DIAG_SCRATCH 0x22200000
-#define DIAG_WORDS   2048
-#define DIAG_PASSES  8
-#define DIAG_HRAM    0x06080000
-#define DIAG_SEED    0x1234
-#define DIAG_MAXTRACK 99
-
-static char diag_text[DIAG_MAX];
-static int diag_len;
-static u16 diag_save[DIAG_WORDS];
-static u32 diag_toc[102];
-static char diag_sum[10][64];
-
-static void diag_add(char *line)
-{
-	int n = strlen(line);
-	if(diag_len+n>=DIAG_MAX-1)
-		return;
-	memcpy(diag_text+diag_len, line, n+1);
-	diag_len += n;
-}
-
-#define DLINE(...) do{ char l_[96]; snprintf(l_, sizeof(l_), __VA_ARGS__); diag_add(l_); }while(0)
-
-/* SS_TIMER is read as two 16-bit halves; take a read that no carry tore. */
-static u32 ss_ticks(void)
-{
-	u32 a = SS_TIMER, b = SS_TIMER;
-	while(b-a>1000){
-		a = b;
-		b = SS_TIMER;
-	}
-	return b;
-}
-
-/* 16-bit accesses to the cart SDRAM: read, write seed+index, and read back
- * counting the words that differ from that. They are copied to work RAM and run
- * there (as auth_hram is), so their instruction fetches and spills stay off
- * the A-bus that is being timed; they call nothing. Few variables, so GCC
- * keeps them all in registers (checked in the disassembly). */
-static int burst_rd(volatile u16 *p, int words, int passes)
-{
-	int v = 0;
-	for(int k=0; k<passes; k++){
-		volatile u16 *q = p;
-		for(int i=0; i<words; i+=4){
-			v += q[0]; v += q[1]; v += q[2]; v += q[3];
-			q += 4;
-		}
-	}
-	return v;
-}
-
-static int burst_wr(volatile u16 *p, int words, int passes, int seed)
-{
-	for(int k=0; k<passes; k++){
-		volatile u16 *q = p;
-		int x = seed;
-		for(int i=0; i<words; i+=4){
-			q[0] = x; q[1] = x+1; q[2] = x+2; q[3] = x+3;
-			q += 4;
-			x += 4;
-		}
-	}
-	return 0;
-}
-
-static int burst_ck(volatile u16 *p, int words, int passes, int seed)
-{
-	int bad = 0;
-	for(int k=0; k<passes; k++){
-		volatile u16 *q = p;
-		int x = seed;
-		for(int i=0; i<words; i+=4){
-			bad += q[0]!=(x&0xffff);
-			bad += q[1]!=((x+1)&0xffff);
-			bad += q[2]!=((x+2)&0xffff);
-			bad += q[3]!=((x+3)&0xffff);
-			q += 4;
-			x += 4;
-		}
-	}
-	return bad;
-}
-static void burst_end(void) { }
-
-static u32 diag_rate(u32 bytes, u32 ticks)
-{
-	return ticks? bytes*1000/ticks : 0;      /* KB/s at 1 tick = 1 us */
-}
-
-static void diag_run(void)
-{
-	char *working[] = { "Drive diagnostics", "Measuring (about 10 s) ..." };
-	char *sl[10];
-	u32 t_cal, t_mb, t_rd, t_wr, t_ck, t_wait, t_toc;
-	int i, bad, rest = 0, n = 0, s, toc_r = -9, log;
-	volatile u16 *sc = (volatile u16 *)DIAG_SCRATCH;
-	int (*rd)(volatile u16 *, int, int) = (void *)(DIAG_HRAM + (int)burst_rd - (int)burst_rd);
-	int (*wr)(volatile u16 *, int, int, int) = (void *)(DIAG_HRAM + (int)burst_wr - (int)burst_rd);
-	int (*ck)(volatile u16 *, int, int, int) = (void *)(DIAG_HRAM + (int)burst_ck - (int)burst_rd);
-	u32 words = DIAG_WORDS*DIAG_PASSES, bytes = words*2;
-
-	menu_modal(working, 2);
-	diag_len = 0;
-	diag_text[0] = 0;
-
-	/* The timer's rate against the FRT's. */
-	SS_TIMER = 0;
-	msleep(20);
-	t_cal = ss_ticks();
-
-	/* One ss_call, averaged: a no-op, the console's own area code again. */
-	SS_TIMER = 0;
-	for(i=0; i<DIAG_CALLS; i++)
-		ss_call(MC_AREA, console_area);
-	t_mb = ss_ticks();
-
-	/* The cart-SDRAM window: read, save, write, read back and check, restore. */
-	t_rd = t_wr = t_ck = 0;
-	bad = -1;
-	if((int)burst_rd<(int)burst_wr && (int)burst_wr<(int)burst_ck && (int)burst_ck<(int)burst_end &&
-	   (int)burst_end-(int)burst_rd<=0x400){
-		memcpy((void *)DIAG_HRAM, (void *)burst_rd, (int)burst_end-(int)burst_rd);
-		SS_TIMER = 0;
-		rd(sc, DIAG_WORDS, DIAG_PASSES);
-		t_rd = ss_ticks();
-		for(i=0; i<DIAG_WORDS; i++)
-			diag_save[i] = sc[i];
-		SS_TIMER = 0;
-		wr(sc, DIAG_WORDS, DIAG_PASSES, DIAG_SEED);
-		t_wr = ss_ticks();
-		SS_TIMER = 0;
-		bad = ck(sc, DIAG_WORDS, DIAG_PASSES, DIAG_SEED);
-		t_ck = ss_ticks();
-		for(i=0; i<DIAG_WORDS; i++)
-			sc[i] = diag_save[i];
-		for(i=0; i<DIAG_WORDS; i++)
-			rest += sc[i]!=diag_save[i];
-	}
-
-	/* The disc, from the real drive; the Saturn is not reset. The drive is
-	 * left as the CD row of the All view leaves it: off, FPGA answering. */
-	cdboot_drive_on();
-	SS_TIMER = 0;
-	s = drive_wait(15000, 0);
-	t_wait = ss_ticks();
-	t_toc = t_wait;
-	if(s==STATUS_PAUSE || s==STATUS_STANDBY || s==STATUS_PLAY){
-		toc_r = cdboot_read_toc(diag_toc);
-		t_toc = ss_ticks();
-	}
-	cdboot_drive_off();
-
-	DLINE("\n# drive diagnostics (menu, ssfirm v%s)\n", KANGAROO_VERSION);
-	DLINE("timer: assumed %u Hz (FPGA clock 100 MHz / 100); a 20 ms msleep read %u ticks\n",
-		DIAG_TICK_HZ, t_cal);
-	DLINE("mailbox: %d x ss_call(MC_AREA) took %u ticks = %u ns each\n",
-		DIAG_CALLS, t_mb, t_mb*1000/DIAG_CALLS);
-	DLINE("cart sdram: scratch %08x, %d words x %d passes, 16-bit accesses run from work RAM\n",
-		DIAG_SCRATCH, DIAG_WORDS, DIAG_PASSES);
-	if(bad<0)
-		DLINE("cart sdram: not run (burst functions not laid out as expected)\n");
-	else{
-		DLINE("cart sdram: read  %u ticks, %u ns/word, %u KB/s\n", t_rd, t_rd*1000/words, diag_rate(bytes, t_rd));
-		DLINE("cart sdram: write %u ticks, %u ns/word, %u KB/s\n", t_wr, t_wr*1000/words, diag_rate(bytes, t_wr));
-		DLINE("cart sdram: check %u ticks, %u ns/word; %d of %u words wrong; scratch restored %s\n",
-			t_ck, t_ck*1000/words, bad, words, rest? "NO" : "yes");
-	}
-	if(toc_r==0){
-		int first = (diag_toc[99]>>16)&0xff, last = (diag_toc[100]>>16)&0xff;
-		int type = (diag_toc[99]>>8)&0xff;
-		DLINE("toc: drive ready after %u ms, TOC read in %u ms\n", t_wait/1000, (t_toc-t_wait)/1000);
-		if(first<1 || last>DIAG_MAXTRACK || first>last){
-			DLINE("toc: invalid, A0 %08x A1 %08x lead-out %08x\n",
-				diag_toc[99], diag_toc[100], diag_toc[101]);
-		}else{
-			DLINE("toc: tracks %d-%d, disc type %02x, A0 %08x A1 %08x\n",
-				first, last, type, diag_toc[99], diag_toc[100]);
-			for(i=first; i<=last; i++){
-				u32 e = diag_toc[i-1];
-				if(e==0xffffffff)
-					DLINE("track %2d: no entry\n", i);
-				else
-					DLINE("track %2d: ctl/adr %02x (%s) FAD %d\n",
-						i, e>>24, (e>>24)&0x40? "data" : "audio", e&0xffffff);
-			}
-			DLINE("lead-out: ctl/adr %02x FAD %d\n", diag_toc[101]>>24, diag_toc[101]&0xffffff);
-			n = last-first+1;
-		}
-	}else if(toc_r==-9){
-		DLINE("toc: not read, drive status %02x after %u ms\n", s, t_wait/1000);
-	}else{
-		DLINE("toc: Get TOC failed (%d) after %u ms, drive status %02x\n", toc_r, t_toc/1000, s);
-	}
-
-	/* The MCU appends it; an older MCU answers -1 to the unknown command. */
-	memcpy((void *)MSG_ADDR, diag_text, diag_len+1);
-	log = ss_call(MC_DIAG, 0);
-
-	snprintf(diag_sum[0], 64, "Drive diagnostics");
-	snprintf(diag_sum[1], 64, "Mailbox: %u.%02u us per call", t_mb/DIAG_CALLS, (t_mb*100/DIAG_CALLS)%100);
-	snprintf(diag_sum[2], 64, "Cart RAM write: %u KB/s, %u ns/word", diag_rate(bytes, t_wr), t_wr*1000/words);
-	snprintf(diag_sum[3], 64, "Cart RAM read: %u KB/s, %u ns/word", diag_rate(bytes, t_rd), t_rd*1000/words);
-	if(bad<0)
-		snprintf(diag_sum[4], 64, "Cart RAM test not run");
-	else
-		snprintf(diag_sum[4], 64, "Cart RAM check: %d wrong of %u words", bad, words);
-	if(n)
-		snprintf(diag_sum[5], 64, "Disc: %d tracks, lead-out FAD %d", n, diag_toc[101]&0xffffff);
-	else if(toc_r==-9 && (s==STATUS_OPEN || s==STATUS_NODISC))
-		snprintf(diag_sum[5], 64, "No disc in the drive");
-	else if(toc_r==-9)
-		snprintf(diag_sum[5], 64, "The drive isn't ready (status %02x)", s);
-	else
-		snprintf(diag_sum[5], 64, "Can't read the TOC (%d)", toc_r);
-	if(log>=0)
-		snprintf(diag_sum[6], 64, "Log: %d bytes added to fw_bootlog.txt", log);
-	else
-		snprintf(diag_sum[6], 64, "Not logged (old MCU, or SD error)");
-	snprintf(diag_sum[7], 64, "A or B: back");
-	for(i=0; i<8; i++)
-		sl[i] = diag_sum[i];
-	menu_modal(sl, 8);
-	modal_wait();
-}
-
 /* Waits for A or B, then for both to be let go (as modal_wait). 1 for A. */
 static int ab_wait(void)
 {
@@ -1249,38 +1011,69 @@ static void copy_field(char *dst, int size, char *src, int limit)
 	dst[n]=0;
 }
 
-static void cd_labels(MENU_DESC *m)
+/* The area letters of a disc's header as words: "JT" is "Japan - Asia NTSC". */
+static void area_words(char *out, int size, const char *codes)
 {
-	if(!cd_checked){
-		snprintf(m->items[0], 96, "Disc: not checked");
-		snprintf(m->items[1], 96, "Use Refresh disc to check the drive");
-		m->items[2][0]=0;
-		snprintf(m->items[5], 96, "Refresh disc information");
-	}else if(!cd_ready){
-		snprintf(m->items[0], 96, "Disc: %s", cd_status_value==STATUS_OPEN? "tray open" : "no disc / not ready");
-		m->items[1][0]=0;
-		m->items[2][0]=0;
-		snprintf(m->items[5], 96, "Refresh disc information");
-	}else{
-		snprintf(m->items[0], 96, "Disc: %s", cd_title[0]? cd_title : "Saturn disc");
-		snprintf(m->items[1], 96, "Product: %s", cd_id);
-		snprintf(m->items[2], 96, "Area: %s", cd_area);
-		snprintf(m->items[5], 96, "Refresh disc information");
+	static const char letters[] = "JTUBKAEL";
+	static const char *names[] = { "Japan", "Asia NTSC", "North America", "Brazil", "Korea", "Asia PAL", "Europe", "Latin America" };
+	int n = 0;
+	out[0] = 0;
+	for(; *codes; codes++){
+		const char *name = NULL;
+		for(int k=0; letters[k]; k++)
+			if(letters[k]==*codes) name = names[k];
+		if(!name) continue;
+		if(n>0 && n<size-4){ strcpy(out+n, " - "); n += 3; }
+		for(int k=0; name[k] && n<size-1; k++) out[n++] = name[k];
+		out[n] = 0;
 	}
-	snprintf(m->items[3], 96, "Translations: %s", disc_translations<0? "update MCU" : disc_translations? "On" : "Off");
-	snprintf(m->items[4], 96, "Save location: %s", system_saves<0? "update MCU" : system_saves? "SD card" : "Console memory");
-	snprintf(m->items[6], 96, "Run disc");
-	m->items[7][0]=0;
-	m->items[8][0]=0;
 }
 
-static void cd_refresh(void)
+/* What is known about the disc is plain text above the rows; only things that
+ * do something are rows. */
+static char cd_text[3][64];
+static int cd_cancelled;    /* the automatic read was given up with a button press */
+
+static void cd_labels(MENU_DESC *m)
+{
+	int n = 0;
+	if(!cd_checked){
+		snprintf(cd_text[n++], 64, "%s", cd_cancelled? "Disc not read" : "Loading disc");
+	}else if(!cd_ready){
+		snprintf(cd_text[n++], 64, "%s", cd_status_value==STATUS_OPEN? "The tray is open" : "No disc, or the drive isn't ready");
+	}else{
+		snprintf(cd_text[n++], 64, "%s", cd_title[0]? cd_title : "Saturn disc");
+		snprintf(cd_text[n++], 64, "%s", cd_id);
+		area_words(cd_text[n], 64, cd_area);
+		if(!cd_text[n][0]) snprintf(cd_text[n], 64, "%s", cd_area);
+		n++;
+	}
+	m->text_lines = n;
+	for(int i=0; i<n; i++) m->text[i] = cd_text[i];
+	snprintf(m->items[1], 96, "Translations: %s", disc_translations<0? "update MCU" : disc_translations? "Enabled" : "Disabled");
+	snprintf(m->items[0], 96, "Save location: %s", system_saves<0? "update MCU" : system_saves? "SD card" : "Console memory");
+	snprintf(m->items[2], 96, "Run disc");
+}
+
+static void cd_refresh(int cancel)
 {
 	cd_checked = 1;
 	cd_ready = 0;
 	cdboot_drive_on();
-	cd_status_value = drive_wait(15000, 1);
+	/* The A press that chose Refresh is still held when this starts, and it used to
+	 * cancel the wait at once ("no disc / not ready" every time): 0 can't be
+	 * cancelled, 2 only by a new press. */
+	cd_status_value = drive_wait(15000, cancel);
+	cd_cancelled = cd_status_value<0;
+	if(cd_cancelled){
+		cd_checked = 0;
+		return;
+	}
 	if(cd_status_value==STATUS_PAUSE || cd_status_value==STATUS_STANDBY || cd_status_value==STATUS_PLAY){
+		/* The CD block hands over no data sector of a disc it has not checked, and
+		 * CDON clears that check: without this the header never came (-3 on a
+		 * console, the drive ready). drive_boot does the same before its read. */
+		cdboot_auth();
 		if(cdboot_read_ip()==0){
 			char *ip = (char *)CDBOOT_IP;
 			int n=0;
@@ -1299,18 +1092,24 @@ static void cd_refresh(void)
 
 static int cd_handle(int ctrl)
 {
-	if(BUTTON_DOWN(ctrl, PAD_B) || BUTTON_DOWN(ctrl, PAD_START)) return MENU_EXIT;
+	if(BUTTON_DOWN(ctrl, PAD_START)) return MENU_EXIT;
+	if(BUTTON_DOWN(ctrl, PAD_X)){
+		/* Read the disc again: after a swap, or a read that was cancelled. */
+		draw_menu_frame(&menu);
+		menu_status(&menu, "Reading the disc ...");
+		cd_refresh(0);
+		cd_labels(&menu);
+		return MENU_RESTART;
+	}
 	if(BUTTON_DOWN(ctrl, PAD_A)){
-		if(menu.current==3 && disc_translations>=0){
+		if(menu.current==1 && disc_translations>=0){
 			int r=ss_call(MC_DISC_PACKS, !disc_translations);
 			if(r>=0) disc_translations=r;
-		}else if(menu.current==4 && system_saves>=0){
+		}else if(menu.current==0 && system_saves>=0){
 			int r=ss_call(MC_SYSTEM_SAVE, !system_saves);
 			if(r>=0) system_saves=r;
-		}else if(menu.current==5){
-			cd_refresh();
-		}else if(menu.current==6){
-			if(!cd_checked || !cd_ready) cd_refresh();
+		}else if(menu.current==2){
+			if(!cd_checked || !cd_ready) cd_refresh(0);
 			if(cd_ready){
 				/* Diagnostics may have turned the physical drive off since Refresh. */
 				cdboot_drive_on();
@@ -1327,6 +1126,16 @@ static int cd_handle(int ctrl)
 	return menu_default(&menu, ctrl);
 }
 
+/* Opening the CD tab reads the disc without being asked. Any new button press
+ * while the drive starts gives up, and Refresh is still there. */
+static void cd_auto_refresh(void)
+{
+	draw_menu_frame(&menu);
+	menu_status(&menu, "Reading the disc ...");
+	cd_refresh(2);
+	cd_labels(&menu);
+}
+
 static void cd_page_fill(void)
 {
 	int current = menu.current;
@@ -1339,9 +1148,9 @@ static void cd_page_fill(void)
 	menu.view=MENU_VIEW_CD;
 	menu.version=version;
 	menu.handle=cd_handle;
-	strcpy(menu.title, "Physical CD");
-	for(int i=0; i<9; i++) add_menu_item(&menu, "");
-	menu.current = current<0? 0 : current>8? 8 : current;
+	snprintf(menu.title, sizeof(menu.title), "Kangaroo v%s", KANGAROO_VERSION);   /* as every tab */
+	for(int i=0; i<3; i++) add_menu_item(&menu, "");
+	menu.current = current<0? 0 : current>2? 2 : current;
 	cd_labels(&menu);
 }
 
@@ -1351,10 +1160,9 @@ static void settings_labels(void)
 		ui_config&UI_AUTO_CD? "enabled" : "disabled");
 	snprintf(settings.items[1], 96, "Physical-disc translations: %s",
 		disc_translations<0? "update MCU firmware" : disc_translations? "enabled" : "disabled");
-	snprintf(settings.items[2], 96, "Drive diagnostics");
-	snprintf(settings.items[3], 96, "System-memory saves: %s",
+	snprintf(settings.items[2], 96, "System-memory saves: %s",
 		system_saves<0? "update MCU firmware" : system_saves? "SD card (emulated)" : "Console memory");
-	snprintf(settings.items[4], 96, "Cart LED: %s", leds_on? "enabled" : "disabled");
+	snprintf(settings.items[3], 96, "Cart LED: %s", leds_on? "enabled" : "disabled");
 }
 
 static int settings_handle(int ctrl)
@@ -1362,12 +1170,10 @@ static int settings_handle(int ctrl)
 	if(BUTTON_DOWN(ctrl, PAD_B) || BUTTON_DOWN(ctrl, PAD_START))
 		return MENU_EXIT;
 	if(BUTTON_DOWN(ctrl, PAD_A)){
-		if(settings.current==2)
-			diag_run();
-		else if(settings.current==0){
+		if(settings.current==0){
 			config_save(ui_config^UI_AUTO_CD);
 		}
-		else if(settings.current==4)
+		else if(settings.current==3)
 			leds_toggle();
 		else if(settings.current==1 && disc_translations>=0){
 			int r = ss_call(MC_DISC_PACKS, !disc_translations);
@@ -1377,7 +1183,7 @@ static int settings_handle(int ctrl)
 				menu_modal(failed, 3);
 				modal_wait();
 			}
-		}else if(settings.current==3 && system_saves>=0){
+		}else if(settings.current==2 && system_saves>=0){
 			char *unsupported[] = { "This BIOS can't use SD system memory", "A or B: back" };
 			char *failed[] = { "Couldn't save the setting", "Is the SD card writable?", "A or B: back" };
 			if(!system_saves && !savemem_supported()){
@@ -1405,7 +1211,7 @@ static void system_settings(void)
 	settings.version = version;
 	settings.handle = settings_handle;
 	strcpy(settings.title, "System");
-	for(int i=0; i<5; i++) add_menu_item(&settings, "");
+	for(int i=0; i<4; i++) add_menu_item(&settings, "");
 	system_saves = ss_call(MC_SYSTEM_SAVE, 2);
 	disc_translations = ss_call(MC_DISC_PACKS, 2);
 	settings_labels();
@@ -1457,13 +1263,14 @@ static void about_run(void)
 	about.view = 11;
 	about.handle = about_handle;
 	strcpy(about.title, "About");
-	about.text_lines = 5;
+	about.text_lines = 6;      /* the most a compact view draws */
 	snprintf(version_text, sizeof(version_text), "Kangaroo v%s", KANGAROO_VERSION);
 	about.text[0] = version_text;
 	about.text[1] = "Firmware for the SAROO Saturn cartridge";
 	about.text[2] = "Built on tpunix's SAROO hardware";
 	about.text[3] = "Translation packs by roo.lang";
 	about.text[4] = "github.com/savaughn/kangaroo";
+	about.text[5] = "License: GPL-3.0-only, no warranty";   /* ../../LICENSE, NOTICE */
 	menu_run(&about);
 }
 
@@ -1772,9 +1579,9 @@ static void change_tab(int next)
 		tab_category_selected[oldslot]=category_selected;
 	}
 	if(view==MENU_VIEW_CD){
+		/* The drive goes off; what was read stays for the next visit. A disc
+		 * swapped meanwhile shows only after Refresh. */
 		cdboot_drive_off();
-		cd_checked=0;
-		cd_ready=0;
 	}
 	view=next;
 	category_open=tab_category_open[newslot];
@@ -1786,16 +1593,14 @@ static void change_tab(int next)
 		if(r>=0) last_tab=r;
 	}
 	fill_page();
+	if(view==MENU_VIEW_CD && !cd_checked)
+		cd_auto_refresh();
 }
 
 static int handle(int ctrl)
 {
 	if(show_log)
 		return handle_log(ctrl);
-	if(view==MENU_VIEW_CD && BUTTON_DOWN(ctrl, PAD_B)){
-		change_tab(next_tab_view(view, -1));
-		return MENU_RESTART;
-	}
 	if(BUTTON_DOWN(ctrl, PAD_LT) || BUTTON_DOWN(ctrl, PAD_RT)){
 		change_tab(next_tab_view(view, BUTTON_DOWN(ctrl, PAD_RT)? 1 : -1));
 		return MENU_RESTART;
@@ -1803,7 +1608,7 @@ static int handle(int ctrl)
 	if(view==MENU_VIEW_CD){
 		if(BUTTON_DOWN(ctrl, PAD_START)){
 			/* Fall through to the common Start menu below. */
-		}else if(BUTTON_DOWN(ctrl, PAD_A) || BUTTON_DOWN(ctrl, PAD_UP) || BUTTON_DOWN(ctrl, PAD_DOWN))
+		}else if(BUTTON_DOWN(ctrl, PAD_A) || BUTTON_DOWN(ctrl, PAD_X) || BUTTON_DOWN(ctrl, PAD_UP) || BUTTON_DOWN(ctrl, PAD_DOWN))
 			return cd_handle(ctrl);
 		else return 0;
 	}
@@ -2017,6 +1822,10 @@ int _main(void)
 			autostarting = 0;
 		}
 	}
+
+	/* The menu opens on the CD tab: read the disc now. */
+	if(view==MENU_VIEW_CD)
+		cd_auto_refresh();
 
 	while(1)
 		menu_run(&menu);

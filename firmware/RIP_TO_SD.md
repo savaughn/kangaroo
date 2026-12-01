@@ -1,10 +1,48 @@
-# Rip a disc to the SD card (plan, for review)
+# Rip a disc to the SD card (abandoned)
 
-Status: proposal, on hold (saves come first). Phase 1 (measure, read the TOC) is
-written and awaits a hardware reading; nothing else is implemented. Rewritten
-2026-11-02 from a read of `saturn/cdboot.c`, `saturn/menu.c`, `saturn/sysid.S`,
-`mcu/main.c`, `mcu/disc.c` and `mcu/fw.h`. Nothing here has run on hardware. Code
-sizes are estimates.
+**Abandoned 2026-11-09.** The Saturn's CD block does not hand audio sectors to the
+host, so a rip made on the console has silent audio tracks. A ripper that can't copy
+CD audio isn't worth having, and the code was removed: `firmware/ripper/`, the
+`MC_FILE_*` commands and the CD tab's copy row. Drive diagnostics, the plan's
+measuring step on the Start page, went too (it freed about 13 KB of the menu). The
+plan below is kept as a record.
+
+## What ran on a console
+
+A first build (ripper v0.1 to v0.9, never committed) ran on a console with Sega
+Rally Championship (17 tracks, 195,987 sectors).
+
+- **Data ripping worked.** 12,608 data sectors matched a reference image, written
+  through the mailbox at 2x while the ripper ran as a game.
+- **Audio never reaches the buffer.** An audio test played track 2 with ten settings
+  (four sector lengths, two filter modes, a second filter, two play modes, Play by
+  track number). Each time the drive played (status 03, the position moving) and
+  the result was 0 sectors, 200 free buffers, CSCT never raised. The control, the
+  data track, gave 150 sectors.
+- **No hidden command.** Every command code missing from Sega's documents was sent
+  with zero parameters: 160 rejected. Code `ff` got an answer that was not a
+  rejection and is unexplained. A command that needs particular parameters would
+  not be found this way; ruling that out needs the CD block's ROM.
+- Mednafen's CD block and Yabause's hardware-level one model the same: audio goes
+  from the drive to the SCSP and nowhere else.
+- Capturing the audio through the SCSP's DSP was not researched.
+
+## What the console taught, for other work on the real drive
+
+- After `CDON` the CD block's registers hold "CDBLOCK" (`CR2-4` = `4442 4c4f 434b`,
+  which reads as BUSY) and with a disc in they stay that way until the host sends a
+  command. `cdboot_drive_status` now sends one.
+- The CD block releases no data sector of a disc it has not authenticated, and
+  `CDON` clears the authentication.
+- Data sectors arrive with their 12 sync bytes as zeros.
+- The last sectors of a data track before an audio track could not be read (33 on
+  this disc).
+- A burst of back-to-back writes to cart SDRAM from the Saturn while the MCU wrote a
+  file from SDRAM ended in a FatFs disk error. It stopped when the Saturn waited for
+  each write, or with a longer `sem_diskio` wait in `disk_write`; both changed at
+  once, so which one mattered is unknown.
+
+## The plan, as it was
 
 The earlier version of this plan put the ripper in the menu. It is replaced: the
 menu would have to give up its free space, and every ripper change would mean a
