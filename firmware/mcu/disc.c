@@ -9,6 +9,8 @@
 
 DISC disc;
 int disc_ready;
+/* Sectors a pack's XTND section appends to the first (data) track. */
+static u32 disc_extra;
 
 /******************************************************************************/
 /* Open files: two cached handles with fast-seek tables */
@@ -385,7 +387,37 @@ void disc_close(void)
 	fs_unlock();
 	disc_ready = 0;
 	disc.ntracks = 0;
+	disc_extra = 0;
 	region_letter = 0;
+}
+
+/* Append n sectors to track 1 (an all-data first track): every later track and
+ * the leadout move by n, their file offsets stay. The new sectors read as
+ * zero-filled Mode 1 sectors until a pack's FMAP replaces them. n=0 undoes it. */
+int disc_extend(u32 n)
+{
+	if(!disc.ntracks || disc.tr[0].audio)
+		return n? -1 : 0;
+	if(n>0x40000u || disc.leadout-disc_extra+n>449850u)
+		return -1;
+	int d = (int)n-(int)disc_extra;
+	for(int i=1; i<disc.ntracks; i++){
+		TRACK *t = &disc.tr[i];
+		t->fad += d; t->fad_pre += d; t->store0 += d; t->store_end += d;
+	}
+	disc.leadout += d;
+	disc_extra = n;
+	return 0;
+}
+
+/* First FAD after the stored sectors of track 1 and the number appended there. */
+u32 disc_extra_start(void)
+{
+	return disc.ntracks? disc.tr[0].store_end : 0;
+}
+u32 disc_extra_count(void)
+{
+	return disc_extra;
 }
 
 int disc_open(const char *path)
@@ -394,6 +426,7 @@ int disc_open(const char *path)
 
 	disc_close();
 	memset(&disc, 0, sizeof(disc));
+	disc_extra = 0;
 
 	fs_lock();
 	if(ends_with(path, ".cue")){
@@ -490,8 +523,12 @@ int disc_read(u32 fad, u8 *raw)
 		/* Pregap that is not in the file, or past the leadout. */
 		memset(raw, 0, 2352);
 		int t = disc_track_of(fad);
-		if(t>=0 && !disc.tr[t].audio)
+		if(t>=0 && !disc.tr[t].audio){
 			make_header(raw, fad, 1);
+			/* Sectors a pack appended to track 1 carry its replacement data. */
+			if(t==0 && fad>=disc.tr[0].store_end && fad-disc.tr[0].store_end<disc_extra)
+				trans_patch_sector(fad, raw);
+		}
 		return 0;
 	}
 
