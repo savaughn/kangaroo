@@ -1,12 +1,110 @@
 # Kangaroo
 
-Now that I have fully embraced the era of AI slop-fest, I present to you, reader, a patch-free firmware for the [SAROO](https://github.com/tpunix/SAROO) Saturn flash cartridge. Kangaroo's priority is that games launch through the stock BIOS with no patches to the BIOS or the game. To make that work, the cartridge updates its CD-block timings to emulate a real Saturn disc drive: true seek times, BUSY windows, sector-rate streaming, and 4.45 s authentication.
+Now that I have fully embraced the era of AI slop-fest, I present to you, reader, a patch-free firmware for the [SAROO](https://github.com/tpunix/SAROO) Saturn flash cartridge. I made it to play my Japanese discs in English. Games launch through the stock BIOS with no compatibility patches to the BIOS or the game. To make that work, the cartridge updates its CD-block timings to emulate a real Saturn disc drive: true seek times, BUSY windows, sector-rate streaming, and 4.45 s authentication.
 
-The main push for this firmware is translation. Kangaroo loads `.eng` translation packs built with [roo.lang](https://github.com/savaughn/roo.lang) for games on the SD card. A pack adds its own code to the game, so a translated game is the one case where Kangaroo changes game code.
+The main push for this firmware is translation. Kangaroo loads compiled `.lang` translation packs built with [roo.lang](https://github.com/savaughn/roo.lang). A pack sits next to a game on the SD card, where the menu lets you pick one, or goes in `/SAROO/TRANS` for a disc in the Saturn's own drive. A pack loads into the cartridge's RAM, so translated text doesn't have to fit the original's byte sizes. Packs can draw subtitles over video, replace text rendered into video, and replace in-game text. A pack adds its own code to the game, so a translated game is the one case where Kangaroo changes game code.
 
 [Kangaroo_000010.bmp](https://github.com/user-attachments/files/34410673/Kangaroo_000010.bmp)
 
+## Tested discs
+
+I have tested the following discs on hardware:
+
+- Wachenröder
+- Neon Genesis Evangelion (the first game)
+- Black/Matrix
+- Sega Rally Championship
+- Magic Knight Rayearth
+
+## Translation packs
+
+[roo.lang](https://github.com/savaughn/roo.lang) has my AI translations and
+the tools that build packs. It's easy to build your own pack with whatever
+language or translation you prefer.
+
+Some drawbacks:
+
+- **A pack is tied to one disc version.** The loader checks the product ID,
+  version and checksums. A pack for another revision is not used, and the game
+  boots untranslated.
+- **Multi-disc games on real discs.** Keep only the pack for the disc you are
+  playing on the SD card.
+
+## Installing
+
+Download `mcuapp.bin`, `ssfirm.bin` and `SSMaster.rbf` from the
+[releases page](https://github.com/savaughn/kangaroo/releases). The first two
+are the firmware and go in the `SAROO` folder on the SD card. `SSMaster.rbf` is
+Kangaroo's FPGA bitstream, which you flash once from the Kangaroo menu.
+
+### A card that already runs SAROO
+
+1. In the card's `SAROO` folder, rename `mcuapp.bin` to `mcuapp_saroo.bin` and
+   `ssfirm.bin` to `ssfirm_saroo.bin`. These are SAROO's own files, kept so
+   you can go back.
+2. Copy `mcuapp.bin` and `ssfirm.bin` into the `SAROO` folder.
+3. Eject the card, put it in the cartridge and power on.
+4. Update the FPGA (below).
+
+Your games, saves and `saroocfg.txt` stay where they are. To go back to SAROO,
+delete Kangaroo's two files and give SAROO's their old names.
+
+Saves you made with SAROO are in `SS_SAVE.BIN`. Kangaroo saves to the console's
+own memory by default, so to keep using them choose **SD card (emulated)**
+under Start → System settings.
+
+### A blank card
+
+1. Format the card as FAT32 or exFAT.
+2. Make a `SAROO` folder on it, and `ISO` inside that.
+3. Copy `mcuapp.bin` and `ssfirm.bin` into the `SAROO` folder.
+4. Put games in `/SAROO/ISO`, each in its own folder as
+   `<Game>/game.cue` with its `.bin` files. `<Category>/<Game>/game.cue` and a
+   loose `.iso` or `.cue` also work.
+5. Put a translation pack next to its game's `.cue` with the same base name
+   (`game.cue`, `game.lang`). A pack for a real disc goes in `/SAROO/TRANS` as
+   `<product-id>_<version>.lang`.
+6. Put the card in the cartridge and power on.
+7. Update the FPGA (below).
+
+Nothing else is needed on the card. `saroocfg.txt` is optional, and Kangaroo
+makes its save and settings files when it first needs them.
+
+### Updating the FPGA
+
+The menu comes up on the bitstream the cartridge already has, but some of
+Kangaroo's features need its own: the SD backup cartridge, Manage saves,
+switching both cart LEDs, and running the games SAROO patches for ASR timing
+unpatched. Translation packs and real-disc boot don't use anything it adds,
+but install it anyway: it is the bitstream Kangaroo is tested on. Do this
+once, after Kangaroo is on the card.
+
+1. Make an `update` folder inside `SAROO` and copy `SSMaster.rbf` into it.
+2. In the Kangaroo menu, choose Start → Update FPGA now.
+3. Power cycle the console when it says the update succeeded.
+
+This is the only step that changes the cartridge itself. The firmware files
+stay on the card.
+
+If you build from source on a Mac, `firmware/install.sh` does the copying for
+you: see [Building the firmware](#building-the-firmware).
+
 ## Features
+
+**Translations**
+
+- **`.lang` translation packs.** For a game on the SD card, a pack is found
+  next to the game's `.cue` or `.iso`, or in `/SAROO/TRANS/`. For a disc in the
+  Saturn's own drive, it is `/SAROO/TRANS/<product-id>_<version>.lang`. The
+  extension is the same for every language. The loader checks the product and
+  version, the boot-sector and file CRCs and the entry bytes before it uses a
+  pack. A pack that fails a check is not used, and the game boots untranslated.
+- **Pick a pack per game (Z).** On a game row, Z lists Automatic, None and each
+  matching pack. The choice is saved in `/SAROO/trans.txt`.
+- **Subtitles, video text and in-game text.** The code that draws them is in
+  the pack, in cartridge RAM. The firmware has no per-game code.
+- Packs are optional: a normal build needs none. Format and limits are in
+  [`firmware/TRANSLATION.md`](firmware/TRANSLATION.md).
 
 **Booting games**
 
@@ -27,27 +125,15 @@ The main push for this firmware is translation. Kangaroo loads `.eng` translatio
 - **Drive-off cart boot (`cart_boot = 1`).** Boots an SD-card game so the
   console's CD drive stays silent after the reset. Set globally or per game
   in `saroocfg.txt`.
-- **Optional FPGA SDRAM scheduler** (`firmware/fpga/`). Lets games that
-  SAROO patches for ASR timing run unpatched.
-
-**Translations**
-
-- **`.eng` translation packs for SD-card games.** A pack is found next to the
-  game's `.cue` or `.iso`, or in `/SAROO/TRANS/`. The loader checks the product
-  and version, the boot-sector and file CRCs and the entry bytes before it
-  uses a pack. A pack that fails a check is not used, and the game boots
-  untranslated.
-- **Pick a pack per game (Z).** On a game row, Z lists Automatic, None and each
-  matching pack. The choice is saved in `/SAROO/trans.txt`.
-- Packs are optional: a normal build needs none. Format and limits are in
-  [`firmware/TRANSLATION.md`](firmware/TRANSLATION.md).
+- **Kangaroo's FPGA bitstream** (`firmware/fpga/`). Its SDRAM scheduler lets
+  games that SAROO patches for ASR timing run unpatched.
 
 **Menu**
 
 - All, Favorites, Recent and Categories views, with the game list sorted by
   title. Favorites and recent games persist on the card.
 - Start page with build information and the **Update FPGA** row, which
-  flashes the bitstream that `install.sh` staged, with a progress modal and a
+  flashes the bitstream in `/SAROO/update`, with a progress modal and a
   power-cycle prompt on success.
 - **Cart LED switch** under Start → System settings turns both debug LEDs off or on. The
   choice is saved in `/SAROO/leds.txt` and survives a power cycle.
@@ -92,17 +178,6 @@ The main push for this firmware is translation. Kangaroo loads `.eng` translatio
   an FPGA recovery build that flashes `/SAROO/recover/SSMaster.rbf` at power-on,
   and boot log history. None is in a normal build.
 
-**Not yet**
-
-- Ripping a disc in the drive to the SD card was abandoned: the console can't
-  read a disc's audio tracks, so a rip would have silent music
-  ([`firmware/RIP_TO_SD.md`](firmware/RIP_TO_SD.md)). Its measuring step,
-  **Drive diagnostics** on the Start page, was removed with it.
-- Time played per game ([`firmware/PLAY_TIME.md`](firmware/PLAY_TIME.md)).
-- Updating the MCU app and ssfirm from the Start page
-  ([`firmware/FIRMWARE_UPDATE.md`](firmware/FIRMWARE_UPDATE.md)). `install.sh`
-  is still the way to install the first time.
-
 See [`firmware/README.md`](firmware/README.md) for the details and limits of
 each feature.
 
@@ -117,8 +192,8 @@ each feature.
 | `mcu-gcc/` | Earlier port of SAROO's MCU app to `arm-none-eabi-gcc` (reference baseline). |
 
 Translation pack sources, build tools, and game-specific code live in the
-separate private [roo.lang repository](https://github.com/savaughn/roo.lang).
-Kangaroo retains the game-independent `.eng` loader; see
+separate [roo.lang repository](https://github.com/savaughn/roo.lang).
+Kangaroo retains the game-independent `.lang` pack loader; see
 [the loader reference](firmware/TRANSLATION.md) for its format and limits.
 
 The upstream `SAROO/` and `reference/` clones and the built toolchain
@@ -131,9 +206,9 @@ Kangaroo only exists because of tpunix's [SAROO](https://github.com/tpunix/SAROO
 and it inherits a lot from it:
 
 - **The cartridge and its FPGA.** The board is tpunix's design, and Kangaroo
-  runs on SAROO's FPGA bitstream. An optional rebuild with a new SDRAM
-  scheduler (`firmware/fpga/`) lets ASR-patch games run unpatched; the
-  rest of the FPGA is SAROO's, unchanged. The FPGA is what bridges the
+  starts on SAROO's FPGA bitstream. Its own bitstream (`firmware/fpga/`) adds
+  a new SDRAM scheduler, which lets ASR-patch games run unpatched, and the
+  backup cartridge window; the rest of the FPGA is SAROO's, unchanged. The FPGA is what bridges the
   Saturn's cartridge bus to the STM32, exposes the emulated CD block's
   registers, and streams CD audio over I2S — none of that is reinvented here.
 - **The CD-block interface.** Kangaroo rewrites the CD block's timing and
