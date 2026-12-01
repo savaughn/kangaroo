@@ -1,0 +1,30 @@
+/* The cart loader. The file is loaded at 0x06004000; only crt0 and nocart run
+ * there. The rest is linked for the RAM cart at 0x027c0000 and stored right
+ * after, for crt0 to copy (cartloader.h has the cart's layout). */
+OUTPUT_FORMAT("elf32-sh")
+ENTRY(start)
+SECTIONS
+{
+	. = 0x06004000;
+	.low : {
+		obj/crt0.o(.text*)
+		obj/nocart.o(.text* .rodata* .data*)
+		. = ALIGN(4);
+	}
+	.cart 0x027c0000 : AT(LOADADDR(.low) + SIZEOF(.low)) {
+		*(.text*) *(.rodata*) *(.data*)
+		. = ALIGN(4);
+	}
+	__cart_lma   = LOADADDR(.cart);
+	__cart_start = ADDR(.cart);
+	__cart_end   = ADDR(.cart) + SIZEOF(.cart);
+	.bss (NOLOAD) : {
+		__bss_start = .;
+		*(.bss*) *(COMMON)
+		. = ALIGN(4);
+		__bss_end = .;
+	}
+	/* mkimage.py checks __bss_end against the stack at 0x027f0000 (binutils 2.15
+	 * fails on ASSERT here). */
+	/DISCARD/ : { *(.comment) }
+}
