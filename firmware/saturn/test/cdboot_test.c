@@ -53,3 +53,8 @@ int printk(char *fmt, ...)
 {
 	return 0;
 }
+
+u16 led_bits(void)
+{
+	return 0;
+}

@@ -7,7 +7,7 @@ Status: proposal. Nothing here is implemented or has run on hardware. Written
 
 ## Goal
 
-A pack sits at `/SAROO/TRANS/<product-id>_<version>.eng`. The user puts in the
+A pack sits at `/SAROO/TRANS/<product-id>_<version>.lang`. The user puts in the
 matching disc, either at power-on or through "Boot the CD in the drive", and the
 game boots with the pack applied. A disc with no matching pack boots exactly as
 it does today.
@@ -103,7 +103,7 @@ without it.
 
 ### Which pack, and turning it off
 
-`/SAROO/TRANS/<product-id>_<version>.eng` first. Then `pack_disc` looks for the `.eng` beside
+`/SAROO/TRANS/<product-id>_<version>.lang` first. Then `pack_disc` looks for the `.lang` beside
 each image in the game list, scanning the card first if the menu hasn't yet, and takes the
 first whose `MTCH` product and version match and that has `DISC`. A `none` line in
 `/SAROO/trans.txt` for that image skips its pack, so the Z picker's None also turns it off

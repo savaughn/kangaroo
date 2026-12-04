@@ -14,7 +14,7 @@ extern "C" {
 
 typedef struct {
 	const char *image;          /* .cue or .iso */
-	const char *eng;            /* optional explicit translation pack */
+	const char *pack;           /* optional explicit translation pack */
 	int fast;                   /* firmware "fast" timing */
 	uint32_t exti_latency_ns;   /* FPGA IRQ -> MCU handler */
 	int log_level;              /* firmware LOG() level */

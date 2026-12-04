@@ -1,6 +1,6 @@
 # Kangaroo translation pack loader
 
-Kangaroo contains the game-independent MCU loader for `.eng` translation
+Kangaroo contains the game-independent MCU loader for `.lang` translation
 packs. Translation source code, scripts, fonts, build tools, and game
 research live in the separate private
 [roo.lang repository](https://github.com/savaughn/roo.lang).
@@ -10,10 +10,17 @@ A normal Kangaroo firmware build does not build or require translation packs.
 
 The loader supports games booted from SD-card images. Unless the game has a
 saved choice (below), it finds a pack next
-to the selected `.cue` or `.iso`, using the same base name and `.eng`
+to the selected `.cue` or `.iso`, using the same base name and `.lang`
 extension. If that pack is absent or rejected, it tries
-`/SAROO/TRANS/<product-id>_<version>.eng`, removing spaces from the product
+`/SAROO/TRANS/<product-id>_<version>.lang`, removing spaces from the product
 and version fields. `/SAROO/TRANS` is reserved for physical-disc translations.
+For a physical disc the lookup is `<product-id>_<version>.lang`, then
+`<product-id>.lang` (for example `GS-9018.lang`) if the first is missing or
+refused, then packs beside SD images as before. A version-named pack therefore
+wins over a product-only one when both are present.
+
+The extension is `.lang` for every language. It does not name the pack's
+language, and the loader does not read one.
 
 The loader checks the product/version, boot-sector CRC, first-read-file
 CRC, entry bytes, and any sector-replacement checksums. It copies a valid
@@ -25,13 +32,28 @@ per-game hooks. Those hooks and rendering choices are not part of firmware.
 
 Optional pack sections provide movie/audio cue signals and replacement
 sectors. Invalid or mismatched packs are not activated. No-pack boot follows
-the normal drive path. Other language extensions are not implemented by this
-loader. A pack with a `DISC` section can also run from a physical disc, without its
+the normal drive path. A second language for a game is another pack file in
+the game's directory, chosen in the picker below. A pack with a `DISC` section can also run from a physical disc, without its
 replaced sectors or cues: see [REAL_DISC_PACKS.md](REAL_DISC_PACKS.md).
+
+A pack may also carry a `VARS` section listing several pressings or discs of
+one game. For a physical disc the menu (`disc_pack`) writes the disc's IP CRC
+after the 16 identity bytes at `MSG_ADDR` and calls `MC_PACK_DISC` with
+argument 1. The MCU compares those 20 bytes with the pack's own `MTCH`, then
+with each `VARS` record in order; the first equal record's `MTCH` and `ENTR`
+are returned and its index is written, big-endian, to the pack's variant word.
+With argument 1 the 20-byte compare also applies to a pack without `VARS`, so
+a version-named pack for a different disc with the same product and version is
+refused and the lookup falls through to `<product-id>.lang`. Argument 0 (an
+older menu) compares 16 bytes. A variant word offset outside `BLOB` refuses the
+pack before `BLOB` is copied. The `VARS` layout is in roo.lang
+`docs/FORMAT.md`; the design and its status are in roo.lang
+`docs/MULTI_REVISION_PACKS.md`. The cartridge loader (`cartloader/`) does not
+read `VARS` and treats such a pack as variant 0 only.
 
 Implementation: [mcu/trans.c](mcu/trans.c), its declarations in
 [mcu/fw.h](mcu/fw.h), and the existing boot/read/play integration in the MCU.
-The headless Mednafen runner supports `--eng` to test a supplied pack.
+The headless Mednafen runner supports `--pack` to test a supplied pack.
 
 ## Choosing a pack per game
 
@@ -41,11 +63,11 @@ lists the packs that match the game, and the choice is saved in
 
     <image path below /SAROO/ISO> = none | adjacent | sd:<pack file name> | <legacy TRANS pack file name>
 
-For example `Test Game/test.cue = alt.eng`. `none` loads no pack and the
-menu shows no pack check. `adjacent` means the `.eng` next to the image, and a
-`sd:<name>` means that `.eng` in the same category/game directory as the image.
+For example `Test Game/test.cue = sd:alt.lang`. `none` loads no pack and the
+menu shows no pack check. `adjacent` means the pack next to the image, and a
+`sd:<name>` means that pack in the same category/game directory as the image.
 The bare-name form remains supported for choices saved by older firmware and
-means `/SAROO/TRANS/<name>`. Names must end in `.eng`, with no path, and be at
+means `/SAROO/TRANS/<name>`. Names must end in `.lang`, with no path, and be at
 most 62 bytes. A game with no line, or with a malformed one,
 is Automatic: the search above. The last valid line for a game wins. Blank lines
 are dropped when the file is rewritten; comments and lines for other games
@@ -68,7 +90,7 @@ or copy `BLOB`, so a listed pack can still be rejected at load if a
 replacement sector is damaged. The IP and first-read CRCs are computed once per
 listing, because packs for one disc share them; the first-read check reads the
 game's first file, so a listing takes a few seconds for a large file.
-Candidates are all matching `.eng` files in the image's category/game directory,
+Candidates are all matching `.lang` files in the image's category/game directory,
 including its adjacent-basename pack.
 The list stops at 16 (adjacent first). If a saved pack is not listed
 because of the cap, it replaces the last entry so the saved choice is shown.

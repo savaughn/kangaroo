@@ -889,19 +889,20 @@ static int disc_save(void)
 	return sv_mount(id)==0? 1 : -3;
 }
 
-/* /SAROO/TRANS/ first, then the .eng beside any image on the card. The menu boots a disc
- * before it asks for the list. */
-static int pack_disc(void)
+/* /SAROO/TRANS/ first, then the pack beside any image on the card. The menu boots a disc
+ * before it asks for the list. arg 1: the IP CRC follows the 16 bytes, as MTCH stores it. */
+static int pack_disc(int arg)
 {
-	u8 id[16];
+	u8 id[20];
+	int len = arg==1? 20 : 16;
 	if(disc_packs_disabled) return 0;
-	memcpy(id, (void *)MSG_ADDR, 16);
-	if(!trans_load_disc(NULL, id))
+	memcpy(id, (void *)MSG_ADDR, 20);
+	if(!trans_load_disc(NULL, id, len))
 		return 1;
 	if(!ngames)
 		scan_games();
 	for(int i=0; i<ngames; i++)
-		if(!trans_load_disc(game_path(i), id))
+		if(!trans_load_disc(game_path(i), id, len))
 			return 1;
 	return 0;
 }
@@ -1215,7 +1216,7 @@ static void svc_thread(void *arg)
 			r = sv_flush();
 			break;
 		case MC_PACK_DISC:
-			r = pack_disc();
+			r = pack_disc(a);
 			break;
 		default:
 			if(cmd)

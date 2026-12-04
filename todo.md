@@ -87,7 +87,7 @@ and a choice of a pack or None.
   `info` pattern.
 - MCU: a command to list packs. Today `trans_load()` in
   [mcu/trans.c](firmware/mcu/trans.c) tries exact names only, so enumerating
-  `/SAROO/TRANS/` and the adjacent `.eng` is new. Pack metadata comes from
+  `/SAROO/TRANS/` and the adjacent `.lang` is new. Pack metadata comes from
   the MTCH section, which `trans.c` already parses.
 - Send the image path and product ID to the menu, through a shared block
   like `INFO_ADDR`.
@@ -98,7 +98,7 @@ and a choice of a pack or None.
 - Open questions: per-game storage, and what the info panel shows beyond
   path, product ID and version.
 
-Test: hardware and Mednafen (`--eng`).
+Test: hardware and Mednafen (`--pack`).
 
 ## 6. MCU and ssfirm updates from the menu (medium to heavy)
 

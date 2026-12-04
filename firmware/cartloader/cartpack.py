@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Packs for the cart loader (PACKS.BIN, format in cartloader.h).
 
-A physical-disc .eng (roo.lang `trans pack --physical-disc`) is linked for the
+A physical-disc pack (roo.lang `trans pack --physical-disc`) is linked for the
 SAROO's window at 0x02800000. The RAM cart has no memory there, so the same
-program is linked again at 0x02400000 and that BLOB is used, with the .eng's
+program is linked again at 0x02400000 and that BLOB is used, with the pack's
 MTCH, ENTR and DISC.
 
-  cartpack.py compile -o cart.elf SRC...          # the .eng's sources, cart base
-  cartpack.py build -o PACKS.BIN --pack ENG ELF TITLE [--pack ...]
+  cartpack.py compile -o cart.elf SRC...          # the pack's sources, cart base
+  cartpack.py build -o PACKS.BIN --pack PACK ELF TITLE [--pack ...]
 
 `compile` uses roo.lang's SDK start-up and flags (tools/executable_sdk.py) with
 the linker script's base moved; set ROO_LANG if roo.lang isn't next to this repo.
@@ -82,22 +82,22 @@ def flatten(elf):
     return blob, syms
 
 
-def one_pack(eng, elf, title):
-    _, sec = parse_pack(Path(eng).read_bytes())
+def one_pack(pack, elf, title):
+    _, sec = parse_pack(Path(pack).read_bytes())
     for tag in (b'MTCH', b'ENTR', b'BLOB', b'DISC'):
         if tag not in sec:
-            raise SystemExit('%s: no %s section%s' % (eng, tag.decode(),
+            raise SystemExit('%s: no %s section%s' % (pack, tag.decode(),
                              ' (not a physical-disc pack)' if tag == b'DISC' else ''))
     for tag in sec:
         if tag in (b'FILE', b'FMAP', b'CUES', b'PTCH'):
-            raise SystemExit('%s: has %s, which only the SAROO can serve' % (eng, tag.decode()))
+            raise SystemExit('%s: has %s, which only the SAROO can serve' % (pack, tag.decode()))
     mtch, entr = sec[b'MTCH'], sec[b'ENTR']
     identity = mtch[:16]
     ip_crc, crc, _fad, size = struct.unpack_from('<IIII', mtch, 16)
     entry = struct.unpack_from('<I', entr, 8)[0]
     orig = entr[12:24]
-    eng_load, eng_len = struct.unpack_from('<II', sec[b'BLOB'], 0)
-    eng_boot = struct.unpack_from('<I', sec[b'DISC'], 0)[0] - 28
+    pack_load, pack_len = struct.unpack_from('<II', sec[b'BLOB'], 0)
+    pack_boot = struct.unpack_from('<I', sec[b'DISC'], 0)[0] - 28
 
     blob, syms = flatten(Path(elf))
     boot = syms.get('_roo_boot_info', syms.get('roo_boot_info'))
@@ -106,9 +106,9 @@ def one_pack(eng, elf, title):
     boot -= CART_BASE
     if struct.unpack_from('>II', blob, boot) != (BOOT_MAGIC, BOOT_SIZE):
         raise SystemExit('%s: roo_boot_info is not an SDK boot record' % elf)
-    if len(blob) != eng_len or boot != eng_boot or eng_load != SAROO_BASE:
+    if len(blob) != pack_len or boot != pack_boot or pack_load != SAROO_BASE:
         raise SystemExit('%s and %s differ in layout (BLOB %d/%d bytes, boot record %#x/%#x); '
-                         'build both from the same sources' % (elf, eng, len(blob), eng_len, boot, eng_boot))
+                         'build both from the same sources' % (elf, pack, len(blob), pack_len, boot, pack_boot))
     # What trans pack writes into the record (executable_sdk.pack_program); the
     # mode word at +28 stays 0 here and the loader sets it.
     struct.pack_into('>II', blob, boot + 8, entry, len(blob))
@@ -150,7 +150,7 @@ def main():
     c.add_argument('sources', nargs='+')
     b = sub.add_parser('build')
     b.add_argument('-o', '--output', required=True)
-    b.add_argument('--pack', nargs=3, action='append', metavar=('ENG', 'ELF', 'TITLE'), required=True)
+    b.add_argument('--pack', nargs=3, action='append', metavar=('PACK', 'ELF', 'TITLE'), required=True)
     a = p.parse_args()
     (compile_cart if a.cmd == 'compile' else build)(a)
 

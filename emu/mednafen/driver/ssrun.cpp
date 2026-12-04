@@ -149,14 +149,14 @@ static void usage(void)
 	"usage: ssrun --cue game.cue --out DIR [--backend saroo|stock] [--seconds N]\n"
 	"             [--shot t1,t2,...] [--shot-every S [--shot-from T]] [--bios-jp F] [--bios-us F] [--region R] [--cart-rom F] [--fast]\n"
 	"             [--press t:button[:dur]]... [--cart auto|none|ram4] [--latency-ns N]\n"
-	"             [--eng pack.eng] [--fwlog N] [--busy-us N] [--mednafen-timing]\n"
+	"             [--pack game.lang] [--fwlog N] [--busy-us N] [--mednafen-timing]\n"
 	"             [--load ADDR:FILE[@T]]... [--dump ADDR:LEN:FILE]... [--swap T[:DISC]]... [-v]\n");
  exit(2);
 }
 
 int main(int argc, char** argv)
 {
- std::string cue, out, eng, backend = "saroo", cart = "auto";
+ std::string cue, out, pack, backend = "saroo", cart = "auto";
  // Default BIOS images: ~/Documents/bios/. --bios-jp and --bios-us override them.
  const char* home = getenv("HOME");
  const std::string bios_dir = std::string(home ? home : ".") + "/Documents/bios/";
@@ -189,7 +189,7 @@ int main(int argc, char** argv)
   auto next = [&]() -> std::string { if(i + 1 >= argc) usage(); return argv[++i]; };
 
   if(a == "--cue") cue = next();
-  else if(a == "--eng") eng = next();
+  else if(a == "--pack") pack = next();
   else if(a == "--out") out = next();
   else if(a == "--backend") backend = next();
   else if(a == "--seconds") seconds = atof(next().c_str());
@@ -280,7 +280,7 @@ int main(int argc, char** argv)
 
  setenv("MDFN_SS_CDB", backend.c_str(), 1);
  setenv("MDFN_SS_CDB_IMAGE", cue_abs.c_str(), 1);
- if(!eng.empty()) setenv("MDFN_SS_CDB_ENG", eng.c_str(), 1);
+ if(!pack.empty()) setenv("MDFN_SS_CDB_PACK", pack.c_str(), 1);
  setenv("MDFN_SS_CDB_LOG", log.c_str(), 1);
  setenv("MDFN_SS_CDB_FAST", fast ? "1" : "0", 1);
  if(latency) setenv("MDFN_SS_CDB_LATENCY_NS", latency, 1);
