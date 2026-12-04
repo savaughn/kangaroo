@@ -210,6 +210,17 @@ typedef struct {
 } PACKJOB;
 
 int hook_boot(int bup, const PACKJOB *pack);
+
+/* The last real-disc boot's pack lookup, in cart SDRAM so that it is still there
+ * after the Reset that ends the game: the menu then writes it to the boot log
+ * (menu.c, pack_report). why: 0 a job was made, 1 this BIOS has no hook boot,
+ * 2 disc packs are off, 3 the MCU found no pack (its reply in pack_crc), 4 the
+ * disc's IP CRC is not the pack's. apply: pack_apply's result, 0xff not reached.
+ * id: the disc's product and version, IP+0x20. */
+#define PACKLOG_ADDR  0x223e0400
+#define PACKLOG_MAGIC 0x504b4c47
+typedef struct { u32 magic, why, disc_crc, pack_crc, apply; char id[20]; } PACKLOG;
+#define PACKLOG_P ((volatile PACKLOG *)PACKLOG_ADDR)
 u32 boot_crc(const u8 *p, u32 len);
 
 #ifdef BOOT_PROBE
@@ -294,6 +305,13 @@ int smpc_area(void);
 void cdboot_drive_on(void);
 void cdboot_drive_off(void);
 int  cdboot_drive_status(void);
+#define CDBOOT_WAIT_MAX 12
+typedef struct { u16 ms; u8 st; } CDWAIT;
+extern CDWAIT cdboot_wait_log[CDBOOT_WAIT_MAX];   /* the last wait's statuses: each change, with its time */
+extern int cdboot_wait_n;
+extern CDWAIT cdboot_read_log[CDBOOT_WAIT_MAX];   /* the same for the last cdboot_read_ip */
+extern int cdboot_read_n;
+int  cdboot_drive_wait(int ms, int (*stop)(void));
 int  cdboot_auth(void);
 int  cdboot_read_ip(void);
 int  cdboot_area_ok(u8 *ip, int area);

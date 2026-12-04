@@ -4,8 +4,9 @@
 cards/fw/SAROO/ISO/
   Test Game/test.cue   multi-file cue: ISO9660 MODE1/2048 data + AUDIO .bin
   Alpha.iso            loose .iso (checks list sorting and bare files)
-  Zeta.iso, Zeta.eng   a third game with an adjacent pack
-  TRANS/, trans.txt    translation packs and saved choices, for the picker
+  Zeta.iso, Zeta.lang  a third game with an adjacent pack
+  *.lang               translation packs next to the images, for the picker
+  TRANS/, trans.txt    packs found by product ID, and saved choices
   mcuapp_saroo.bin, ssfirm_saroo.bin  stand-ins for install.sh's copies of SAROO's files
 cards/fw/SAROO/BACKUP/T-22222/ and CONSOLE/ (Manage saves) are empty (the backup cart tests add saves with their own card edits).
 cards/fw/SAROO/update/ is left empty: fwtest.py stages firmware files there itself.
@@ -122,52 +123,59 @@ def main():
                 'FILE "audio.bin" BINARY\n'
                 '  TRACK 02 AUDIO\n    INDEX 00 00:00:00\n    INDEX 01 00:02:00\n')
 
-    # A file at the cue's name with .eng: MC_MOUNT sets MOUNT_PACK for it. It isn't a
+    # A file at the cue's name with .lang: MC_MOUNT sets MOUNT_PACK for it. It isn't a
     # valid pack, so trans_load ignores it; only the lookup and call counts are tested.
-    with open(os.path.join(game, "test.eng"), "wb") as f:
+    with open(os.path.join(game, "test.lang"), "wb") as f:
         f.write(b"not a pack")
 
     iso = os.path.join(ROOT, "SAROO", "ISO")
     make_iso(os.path.join(iso, "Alpha.iso"), "T-11111", {"A.TXT": pattern(300, 4)})
     make_iso(os.path.join(iso, "Zeta.iso"), "T-22222", {"Z.BIN": pattern(3000, 5)})
 
-    # Translation packs, for the picker (Z). Valid ones differ in their BLOB (seed).
-    # Test Game: its automatic name in TRANS and alt.eng; a pack for another disc
-    # (Alpha's), garbage, a matching pack with a wrong first-read CRC, and a non-pack
-    # extension must not be listed. Zeta: an adjacent pack and 17 more, over the cap of 16.
+    # Translation packs. Valid ones differ in their BLOB (seed).
+    # The picker (Z) lists the packs in a game's own folder that pass the loader's checks
+    # for its disc. Test Game: alt.lang and alt2.lang are listed; a
+    # pack for another disc (Alpha's), garbage, a matching pack with a wrong first-read
+    # CRC and a non-pack extension are not. Alpha and Zeta share /SAROO/ISO: one pack for
+    # Alpha and Zeta's adjacent pack. (fwtest.py adds more for the picker's cap of 16.)
     trans = os.path.join(ROOT, "SAROO", "TRANS")
     os.makedirs(trans)
     dat = os.path.join(game, "data.iso")
     first0 = pattern(5000, 1)
+    alpha = os.path.join(iso, "Alpha.iso")
+    zeta = os.path.join(iso, "Zeta.iso")
 
     def put(path, data):
         with open(path, "wb") as f:
             f.write(data)
 
-    put(os.path.join(trans, "T-99999_V1.000.eng"), make_pack(dat, first0, 11))
-    put(os.path.join(trans, "alt.eng"), make_pack(dat, first0, 22))
-    put(os.path.join(trans, "other.eng"), make_pack(os.path.join(iso, "Alpha.iso"), pattern(300, 4), 33))
-    put(os.path.join(trans, "junk.eng"), b"junk")
-    put(os.path.join(trans, "badcrc.eng"), make_pack(dat, first0, 55, True))
-    put(os.path.join(trans, "notes.txt"), b"not a pack")
+    put(os.path.join(game, "alt.lang"), make_pack(dat, first0, 22))
+    put(os.path.join(game, "alt2.lang"), make_pack(dat, first0, 23))
+    put(os.path.join(game, "other.lang"), make_pack(alpha, pattern(300, 4), 33))
+    put(os.path.join(game, "junk.lang"), b"junk")
+    put(os.path.join(game, "badcrc.lang"), make_pack(dat, first0, 55, True))
+    put(os.path.join(game, "notes.txt"), b"not a pack")
+    put(os.path.join(iso, "alpha2.lang"), make_pack(alpha, pattern(300, 4), 34))
+    put(os.path.join(iso, "Zeta.lang"), make_pack(zeta, pattern(3000, 5), 44))
+    # /SAROO/TRANS: Test Game's automatic name (found when its adjacent pack is refused).
+    # other.lang is what a choice saved as a bare file name refers to: a file here.
+    put(os.path.join(trans, "T-99999_V1.000.lang"), make_pack(dat, first0, 11))
+    put(os.path.join(trans, "other.lang"), make_pack(alpha, pattern(300, 4), 33))
     # MC_PACK_DISC: a physical disc, T-77777 V1.000, that no image on the card has, so the
     # picker lists it for nothing. Its mode word is at BLOB offset 16.
-    put(os.path.join(trans, "T-77777_V1.000.eng"),
+    put(os.path.join(trans, "T-77777_V1.000.lang"),
         make_disc_pack(b"T-77777   V1.000", 77, 16))
-    zeta = os.path.join(iso, "Zeta.iso")
-    put(os.path.join(iso, "Zeta.eng"), make_pack(zeta, pattern(3000, 5), 44))
-    for i in range(17):
-        put(os.path.join(trans, "zeta_%02d.eng" % i), make_pack(zeta, pattern(3000, 5), 60 + i))
 
-    # The saved choices: unrelated lines stay, a malformed value is ignored (the valid
-    # other.eng line is in force: it exists but isn't for this disc), a pack that is
-    # gone, and padding to 8190 of the picker's 8192-byte bound so that one save overflows.
+    # The saved choices, as older firmware wrote them (bare names in /SAROO/TRANS):
+    # unrelated lines stay, a malformed value is ignored (the valid other.lang line is in
+    # force: it exists but isn't for this disc), a pack that is gone, and padding to 8190
+    # of the picker's 8192-byte bound so that one save overflows.
     lines = ["# fwtest: the picker's file\n",
              "Alpha.iso = none\n",
              "this line is not a choice\n",
-             "Test Game/test.cue = other.eng\n",
-             "Test Game/test.cue = ../evil.eng\n",
-             "Zeta.iso = missing.eng\n"]
+             "Test Game/test.cue = other.lang\n",
+             "Test Game/test.cue = ../evil.lang\n",
+             "Zeta.iso = missing.lang\n"]
     pad = 8190 - sum(len(l) for l in lines)
     lines.insert(1, "#" + "x" * (pad - 2) + "\n")
     put(os.path.join(ROOT, "SAROO", "trans.txt"), "".join(lines).encode())

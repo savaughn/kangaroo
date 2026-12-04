@@ -20,6 +20,8 @@ MC_HELLO, MC_LIST, MC_MOUNT, MC_BOOT = 0x0102, 0x0103, 0x0104, 0x0105
 MC_DIAG = 0x010B
 MC_PACK = 0x010C
 MOUNT_PACK = 0x0800
+MOUNT_VERIFY = 0x0100               # with MOUNT_PACK: the pack has no verification record yet
+TP_ADJ, TP_SD = 1, 3                # MC_TPICK_LIST kinds: the adjacent pack, a named one in the folder
 MC_TPICK_LIST, MC_TPICK_SET = 0x010D, 0x010E
 MC_FW_CHECK, MC_FW_UPDATE = 0x010F, 0x0111
 MC_MANAGER = 0x0112
@@ -138,7 +140,8 @@ check(ok and names == ["Alpha", "Test Game", "Zeta"], "list sorted: %s" % names)
 ok, v = ss(MC_MOUNT, 0)
 check(ok and v == 0x2000, "Alpha mounts with cart=1m from saroocfg.txt, no MOUNT_PACK without a pack file (%#x)" % v)
 ok, v = ss(MC_MOUNT, 1)
-check(ok and v == 0x3000 | MOUNT_PACK, "Test Game mounts with the default 4 MB cart and MOUNT_PACK for its .eng (%#x)" % v)
+check(ok and v == 0x3000 | MOUNT_PACK | MOUNT_VERIFY,
+      "Test Game mounts with the default 4 MB cart, MOUNT_PACK for its pack file and MOUNT_VERIFY (not verified yet) (%#x)" % v)
 check(f.hirq & DCHG, "disc change raised")
 
 
@@ -551,14 +554,14 @@ tp_blob0, n_loaded = blob(), loaded()
 v, t = tp_list(1)
 check(v == 0 and t["id"] == "T-99999" and t["ver"] == "V1.000" and t["path"] == "/SAROO/ISO/Test Game/test.cue",
       "listing an unmounted game reports its product ID, version and path: %s" % t)
-check(sorted(n for _, n in t["packs"]) == ["T-99999_V1.000.eng", "alt.eng"] and t["n"] == 2 and not t["capped"],
-      "only packs that match the disc are listed: not test.eng (invalid), other.eng (Alpha's), junk.eng, "
-      "badcrc.eng (first-read CRC), notes.txt (%s)" % t["packs"])
+check(sorted(t["packs"]) == [(TP_SD, "alt.lang"), (TP_SD, "alt2.lang")] and t["n"] == 2 and not t["capped"],
+      "the packs in the game's folder that match the disc are listed: not test.lang (invalid), "
+      "other.lang (Alpha's), junk.lang, badcrc.lang (first-read CRC), notes.txt, or /SAROO/TRANS (%s)" % t["packs"])
 check(t["cur"] == 0 and t["stale"] == 2,
       "a malformed later line is ignored; the valid line names a pack that is not for this disc (cur %d, stale %d)" % (t["cur"], t["stale"]))
 check(blob() == tp_blob0 and loaded() == n_loaded, "listing copies no pack and loads nothing")
 ok, v = ss(MC_MOUNT, 1)
-check(ok and v == 0x3000 | MOUNT_PACK, "a normal mount follows a listing (%#x)" % v)
+check(ok and v & ~MOUNT_VERIFY == 0x3000 | MOUNT_PACK, "a normal mount follows a listing (%#x)" % v)
 v0, t0 = tp_list(0, False)
 check(v0 == -2, "with another game mounted, listing is refused (%d)" % v0)
 v1, t1 = tp_list(1, False)
@@ -566,16 +569,17 @@ check(v1 == 0 and t1["n"] == 2, "the mounted game itself lists in place")
 n0 = m.console.count(b"menu: pack check")
 ok, v = ss(MC_PACK)
 run_for(50)
-check(ok and v == 0 and m.console.count(b"menu: pack check") == n0 + 1 and b"trans: ignored /SAROO/TRANS/other.eng" in m.console,
+check(ok and v == 0 and m.console.count(b"menu: pack check") == n0 + 1 and b"trans: ignored /SAROO/TRANS/other.lang" in m.console,
       "MC_PACK after the listings still runs its check: the saved pack is attempted and rejected, no fallback")
 v, t = tp_list(0)
-check(v == 0 and t["cur"] == 1 and t["n"] == 1 and t["packs"][0][1] == "other.eng", "Alpha: None saved, other.eng matches it")
+check(v == 0 and t["cur"] == 1 and t["packs"] == [(TP_SD, "alpha2.lang")],
+      "Alpha: None saved; of the packs in /SAROO/ISO only its own is listed (%s)" % t["packs"])
 v, t = tp_list(2)
-check(v == 0 and t["n"] == 16 and t["capped"] and t["packs"][0] == (1, "Zeta.eng") and t["stale"] == 1 and t["cur"] == 0,
-      "Zeta: capped at 16 (adjacent first), the saved pack is gone: stale 1 (n %d)" % t["n"])
+check(v == 0 and t["packs"] == [(TP_ADJ, "Zeta.lang")] and not t["capped"] and t["stale"] == 1 and t["cur"] == 0,
+      "Zeta: its adjacent pack is listed as that; the saved pack is gone: stale 1 (%s)" % t["packs"])
 check(tp_list(99)[0] == -4, "a bad index answers -4")
 
-# Overflow: Alpha's line would grow by 5 bytes, past 8192; the file stays as it was.
+# Overflow: Alpha's line would grow by 11 bytes, past 8192; the file stays as it was.
 v, t = tp_list(0)
 r = tp_set(0, 2)
 check(r == -3 and sd_file("/SAROO/trans.txt") == "".join(init).encode() and sd_file("/SAROO/trans.tmp") is None,
@@ -587,28 +591,31 @@ check(tp_set(1, 2 + t["n"]) == -3, "a choice past the list is refused")
 # Saving a named pack: the game's line is replaced, other lines stay, no temp file is left.
 v, t = tp_list(1)
 names = [n for _, n in t["packs"]]
-r = tp_set(1, 2 + names.index("T-99999_V1.000.eng"))
-want = [l for l in init if not l.startswith("Test Game/")] + ["Test Game/test.cue = T-99999_V1.000.eng\n"]
+r = tp_set(1, 2 + names.index("alt.lang"))
+want = [l for l in init if not l.startswith("Test Game/")] + ["Test Game/test.cue = sd:alt.lang\n"]
 check(r == 0 and sd_file("/SAROO/trans.txt") == "".join(want).encode() and sd_file("/SAROO/trans.tmp") is None,
       "saving a pack replaces the game's lines (malformed one too), keeps the rest in order, leaves no trans.tmp")
 v, t = tp_list(1)
-check(t["cur"] == 2 + names.index("T-99999_V1.000.eng") and t["stale"] == 0, "the list reports the saved choice")
+check(t["cur"] == 2 + names.index("alt.lang") and t["stale"] == 0, "the list reports the saved choice")
 n0 = loaded()
-check(mount_pack(1) and loaded() == n0 + 1 and blob() == pattern(32, 11), "MC_PACK loads the chosen pack, and its BLOB is in cart SDRAM")
+check(mount_pack(1) and loaded() == n0 + 1 and blob() == pattern(32, 22), "MC_PACK loads the chosen pack, and its BLOB is in cart SDRAM")
+ss(MC_HELLO)
+ok, v = ss(MC_MOUNT, 1)
+check(ok and v == 0x3000 | MOUNT_PACK, "once a pack has loaded, its next mount has no MOUNT_VERIFY (%#x)" % v)
 
 # Replace it with another: still one line.
 v, t = tp_list(1)
 names = [n for _, n in t["packs"]]
-r = tp_set(1, 2 + names.index("alt.eng"))
+r = tp_set(1, 2 + names.index("alt2.lang"))
 txt = sd_file("/SAROO/trans.txt")
-check(r == 0 and txt.count(b"Test Game/test.cue") == 1 and txt.endswith(b"Test Game/test.cue = alt.eng\n"), "a second save replaces, not appends")
+check(r == 0 and txt.count(b"Test Game/test.cue") == 1 and txt.endswith(b"Test Game/test.cue = sd:alt2.lang\n"), "a second save replaces, not appends")
 n0 = loaded()
-check(mount_pack(1) and loaded() == n0 + 1 and blob() == pattern(32, 22), "the replaced choice loads alt.eng")
+check(mount_pack(1) and loaded() == n0 + 1 and blob() == pattern(32, 23), "the replaced choice loads alt2.lang")
 ss(MC_HELLO)
 ss(MC_MOUNT, 1)
 n0 = loaded()
 ok, v = ss(MC_BOOT, 0)
-check(ok and loaded() == n0 + 1 and blob() == pattern(32, 22), "MC_BOOT without MC_PACK (old menu) honours the choice too")
+check(ok and loaded() == n0 + 1 and blob() == pattern(32, 23), "MC_BOOT without MC_PACK (old menu) honours the choice too")
 
 # The translation switch is independent of the selected pack.
 ss(MC_HELLO)
@@ -641,7 +648,7 @@ check(loaded() == n0, "None: MC_BOOT without MC_PACK loads nothing")
 v, t = tp_list(1)
 check(t["cur"] == 1, "the list reports None")
 
-# Automatic: the line is removed and today's search applies (adjacent test.eng is invalid, so TRANS).
+# Automatic: the line is removed and today's search applies (adjacent test.lang is invalid, so TRANS).
 check(tp_set(1, 0) == 0 and sd_file("/SAROO/trans.txt") == "".join(want[:-1]).encode(), "Automatic removes the game's line")
 v, t = tp_list(1)
 check(t["cur"] == 0 and t["stale"] == 0, "the list reports Automatic")
@@ -650,8 +657,8 @@ check(mount_pack(1) and loaded() == n0 + 1 and blob() == pattern(32, 11), "Autom
 
 # A saved pack that has since gone: Automatic, with a log line.
 n0 = loaded()
-check(mount_pack(2) and loaded() == n0 + 1 and blob() == pattern(32, 44), "Zeta: its saved pack is missing, so the adjacent Zeta.eng loads")
-check(b"trans: chosen pack /SAROO/TRANS/missing.eng is gone, using automatic" in m.console, "the stale choice is logged")
+check(mount_pack(2) and loaded() == n0 + 1 and blob() == pattern(32, 44), "Zeta: its saved pack is missing, so the adjacent Zeta.lang loads")
+check(b"trans: chosen pack /SAROO/TRANS/missing.lang is gone, using automatic" in m.console, "the stale choice is logged")
 v, t = tp_list(2)
 check(tp_set(2, 2) == 0 and sd_file("/SAROO/trans.txt").endswith(b"Zeta.iso = adjacent\n"), "the adjacent pack is saved as 'adjacent'")
 v, t = tp_list(2)
@@ -767,7 +774,9 @@ print("firmware update")
 
 
 class Fat:
-    """Edit 8.3-named files on the card image (FAT32, MBR) between power-ons."""
+    """Edit files on the card image (FAT32, MBR) between power-ons. put() gives a name
+    that isn't 8.3, such as a .lang pack's, a long-name entry (put_long)."""
+    longs = 0
 
     def __init__(self, img):
         self.img = img
@@ -795,13 +804,18 @@ class Fat:
         return self.data0 + (c - 2) * self.cs
 
     @staticmethod
+    def is83(n):
+        base, _, ext = n.partition(".")
+        return 0 < len(base) <= 8 and len(ext) <= 3 and "." not in ext and " " not in n
+
+    @staticmethod
     def name11(n):
         base, _, ext = n.upper().partition(".")
         return (base.ljust(8) + ext.ljust(3)).encode()
 
     def find(self, dirc, name):
-        """The directory entry of name: its 8.3 form, or a long name (read only)."""
-        want = self.name11(name) if len(name.partition(".")[0]) <= 8 else None
+        """The directory entry of name: its 8.3 form, or a long name."""
+        want = self.name11(name) if self.is83(name) else None
         lfn = ""
         for c in self.chain(dirc):
             for o in range(0, self.cs, 32):
@@ -907,7 +921,11 @@ class Fat:
         if "/" in path.strip("/"):
             self.mkdirs(path.strip("/").rpartition("/")[0])
         c, n = self.walk(path)
-        self.addent(c, n, 0x20, self.alloc(data), len(data))
+        if self.is83(n):
+            self.addent(c, n, 0x20, self.alloc(data), len(data))
+        else:
+            Fat.longs += 1
+            put_long(self, path, data, n, "LFN%05d.TMP" % Fat.longs)
 
 
 def fw_card(files, drop=()):
@@ -1142,7 +1160,7 @@ cfg_only = lambda *a: card_cfg(base, *a)
 
 # backup = off is the default and changes nothing: no card, the old cart modes, FPGA registers untouched.
 v = bk_on(base, 1)
-check(v == 0x3000 | MOUNT_PACK, "no backup setting: Test Game mounts as before (%#x)" % v)
+check(v & ~MOUNT_VERIFY == 0x3000 | MOUNT_PACK, "no backup setting: Test Game mounts as before (%#x)" % v)
 check(sdram(0x100000, 0x1000) == bytes(0x1000) and b"backup:" not in m.console and f.bk_writes == 0,
       "no backup setting: the card region is untouched, nothing logged, register 0x30 not written")
 ok, v = ss(MC_MOUNT, 0)
@@ -1154,7 +1172,7 @@ check(f.bk_writes == 0, "... and the menu return doesn't touch register 0x30")
 
 # An old bitstream: 0x30 reads 0xffff. Saves stay off, with a log line, and nothing is flushed.
 v = bk_on(base, 2, old_fpga=True)
-check(v == 0x3000 | MOUNT_PACK and b"backup: off (old FPGA)" in m.console and sdram(0x100000, 0x1000) == bytes(0x1000),
+check(v & ~MOUNT_VERIFY == 0x3000 | MOUNT_PACK and b"backup: off (old FPGA)" in m.console and sdram(0x100000, 0x1000) == bytes(0x1000),
       "old bitstream: Zeta keeps the 4 MB cart, no card, logged (%#x)" % v)
 f.saturn_bk_write(0, 1)
 ss(MC_HELLO)
@@ -1163,7 +1181,7 @@ check(f.bk_writes == 0 and f.bk_present is False and b"backup: wrote" not in m.c
 
 # Mount: an empty folder (a formatted card), mode 00 plus the backup bit for the menu to set.
 v = bk_on(base, 2)
-check(v == 0x0400 | MOUNT_PACK, "backup = cart: MC_MOUNT answers cart mode 00 + MOUNT_BACKUP (and MOUNT_PACK for Zeta's .eng) (%#x)" % v)
+check(v & ~MOUNT_VERIFY == 0x0400 | MOUNT_PACK, "backup = cart: MC_MOUNT answers cart mode 00 + MOUNT_BACKUP (and MOUNT_PACK for Zeta's pack) (%#x)" % v)
 check(card_img() == bytes(model_card([])) and b"T-22222: 0 saves" in m.console,
       "empty folder: the card is the formatted image (32 signatures, rest zero)")
 check(not f.bk_dirty, "mount leaves the written flag clear")
@@ -1300,7 +1318,7 @@ fc = (struct.unpack_from("<H", fatb.img, e + 20)[0] << 16) | struct.unpack_from(
 assert len(list(fatb.chain(fc))) > 2
 fatb.setnxt(fc, 0x0FFFFFFF)                    # the chain ends after one cluster, the size says more
 v = bk_on(fatb.img, 2)
-check(b"READ ONLY" in m.console and v == 0x0400 | MOUNT_PACK, "a file that won't read: the folder is read only, the game still gets the card (%#x)" % v)
+check(b"READ ONLY" in m.console and v & ~MOUNT_VERIFY == 0x0400 | MOUNT_PACK, "a file that won't read: the folder is read only, the game still gets the card (%#x)" % v)
 saturn_set_card(model_card([("SONIC001", "sonic", 1, 0x99, d_sonic)]))    # the game changes one save, deletes the rest
 f.saturn_bk_write(0x5000, 1)
 run_for(1000)
@@ -1316,7 +1334,7 @@ cb, nb = fatf.walk(BK_FOLDER)
 eb = fatf.find(cb, nb)
 struct.pack_into("<HH", fatf.img, eb + 20, 0x0FFF, 0xFFF0)
 v = bk_on(fatf.img, 2)
-check(b"READ ONLY" in m.console and v == 0x0400 | MOUNT_PACK, "a folder that fails to open: read only (%#x)" % v)
+check(b"READ ONLY" in m.console and v & ~MOUNT_VERIFY == 0x0400 | MOUNT_PACK, "a folder that fails to open: read only (%#x)" % v)
 saturn_set_card(model_card([]))
 ss(MC_HELLO)
 check(console_count(b"backup: not flushed (read only)") == 1 and b"backup: wrote" not in m.console and b"removed" not in m.console,
@@ -1324,11 +1342,11 @@ check(console_count(b"backup: not flushed (read only)") == 1 and b"backup: wrote
 
 # Global switch: backup = cart under [global] is on for a game with no setting, and a game's own off wins.
 v = bk_on(cfg_only("backup = cart"), 1)
-check(v == 0x0400 | 0x0800, "[global] backup = cart: Test Game gets the card (%#x)" % v)
+check(v & ~MOUNT_VERIFY == 0x0400 | MOUNT_PACK, "[global] backup = cart: Test Game gets the card (%#x)" % v)
 ok, v = ss(MC_MOUNT, 0)
 check(v == 0x2000, "... except Alpha, whose explicit cart = 1m wins (%#x)" % v)
 v = bk_on(cfg_only("backup = cart", "backup = off"), 1)
-check(v == 0x3000 | MOUNT_PACK, "[global] on, [T-99999] backup = off: the game's own setting wins (%#x)" % v)
+check(v & ~MOUNT_VERIFY == 0x3000 | MOUNT_PACK, "[global] on, [T-99999] backup = off: the game's own setting wins (%#x)" % v)
 # the first flush creates the game's folder
 v = bk_on(cfg_only("backup = cart"), 1)
 saturn_set_card(model_card([FIX[0]]))
@@ -1391,7 +1409,8 @@ check(loaded_saves() == {"BIGSAVE0001": pattern(3000, 1)} and card_img()[:8 * 51
 
 # A long file name in the game's folder must not hurt the mount (it can't be ours), and the saves still load.
 def put_long(fat, path, data, longname, short):
-    """A file with a long name: its entry is moved to the end of the folder behind the LFN entries."""
+    """A file with a long name: its entry is moved to the end of the folder behind the LFN
+    entries, so files made this way list in the order they were made, after the card's own."""
     fat.put(path.rsplit("/", 1)[0] + "/" + short, data)
     c, _ = fat.walk(path)
     e = fat.find(c, short)
@@ -1414,13 +1433,20 @@ def put_long(fat, path, data, longname, short):
             if o + 32 * len(ents) <= fat.cs and all(fat.img[x + k * 32] == 0 for k in range(len(ents))):
                 fat.img[x:x + 32 * len(ents)] = b"".join(ents)
                 return
+    # No room in the folder's last cluster: fill what is left of it, and go on in a new one.
+    for o in range(0, fat.cs, 32):
+        if fat.img[fat.off(d) + o] == 0:
+            fat.img[fat.off(d) + o] = 0xE5
+    new = fat.alloc(bytes(fat.cs))
+    fat.setnxt(d, new)
+    fat.img[fat.off(new):fat.off(new) + 32 * len(ents)] = b"".join(ents)
 
 
 fatl = Fat(bytearray(fw_card(fixture_files(FIX[:1]))))
 put_long(fatl, BK_FOLDER + "/x", b"A" * 700, "L" * 100 + ".BUP", "LONGA~1.BUP")
 put_long(fatl, BK_FOLDER + "/x", b"B" * 700, "M" * 40 + ".bup", "LONGB~1.BUP")
 v = bk_on(fatl.img, 2)
-check(loaded_saves() == {"SONIC001": d_sonic} and b"1 saves" in m.console and v == 0x0400 | MOUNT_PACK,
+check(loaded_saves() == {"SONIC001": d_sonic} and b"1 saves" in m.console and v & ~MOUNT_VERIFY == 0x0400 | MOUNT_PACK,
       "long file names (104 and 44 characters) in the game's folder: the mount survives, the real save loads (%#x)" % v)
 saturn_set_card(model_card([("SONIC001", "sonic", 1, 0x11223344, d_sonic[:50] + pattern(50, 1))]))
 ss(MC_HELLO)
@@ -1685,7 +1711,7 @@ ok, v = ss(MC_MANAGER, 0)
 ok2, v2 = ss(MC_MANAGER, 1)
 check(ok and ok2 and v == -2 and v2 == -2 and sdram(0x100000, 0x1000) == bytes(0x1000) and f.bk_writes == w0,
       "old bitstream: probe and mount answer -2, no card, register 0x30 not written (%d, %d)" % (v, v2))
-ok, v = ss(0x0119)
+ok, v = ss(0x01ff)
 check(ok and v == -1, "a command the MCU doesn't know answers -1 (%d)" % v)
 
 # -- Global system-memory setting and slots of /SAROO/SS_SAVE.BIN --
@@ -1968,6 +1994,63 @@ ss(MC_BOOT, 4)
 ok, h = ss(MC_HELLO)
 check(ok and h & HELLO_SAVEMEM, "legacy per-game SD flag still overrides console mode")
 
+# -- pack file names: <image name>.lang, <product>_<version>.lang, the picker's cap ----------
+print("pack file names")
+ZL = "SAROO/ISO/Zeta.lang"
+zeta_fix = Fat(bytearray(base)).get(ZL)
+check(zeta_fix is not None and zeta_fix[-32:] == pattern(32, 44), "the card has Zeta.lang (rebuild fw.img with mkfwdisc.py)")
+zeta_fix = zeta_fix or bytes(64)
+
+
+def zpack(seed):
+    """Zeta's pack with another BLOB: the last section, which no checksum covers."""
+    return zeta_fix[:-32] + pattern(32, seed)
+
+
+def pack_boot(files=None, drop=()):
+    fw_boot(files or {}, drop)
+    ss(MC_LIST)
+
+
+def last_loaded():
+    run_for(50)
+    c = bytes(m.console)
+    return c[c.rindex(b"trans: loaded ") + 14:].split(b",")[0].decode() if b"trans: loaded " in c else None
+
+
+pack_boot()
+check(mount_pack(2) and last_loaded() == "/" + ZL and blob() == pattern(32, 44), "Zeta.lang next to Zeta.iso loads")
+pack_boot(drop=[ZL])
+check(not mount_pack(2) and last_loaded() is None, "without it: no MOUNT_PACK, nothing loads")
+pack_boot({"SAROO/ISO/Zeta.lan": zpack(47), "SAROO/ISO/Zeta.txt": zpack(48)}, drop=[ZL])
+check(not mount_pack(2) and last_loaded() is None, "a pack under another extension is not the adjacent pack")
+v, t = tp_list(2)
+check(v == 0 and t["packs"] == [], "nor listed (%s)" % t["packs"])
+pack_boot({"SAROO/ISO/ZETA.LANG": zpack(49)}, drop=[ZL])
+check(mount_pack(2) and blob() == pattern(32, 49), "the extension's case doesn't matter (%s)" % last_loaded())
+
+# A saved choice names its file, extension included.
+FR = "Zeta (fr).lang"
+pack_boot({"SAROO/ISO/" + FR: zpack(46), "SAROO/trans.txt": b"Zeta.iso = sd:" + FR.encode() + b"\n"})
+v, t = tp_list(2)
+check(v == 0 and (TP_SD, FR) in t["packs"] and t["cur"] == 2 + t["packs"].index((TP_SD, FR)) and t["stale"] == 0,
+      "a saved sd:<name>.lang choice is accepted and shown (%s cur %d)" % (t["packs"], t["cur"]))
+check(mount_pack(2) and last_loaded() == "/SAROO/ISO/" + FR and blob() == pattern(32, 46), "and loads")
+
+# The picker's cap: 18 packs match Zeta, 16 are listed. A saved choice past the cap takes the last slot.
+more = {"SAROO/ISO/zeta_%02d.lang" % i: zpack(60 + i) for i in range(17)}
+pack_boot(more)
+v, t = tp_list(2)
+check(v == 0 and t["n"] == 16 and t["capped"] and t["stale"] == 1 and t["cur"] == 0 and
+      t["packs"] == [(TP_ADJ, "Zeta.lang")] + [(TP_SD, "zeta_%02d.lang" % i) for i in range(15)],
+      "capped at 16, in the folder's order (n %d, %s ...)" % (t["n"], t["packs"][:2]))
+pack_boot(dict(more, **{"SAROO/trans.txt": b"Zeta.iso = sd:zeta_16.lang\n"}))
+v, t = tp_list(2)
+check(v == 0 and t["n"] == 16 and t["capped"] and t["packs"][15] == (TP_SD, "zeta_16.lang") and t["cur"] == 17 and t["stale"] == 0,
+      "a saved pack past the cap takes the last slot and is the current choice (%s cur %d)" % (t["packs"][15:], t["cur"]))
+check(mount_pack(2) and blob() == pattern(32, 76), "and loads")
+
+
 # -- MC_PACK_DISC: a physical disc's pack (MSG_ADDR holds its 16 IP bytes at 0x20) -----------
 print("MC_PACK_DISC")
 DID = b"T-77777   V1.000"             # the fixture on the card (mkfwdisc.py)
@@ -1996,14 +2079,16 @@ def dpack_bytes(*a, **k):
     return dpack(*a, **k)[0]
 
 
-def disc_card(files):
-    """The base card plus files; TR (the fixture's path) replaces its contents."""
+def disc_card(files, drop=()):
+    """The base card minus the paths in drop, plus files; TR (the fixture's path) replaces its contents."""
     fat = Fat(bytearray(base))
+    for p_ in drop:
+        fat.delete(p_)
     for p_, d_ in dict(files).items():
         if p_ == TR:
-            # The fixture has a long name, which Fat can't create: new contents in its entry.
+            # The fixture keeps its directory entry: new contents in it.
             c, _ = fat.walk(TR)
-            e = fat.find(c, "T-77777_V1.000.eng")
+            e = fat.find(c, "T-77777_V1.000.lang")
             first = (struct.unpack_from("<H", fat.img, e + 20)[0] << 16) | struct.unpack_from("<H", fat.img, e + 26)[0]
             for x in list(fat.chain(first)):
                 fat.setnxt(x, 0)
@@ -2015,9 +2100,9 @@ def disc_card(files):
     return fat.img
 
 
-def disc_call(files=(), did=TRID, list_first=False):
+def disc_call(files=(), did=TRID, list_first=False, drop=()):
     """Power on the base card plus files, put did at MSG_ADDR, MC_PACK_DISC: the reply."""
-    power_on(disc_card(files))
+    power_on(disc_card(files, drop))
     ss(MC_HELLO)
     if list_first:
         ss(MC_LIST)
@@ -2031,8 +2116,8 @@ def mode_word():
     return sdram(0x800000 + 16, 4)
 
 
-TR = "SAROO/TRANS/T-77777_V1.000.eng"
-fixture = Fat(bytearray(base)).get("SAROO/TRANS/T-77777_V1.000.eng")
+TR = "SAROO/TRANS/T-77777_V1.000.lang"
+fixture = Fat(bytearray(base)).get(TR)
 check(fixture is not None, "the card has the T-77777 disc pack fixture (rebuild fw.img with mkfwdisc.py)")
 pk, mt, en, bl = dpack(seed=5)
 
@@ -2074,7 +2159,7 @@ v = disc_call({TR: dpack_bytes(word=61, seed=9)})
 check(v == 0, "an offset past blob_size-4 is refused (%s)" % v)
 
 # Found next to an image: with the list empty (no MC_LIST before), and after listing.
-adj = {"SAROO/ISO/Zeta.eng": dpack_bytes(did=DIDA, seed=21)}
+adj = {"SAROO/ISO/Zeta.lang": dpack_bytes(did=DIDA, seed=21)}
 nolist = {"did": DIDA}
 v = disc_call(adj, **nolist)
 check(v == 1 and sdram(0x800000, 16) == pattern(64, 21)[:16] and sdram(0x800000 + 16, 4) == b"\0\0\0\1",
@@ -2082,23 +2167,23 @@ check(v == 1 and sdram(0x800000, 16) == pattern(64, 21)[:16] and sdram(0x800000 
 check(sdram(0xa0000, 16) == DIDA, "adjacent: MTCH at MSG_ADDR")
 v = disc_call(adj, list_first=True, **nolist)
 check(v == 1 and sdram(0x800000, 16) == pattern(64, 21)[:16], "pack next to Zeta.iso found after the list was built (reply %s)" % v)
-v = disc_call({"SAROO/ISO/Test Game/test.eng": dpack_bytes(did=DIDA, seed=22)}, **nolist)
-check(v == 1 and sdram(0x800000, 16) == pattern(64, 22)[:16], "pack next to a cue in a folder (test.eng) found (reply %s)" % v)
+v = disc_call({"SAROO/ISO/Test Game/test.lang": dpack_bytes(did=DIDA, seed=22)}, **nolist)
+check(v == 1 and sdram(0x800000, 16) == pattern(64, 22)[:16], "pack next to a cue in a folder (test.lang) found (reply %s)" % v)
 
 # TRANS wins over an image's pack.
-v = disc_call({"SAROO/ISO/Zeta.eng": dpack_bytes(seed=21), TR: dpack_bytes(seed=31)})
+v = disc_call({"SAROO/ISO/Zeta.lang": dpack_bytes(seed=21), TR: dpack_bytes(seed=31)})
 check(v == 1 and sdram(0x800000, 16) == pattern(64, 31)[:16], "/SAROO/TRANS/ is tried before the images' packs (%s %s)" % (v, sdram(0x800000, 16).hex()))
 # A bad pack in TRANS falls through to the images.
-v = disc_call({"SAROO/ISO/Zeta.eng": dpack_bytes(seed=21), TR: dpack_bytes(disc=False)})
+v = disc_call({"SAROO/ISO/Zeta.lang": dpack_bytes(seed=21), TR: dpack_bytes(disc=False)})
 check(v == 1 and sdram(0x800000, 16) == pattern(64, 21)[:16], "a refused TRANS pack falls through to the adjacent one (reply %s)" % v)
 
 # None for an image skips its adjacent pack (Alpha.iso = none in the card's trans.txt).
-a = {"SAROO/ISO/Alpha.eng": dpack_bytes(did=DIDA, seed=41)}
+a = {"SAROO/ISO/Alpha.lang": dpack_bytes(did=DIDA, seed=41)}
 v = disc_call(a, **nolist)
 check(v == 0, "Alpha's adjacent pack is skipped: its saved choice is none (%s)" % v)
 v = disc_call(dict(a, **{"SAROO/trans.txt": b"# no choices\n"}), **nolist)
 check(v == 1 and sdram(0x800000, 16) == pattern(64, 41)[:16], "the same pack loads once the none is gone (%s)" % v)
-v = disc_call(dict(a, **{"SAROO/ISO/Zeta.eng": dpack_bytes(did=DIDA, seed=42)}), **nolist)
+v = disc_call(dict(a, **{"SAROO/ISO/Zeta.lang": dpack_bytes(did=DIDA, seed=42)}), **nolist)
 check(v == 1 and sdram(0x800000, 16) == pattern(64, 42)[:16], "none skips only Alpha: Zeta's adjacent pack is found (%s)" % v)
 
 # Refusals: product, version, no DISC, corrupt, bad DISC length, bad ENTR. Always reply 0, nothing active.
@@ -2139,7 +2224,7 @@ n0 = m.console.count(b"trans: loaded")
 ss(MC_HELLO)
 ss(MC_LIST)
 ok, v = ss(MC_MOUNT, 1)
-check(ok and v == 0x3000 | MOUNT_PACK, "Test Game mounts with MOUNT_PACK after a disc load (%#x)" % v)
+check(ok and v & ~MOUNT_VERIFY == 0x3000 | MOUNT_PACK, "Test Game mounts with MOUNT_PACK after a disc load (%#x)" % v)
 ok, v = ss(MC_PACK)
 run_for(50)
 tail = bytes(m.console[m.console.rindex(b"menu: pack check"):]).split(b"\n")[0].strip()

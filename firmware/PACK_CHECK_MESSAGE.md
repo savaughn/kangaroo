@@ -60,7 +60,7 @@ Answers from the code:
   for the cart mode, and `game_cart` is stored before the bits are added.
   `MOUNT_PACK` is not set for a ROM-cartridge game.
 - **Pack lookup:** `trans_pack_exists()` (`mcu/trans.c`) does `f_stat` on the
-  `.eng` beside the image, then on `/SAROO/TRANS/<id>_<version>.eng` (this one
+  `.lang` beside the image, then on `/SAROO/TRANS/<id>_<version>.lang` (this one
   reads sector 150 for the IP version). It validates nothing, so a pack that
   fails the check still shows the message and then boots unmodified.
 - **`boot()` and the fallback:** `pack_run()` does `trans_load()`,
@@ -107,8 +107,8 @@ Answers from the code:
   `trans_load`/`trans_load_file` and `disc_region_arm()` itself in
   `saroo_power_on()`. It doesn't use `boot()` or the new command, so it is
   unchanged. `emu/mednafen/build.sh` builds; one game (Amagi Shien) ran for
-  12 s. No `.eng` pack was present in `~/saturn-scratch`, so no pack run was done.
-- **`fwtest.py`** checks `MOUNT_PACK` (set only for the game with a `.eng`
+  12 s. No pack was present in `~/saturn-scratch`, so no pack run was done.
+- **`fwtest.py`** checks `MOUNT_PACK` (set only for the game with a pack
   file; the test card's file is not a valid pack), that `MC_PACK` then `MC_BOOT`
   (plain and `BOOT_CART`) loads once, that `MC_BOOT` alone still loads, and that a
   new mount clears the flag. It counts the `menu: pack check` console line.

@@ -465,6 +465,7 @@ static void read_1st(void)
 #endif
 	if(pack_job){
 		int r = pack_apply(pack_job);
+		PACKLOG_P->apply = r;
 #ifdef BOOT_PROBE
 		PROBE->pack = r;
 #else

@@ -705,8 +705,8 @@ void saroo_power_on(void)
 	if(disc_open(cfg.image)<0)
 		printk("saroo: no disc\n");
 	memset(host_pack, 0, sizeof(host_pack));
-	if(cfg.eng && *cfg.eng)
-		trans_load_file(cfg.eng);
+	if(cfg.pack && *cfg.pack)
+		trans_load_file(cfg.pack);
 	else
 		trans_load(cfg.image);
 	disc_region_arm();

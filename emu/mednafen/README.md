@@ -54,6 +54,7 @@ patch -p1 -d mednafen-1.32.1 < patches/mednafen-1.32.1-saroo.patch
 | `--region R` | Console region (`jp`, `na`, `eu`, `kr`, `tw`, `as`, `br`, `la`); also hands the firmware that area code, as the menu's `MC_AREA` does, so the region-free IP patch runs. `MDFN_SS_CDB_AREA=0` turns the patch off (the BIOS then rejects foreign discs). |
 | `--cart auto\|none\|backup\|…` | Mednafen's `ss.cart` (default auto) |
 | `--cart-rom F` | ROM for `--cart ar4mp` (Mednafen's `ss.cart.satar4mp_path`), loaded at CS0 like a cartridge program |
+| `--pack F` | Load translation pack F (`--backend saroo`). Without it, the pack next to the cue is used, as on the cart: `Game.lang`. |
 | `--dump ADDR:LEN:FILE` | At the end of the run, write Saturn memory to FILE (work RAM, or the SAROO window at `0x02800000` with `--backend saroo`). Repeatable. |
 | `--load ADDR:FILE[@T]` | Write FILE into work RAM at emulated time T (default 0). The BIOS clears work RAM while it starts, so data a test cartridge needs goes in after about 5 s: `@6`. Repeatable. |
 | `-v` | Mednafen's own messages |

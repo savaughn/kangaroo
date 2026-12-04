@@ -88,6 +88,8 @@
 #define CLOG_KEEP  500
 #define CLOG_ESIZE 28
 #define STUB_ADDR  0x060ff000
+#define DISCLOG_ADDR  0x223e0000   /* the last failed disc's log line: disc_fail */
+#define DISCLOG_MAGIC 0x44534346
 
 extern char boot_stub[], boot_stub_end[];
 void pad_init(void);
@@ -453,6 +455,7 @@ static void handover(int flags, int ctrl)
 {
 	if(autostarting)
 		flags |= BOOT_AUTO;
+	*(volatile u32 *)DISCLOG_ADDR = 0;      /* this boot's log is not that disc's */
 	video_blank();
 	void (*stub)(int, int) = (void *)STUB_ADDR;
 	memcpy((void *)STUB_ADDR, boot_stub, boot_stub_end-boot_stub);
@@ -467,28 +470,90 @@ static void trace(int step, int v)
 	ss_call(MC_TRACE, (step<<12) | (v&0xfff));
 }
 
+/* cancel 1: any press gives up. cancel 2: a new press does, not the one still
+ * held from the button that led here. */
+static int dw_cancel, dw_armed;
+
+static int dw_stop(void)
+{
+	int p = pad_read();
+	if(dw_cancel==2){
+		if(p==0) dw_armed = 1;              /* -1 is "no new reading", not a release */
+		else if(p>0 && dw_armed) return 1;
+		return 0;
+	}
+	return p>0;
+}
+
+/* Waits for the drive to settle (cdboot_drive_wait); returns its status, or -1
+ * if a button gave up. */
 static int drive_wait(int ms, int cancel)
 {
-	int s, armed = 0;
-	reset_timer();
-	while(1){
-		/* cancel 2: a new press cancels, not the one still held from the button
-		 * that led here. */
-		int p = cancel? pad_read() : 0;
-		if(cancel==2){
-			if(p==0) armed = 1;             /* -1 is "no new reading", not a release */
-			else if(p>0 && armed) return -1;
-		}else if(cancel && p>0)
-			return -1;
-		s = cdboot_drive_status();
-		/* Only a real answer ends the wait. Just after CDON the block is still in
-		 * reset: its registers read as junk and a command gets no reply (0xff),
-		 * which used to end this at once as "not ready". */
-		if(s==STATUS_PAUSE || s==STATUS_STANDBY || s==STATUS_PLAY || s==STATUS_OPEN || s==STATUS_NODISC)
-			return s;
-		if(TICK2MS(get_timer())>ms)
-			return s;
+	dw_cancel = cancel;
+	dw_armed = 0;
+	return cdboot_drive_wait(ms, cancel? dw_stop : NULL);
+}
+
+/*
+ * A disc that fails before MC_BOOT leaves nothing in the boot log: the MCU sees
+ * none of the real drive's traffic, and the trace steps only go out with MC_BOOT.
+ * So the failure is written there itself: where, the message, the answers of
+ * cdboot_auth and cdboot_read_ip (-99 not reached) and the statuses of the wait
+ * and of the read as ms:status. The line is kept in cart SDRAM too, because the MC_HELLO after a
+ * Reset rewrites the file; _main appends it again (disc_fail_again).
+ */
+#define DISCLOG_TEXT  ((char *)(DISCLOG_ADDR+4))
+static int disc_auth = -99, disc_ip = -99;
+
+static void disc_fail_clear(void)
+{
+	*(volatile u32 *)DISCLOG_ADDR = 0;
+	disc_auth = disc_ip = -99;
+}
+
+static char *disc_fail(char *where, char *msg)
+{
+	char *p = DISCLOG_TEXT;
+
+	snprintf(p, 160, "disc: %s: %s; auth %d ip %d; status", where, msg, disc_auth, disc_ip);
+	for(int i=0; i<cdboot_wait_n; i++){
+		p += strlen(p);
+		snprintf(p, 16, " %d:%02x", cdboot_wait_log[i].ms, cdboot_wait_log[i].st);
 	}
+	if(disc_ip!=-99){
+		strcpy(p+strlen(p), "; read");
+		for(int i=0; i<cdboot_read_n; i++){
+			p += strlen(p);
+			snprintf(p, 16, " %d:%02x", cdboot_read_log[i].ms, cdboot_read_log[i].st);
+		}
+	}
+	strcpy(p+strlen(p), "\r\n");
+	*(volatile u32 *)DISCLOG_ADDR = DISCLOG_MAGIC;
+	strcpy((char *)MSG_ADDR, DISCLOG_TEXT);
+	ss_call(MC_DIAG, 0);
+	return msg;
+}
+
+static void disc_fail_again(void)
+{
+	if(*(volatile u32 *)DISCLOG_ADDR!=DISCLOG_MAGIC)
+		return;
+	DISCLOG_TEXT[400] = 0;
+	strcpy((char *)MSG_ADDR, DISCLOG_TEXT);
+	ss_call(MC_DIAG, 0);
+}
+
+/* After the Reset that ended a disc's game: what its pack lookup came to. */
+static void pack_report(void)
+{
+	if(PACKLOG_P->magic!=PACKLOG_MAGIC)
+		return;
+	PACKLOG_P->magic = 0;
+	PACKLOG_P->id[16] = 0;
+	snprintf((char *)MSG_ADDR, 200, "pack: disc [%s] ip crc %08x; lookup %d, pack %08x, apply %d\r\n",
+		(char *)PACKLOG_P->id, (unsigned)PACKLOG_P->disc_crc, (int)PACKLOG_P->why,
+		(unsigned)PACKLOG_P->pack_crc, (int)PACKLOG_P->apply);
+	ss_call(MC_DIAG, 0);
 }
 
 static u32 le32_at(const u8 *p)
@@ -505,16 +570,35 @@ static const PACKJOB *disc_pack(void)
 {
 	static PACKJOB job;
 	u8 *m = (u8 *)MSG_ADDR;
+	int r;
 
+	PACKLOG_P->magic = PACKLOG_MAGIC;
+	PACKLOG_P->apply = 0xff;
+	PACKLOG_P->pack_crc = 0;
+	PACKLOG_P->disc_crc = boot_crc(CDBOOT_IP, 16*2048);
+	memcpy((void *)PACKLOG_P->id, CDBOOT_IP+0x20, 16);
+	PACKLOG_P->id[16] = 0;
+	PACKLOG_P->why = 1;
 	if(!savemem_supported())
 		return NULL;
+	PACKLOG_P->why = 2;
 	if(ss_call(MC_DISC_PACKS, 2)==0)
 		return NULL;
 	memcpy(m, CDBOOT_IP+0x20, 16);
-	if(ss_call(MC_PACK_DISC, 0)!=1)
+	/* The IP CRC too, low byte first as MTCH stores it: a pack for several pressings
+	 * (VARS) is matched on it. Argument 1 says it is there; an older MCU ignores both. */
+	for(int i=0; i<4; i++)
+		m[16+i] = PACKLOG_P->disc_crc>>(8*i);
+	PACKLOG_P->why = 3;
+	if((r = ss_call(MC_PACK_DISC, 1))!=1){
+		PACKLOG_P->pack_crc = r;
 		return NULL;
-	if(boot_crc(CDBOOT_IP, 16*2048)!=le32_at(m+16))
+	}
+	PACKLOG_P->why = 4;
+	PACKLOG_P->pack_crc = le32_at(m+16);
+	if(PACKLOG_P->disc_crc!=PACKLOG_P->pack_crc)
 		return NULL;
+	PACKLOG_P->why = 0;
 	job.crc = le32_at(m+20);
 	job.size = le32_at(m+28);
 	job.entry = le32_at(m+32+8);
@@ -532,27 +616,28 @@ static const PACKJOB *disc_pack(void)
  */
 static char *drive_boot(int cancel)
 {
+	disc_fail_clear();
 	int s = drive_wait(15000, cancel);
 	trace(1, s);
 	if(s<0)
 		return "";
 	if(s==STATUS_OPEN || s==STATUS_NODISC)
-		return "No disc in the drive";
+		return disc_fail("boot", "No disc in the drive");
 	if(s!=STATUS_PAUSE && s!=STATUS_STANDBY && s!=STATUS_PLAY)
-		return "The drive isn't ready";
+		return disc_fail("boot", "The drive isn't ready");
 
-	int auth = cdboot_auth();
+	int auth = disc_auth = cdboot_auth();
 	trace(2, auth);
 	if(auth==1){
 		trace(5, 1);
 		handover(BOOT_REAL_DISC, CS0_RAM4M);
 	}
 	if(auth!=2 && auth!=4)
-		return "Not a Saturn disc";
-	int r = cdboot_read_ip();
+		return disc_fail("boot", "Not a Saturn disc");
+	int r = disc_ip = cdboot_read_ip();
 	trace(3, r);
 	if(r)
-		return "Not a Saturn disc, or can't read it";
+		return disc_fail("boot", "Not a Saturn disc, or can't read it");
 	int ok = cdboot_area_ok(CDBOOT_IP, console_area);
 	trace(4, ok);
 	/* A pack for this disc comes before the reset: nothing of ours survives that. */
@@ -582,6 +667,7 @@ static char *drive_boot(int cancel)
 	r = hook? hook_boot(saves, job) : cdboot_boot(console_area);
 	static char err[48];
 	snprintf(err, sizeof(err), "The BIOS refused the disc (%d)", r);
+	disc_fail("boot", err);
 	/* The screen was blanked for the boot: say why, then redraw the menu. */
 	conio_init();
 	conio_message(err);
@@ -1059,6 +1145,7 @@ static void cd_refresh(int cancel)
 {
 	cd_checked = 1;
 	cd_ready = 0;
+	disc_fail_clear();
 	cdboot_drive_on();
 	/* The A press that chose Refresh is still held when this starts, and it used to
 	 * cancel the wait at once ("no disc / not ready" every time): 0 can't be
@@ -1073,8 +1160,8 @@ static void cd_refresh(int cancel)
 		/* The CD block hands over no data sector of a disc it has not checked, and
 		 * CDON clears that check: without this the header never came (-3 on a
 		 * console, the drive ready). drive_boot does the same before its read. */
-		cdboot_auth();
-		if(cdboot_read_ip()==0){
+		disc_auth = cdboot_auth();
+		if((disc_ip = cdboot_read_ip())==0){
 			char *ip = (char *)CDBOOT_IP;
 			int n=0;
 			while(n<63 && ip[0x60+n] && (u8)ip[0x60+n]>=32 && (u8)ip[0x60+n]<127){ cd_title[n]=ip[0x60+n]; n++; }
@@ -1088,6 +1175,8 @@ static void cd_refresh(int cancel)
 			cd_ready=1;
 		}
 	}
+	if(!cd_ready)
+		disc_fail("read", cd_status_value==STATUS_OPEN? "tray open" : "no disc or not ready");
 }
 
 static int cd_handle(int ctrl)
@@ -1766,6 +1855,8 @@ int _main(void)
 #ifdef BOOT_PROBE
 	probe_report();
 #endif
+	disc_fail_again();
+	pack_report();
 	/* Holding exactly L and R at start-up boots the last game played, and
 	 * skips the disc check below. */
 	int pad = pad_held();

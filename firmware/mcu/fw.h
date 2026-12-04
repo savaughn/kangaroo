@@ -127,7 +127,7 @@
 #define MC_GAME_TRANS 0x011d   /* arg game index | mode<<9 (0 inherit, 1 enabled, 2 disabled, 3 query); reply override or negative */
 #define SHOT_BYTES    (320*240)
 #define SHOT_FILE_BYTES (54+1024+SHOT_BYTES)
-#define MC_PACK_DISC  0x0115   /* the physical disc's 16 product and version bytes at MSG_ADDR. Loads its pack's BLOB; reply 1 with MTCH and ENTR at MSG_ADDR, 0 no pack, -1 unknown command (old MCU) */
+#define MC_PACK_DISC  0x0115   /* the physical disc's 16 product and version bytes at MSG_ADDR; with argument 1 its IP CRC follows, 4 bytes low first, and must match too. Loads its pack's BLOB; reply 1 with the matching MTCH and ENTR at MSG_ADDR, 0 no pack, -1 unknown command (old MCU) */
 #define MC_SV_FLUSH   0x0114   /* the Saturn changed the image at SV_ADDR: write it to the SD card; reply 0, -1 failed or none mounted */
 #define FW_APP        1
 #define FW_SS         2
@@ -231,9 +231,9 @@ void disc_region_arm(void);             /* after trans_load: region-free IP */
 
 /* Translation packs. A failed load leaves the disc path untouched. */
 #define TP_MAX   16     /* packs the picker lists */
-#define TP_ADJ   1      /* TPACK kind: the .eng next to the image */
+#define TP_ADJ   1      /* TPACK kind: the pack next to the image */
 #define TP_FILE  2      /* the file in /SAROO/TRANS */
-#define TP_SD    3      /* a named .eng in the image's directory */
+#define TP_SD    3      /* a named pack in the image's directory */
 typedef struct { u8 kind; char name[63]; } TPACK;
 typedef struct {
 	int n, capped, cur;  /* cur: 0 Automatic, 1 None, 2+i pack i */
@@ -249,7 +249,7 @@ void trans_reset(void);
 int  trans_load(const char *image_path);
 int  trans_needs_verify(const char *image_path);
 int  trans_load_file(const char *pack_path);
-int  trans_load_disc(const char *image, const u8 *id);
+int  trans_load_disc(const char *image, const u8 *id, int len);
 int  trans_pack_exists(const char *image_path);
 int  trans_replaced(void);
 void trans_patch_sector(u32 fad, u8 *raw);

@@ -159,7 +159,7 @@ static bool Saroo_Init(void)
  memset(&c, 0, sizeof(c));
  c.image = image_s.c_str();
  c.fast = CDB_Env("MDFN_SS_CDB_FAST") ? atoi(CDB_Env("MDFN_SS_CDB_FAST")) : 0;
- c.eng = CDB_Env("MDFN_SS_CDB_ENG");
+ c.pack = CDB_Env("MDFN_SS_CDB_PACK");
  c.exti_latency_ns = CDB_Env("MDFN_SS_CDB_LATENCY_NS") ? atoi(CDB_Env("MDFN_SS_CDB_LATENCY_NS")) : 2000;
  c.log_level = CDB_Env("MDFN_SS_CDB_FWLOG") ? atoi(CDB_Env("MDFN_SS_CDB_FWLOG")) : 1;
  c.set_irq = Saroo_SetIRQ;

@@ -13,7 +13,7 @@ typedef struct { u32 magic, key, size, date_time, checksum, record_crc; } VERIFY
 static int verify_record(const char *path, const FILINFO *info, int write, u32 *checksum);
 
 typedef struct { u32 off, len; } SECTION;
-static SECTION mtch, blob, entr, cues, filesec, discsec, xtndsec;
+static SECTION mtch, blob, entr, cues, filesec, discsec, xtndsec, varssec;
 static int active;
 /* Stays open while a pack with replacement sectors is active. */
 static FIL pack_fp;
@@ -97,6 +97,7 @@ void trans_reset(void)
 	memset(&filesec, 0, sizeof(filesec));
 	memset(&discsec, 0, sizeof(discsec));
 	memset(&xtndsec, 0, sizeof(xtndsec));
+	memset(&varssec, 0, sizeof(varssec));
 	disc_extend(0);
 	cue_count=0;
 	file_count=0;
@@ -215,14 +216,20 @@ static int identity_ok(const u8 *m, const u8 *e, ENTRY *en, int cache)
  * sectors and the BLOB copy: nothing stays open or armed afterwards. With disc_id, for
  * a physical disc (REAL_DISC_PACKS.md): the product and version are the only check here
  * and the pack must have a DISC section. The Saturn checks the rest, with MTCH and ENTR
- * at MSG_ADDR. The BLOB stays, and nothing else: the MCU serves no sectors. */
+ * at MSG_ADDR. The BLOB stays, and nothing else: the MCU serves no sectors.
+ * disc_id_len is 16, or 20 when the menu also sent the IP CRC, in MTCH's byte order. The
+ * pack's MTCH is tried first, then each record of a VARS section (one pack for several
+ * pressings or discs): the first whose leading bytes equal the disc's is the one returned,
+ * and its index goes to the variant word in the BLOB. */
 static const u8 *disc_id;
+static int disc_id_len;
 
 static int trans_open(const char *path, int list_only)
 {
 	u32 started=now_us();
-	u8 hdr[12], row[12], m[32], e[24], b[8], cr[8];
+	u8 hdr[12], row[12], m[56], *e=m+32, b[8], cr[8];
 	u32 file_size, count, version, blob_size, verified_crc=0xffffffffu, cached_crc=0;
+	u32 variant=0, vword=0xffffffffu;
 	FILINFO finfo;
 	ENTRY en;
 	int ok = -1;
@@ -257,6 +264,7 @@ static int trans_open(const char *path, int list_only)
 		if(!memcmp(row, "CUES", 4)) cues=s;
 		if(!memcmp(row, "DISC", 4)) discsec=s;
 		if(!memcmp(row, "XTND", 4)) xtndsec=s;
+		if(!memcmp(row, "VARS", 4)) varssec=s;
 		/* Version 2 replaces FILE with FMAP; version 1 ignores FMAP as unknown. */
 		if(!memcmp(row, "FILE", 4)){
 			if(version!=1) goto done;
@@ -315,7 +323,20 @@ static int trans_open(const char *path, int list_only)
 		}
 	}
 	if(disc_id){
-		if(discsec.len!=4 || memcmp(m, disc_id, 16) || !entry_ok(m, e, &en)) goto done;
+		u32 n=0, i=0;
+		if(discsec.len!=4) goto done;
+		if(varssec.len){
+			if(varssec.len<8 || !read_at(&pack_fp, varssec.off, cr, 8)) goto done;
+			vword=le32(cr);
+			n=le32(cr+4);
+			if(n>16 || varssec.len!=8+n*56 ||
+			   (vword!=0xffffffffu && (blob_size<4 || vword>blob_size-4))) goto done;
+		}
+		while(memcmp(m, disc_id, disc_id_len)){
+			if(i>=n || !read_at(&pack_fp, varssec.off+8+i*56, m, 56)) goto done;
+			variant=i++;
+		}
+		if(!entry_ok(m, e, &en)) goto done;
 	}else if(!identity_ok(m, e, &en, list_only)) goto done;
 	entry_fad = en.fad;
 	/* XTND: sectors appended to track 1 (SD images only). Applied before the
@@ -348,15 +369,18 @@ static int trans_open(const char *path, int list_only)
 		pos+=n;
 	}
 	if(disc_id){
-		u32 word;
-		/* All ones: a pack whose code doesn't ask which boot it is. */
-		if(!read_at(&pack_fp, discsec.off, &word, 4) ||
-		   !read_at(&pack_fp, mtch.off, (void *)MSG_ADDR, 32) ||
-		   !read_at(&pack_fp, entr.off, (void *)(MSG_ADDR+32), 24)) goto done;
-		if(word!=0xffffffffu){
-			if(blob_size<4 || word>blob_size-4) goto done;
-			cue_offset = 0;
-			cue_word(word, 1);
+		u32 word, v=1;
+		/* All ones: a pack whose code doesn't ask which boot it is, or which variant. */
+		if(!read_at(&pack_fp, discsec.off, &word, 4)) goto done;
+		memcpy((void *)MSG_ADDR, m, 56);
+		cue_offset = 0;
+		for(int k=0; k<2; k++){
+			if(word!=0xffffffffu){
+				if(blob_size<4 || word>blob_size-4) goto done;
+				cue_word(word, v);
+			}
+			word = vword;
+			v = variant;
 		}
 		list_only = 1;
 	}
@@ -381,31 +405,35 @@ done:
 	return ok;
 }
 
-/* Called with a concrete pack name, also by the emulator's --eng path. */
+/* Called with a concrete pack name, also by the emulator's --pack path. */
 int trans_load_file(const char *path)
 {
 	return trans_open(path, 0);
 }
 
-/* The SD-card fallback name from the IP's product ID and exact version, at id. */
-static void id_pack_path(const u8 *id, char *path)
+/* A pack's file name ends in .lang, whatever language it holds. */
+#define PACK_EXT ".lang"
+
+/* The SD-card fallback name from the IP's product ID and exact version, at id; with
+ * ver 0 the product ID alone, the name of a pack for every pressing it lists (VARS). */
+static void id_pack_path(const u8 *id, char *path, int ver)
 {
 	int p=0;
 	const char *prefix="/SAROO/TRANS/";
 	while(*prefix) path[p++]=*prefix++;
-	for(int i=0; i<10 && p<PATH_LEN-12; i++)
+	for(int i=0; i<10 && p<PATH_LEN-13; i++)
 		if(id[i]!=' ') path[p++]=id[i];
-	path[p++]='_';
-	for(int i=0; i<6 && p<PATH_LEN-5; i++)
+	if(ver) path[p++]='_';
+	for(int i=0; ver && i<6 && p<PATH_LEN-6; i++)
 		if(id[10+i]!=' ') path[p++]=id[10+i];
-	strcpy(path+p, ".eng");
+	strcpy(path+p, PACK_EXT);
 }
 
 static int sd_pack_path(char *path)
 {
 	if(!disc.id[0]) return -1;
 	if(disc_read(150, sector)) return -1;
-	id_pack_path(sector+(sector[15]==2?24:16)+0x20, path);
+	id_pack_path(sector+(sector[15]==2?24:16)+0x20, path, 1);
 	return 0;
 }
 
@@ -414,13 +442,13 @@ static int image_pack_path(const char *image_path, char *path)
 	int n=strlen(image_path);
 	if(n<=4 || n+1>=PATH_LEN) return -1;
 	strcpy(path, image_path);
-	strcpy(path+n-4, ".eng");
+	strcpy(path+n-4, PACK_EXT);
 	return 0;
 }
 
 /* The saved choice for each game: /SAROO/trans.txt, one "key = value" line per
  * game. The key is the image path below /SAROO/ISO/. The value is "none", "adjacent"
- * (the matching-basename .eng), "sd:<filename>" beside the image, or a legacy
+ * (the matching-basename pack), "sd:<filename>" beside the image, or a legacy
  * pack name in /SAROO/TRANS/. A game with no
  * valid line is Automatic. Malformed lines are ignored and kept when the file is
  * rewritten. The file is written whole to trans.tmp and renamed over trans.txt. */
@@ -573,9 +601,9 @@ static int ieq(const char *a, int al, const char *lit)
 	return 1;
 }
 
-static int ends_eng(const char *n, int len)
+static int ends_pack(const char *n, int len)
 {
-	return len>4 && ieq(n+len-4, 4, ".eng");
+	return len>5 && ieq(n+len-5, 5, PACK_EXT);
 }
 
 /* A value's kind, with a pack name copied to name; -1 if it isn't valid. */
@@ -586,7 +614,7 @@ static int choice_kind(const char *v, int vl, char *name)
 	if(ieq(v, vl, "adjacent")) return CH_ADJ;
 	int sd = vl>3 && ieq(v, 3, "sd:");
 	if(sd){ v+=3; vl-=3; }
-	if(vl>PACK_NAME || !ends_eng(v, vl) || v[0]=='.') return -1;
+	if(vl>PACK_NAME || !ends_pack(v, vl) || v[0]=='.') return -1;
 	for(int i=0; i<vl; i++)
 		if((u8)v[i]<0x20 || v[i]=='/' || v[i]=='\\' || v[i]==':' || v[i]=='=') return -1;
 	memcpy(name, v, vl);
@@ -743,27 +771,33 @@ int trans_load(const char *image_path)
 	return trans_load_file(path);
 }
 
-/* A physical disc's pack: image NULL for /SAROO/TRANS/, otherwise the .eng next to that
- * image, unless its saved choice is None. id is the IP's 16 product and version bytes.
- * 0 loaded: MTCH and ENTR are at MSG_ADDR. */
-int trans_load_disc(const char *image, const u8 *id)
+/* A physical disc's pack: image NULL for /SAROO/TRANS/ (<product>_<version>.lang, then
+ * <product>.lang), otherwise the pack next to that image, unless its saved choice is None.
+ * id is the IP's 16 product and version bytes, then the IP CRC if len is 20.
+ * 0 loaded: the matching MTCH and ENTR are at MSG_ADDR. */
+int trans_load_disc(const char *image, const u8 *id, int len)
 {
 	char path[PATH_LEN], name[PACK_NAME+1];
 	FILINFO fno;
-	int r;
+	int r, ver=1;
 	int override=image? trans_override_get(image) : 0;
 	if(override==2) return -1;
-	if(image){
-		if(image_pack_path(image, path)) return -1;
-	}else
-		id_pack_path(id, path);
-	fs_lock();
-	r = f_stat(path, &fno);
-	fs_unlock();
-	if(r!=FR_OK || (image && override!=1 && choice_lookup(image, name)==CH_NONE)) return -1;
-	disc_id = id;
-	r = trans_open(path, 0);
-	disc_id = NULL;
+	do{
+		if(image){
+			if(image_pack_path(image, path)) return -1;
+		}else
+			id_pack_path(id, path, ver);
+		fs_lock();
+		r = f_stat(path, &fno);
+		fs_unlock();
+		if(r==FR_OK && image && override!=1 && choice_lookup(image, name)==CH_NONE) return -1;
+		if(r==FR_OK){
+			disc_id = id;
+			disc_id_len = len;
+			r = trans_open(path, 0);
+			disc_id = NULL;
+		}
+	}while(r && !image && ver--);
 	return r;
 }
 
@@ -846,7 +880,7 @@ int trans_pick_list(const char *image_path, TPICK *t)
 			fs_lock(); i=f_readdir(&d,&lf)==FR_OK && lf.fname[0]; fs_unlock();
 			if(!i) break;
 			int len=strlen(lf.fname);
-			if((lf.fattrib&AM_DIR) || !ends_eng(lf.fname,len) || len>PACK_NAME || slash+len>=PATH_LEN) continue;
+			if((lf.fattrib&AM_DIR) || !ends_pack(lf.fname,len) || len>PACK_NAME || slash+len>=PATH_LEN) continue;
 			char candidate[PACK_NAME+1];
 			if(choice_kind(lf.fname,len,candidate)!=CH_NAMED) continue;
 			strcpy(path,image_path); strcpy(path+slash,lf.fname);

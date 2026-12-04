@@ -39,14 +39,17 @@ W=~/Projects/roo.lang/games/wachenroeder/runtime
 D=~/Projects/roo.lang/build/wachenroeder/draft-24
 python3 cartpack.py compile -o build/wach/wach_cart.elf $W/boot.c $W/hook.c $W/hook.S $D/sections.c
 python3 cartpack.py build -o build/wach/PACKS.BIN \
-    --pack $D/wachenroeder.eng build/wach/wach_cart.elf "Wachenroeder (draft-24)"
+    --pack $D/wachenroeder.lang build/wach/wach_cart.elf "Wachenroeder (draft-24)"
 make disc PACKS=build/wach/PACKS.BIN  # build/Cart Loader.iso + .cue (MODE1/2048)
 ```
 
+No pack file name goes onto the CD: `PACKS.BIN` holds each pack's product ID,
+version and title.
+
 `cartpack.py compile` links a pack's sources at `0x02400000` with roo.lang's SDK
-start-up and flags. `build` takes the `.eng` for `MTCH`, `ENTR` and `DISC`, refuses
+start-up and flags. `build` takes the pack for `MTCH`, `ENTR` and `DISC`, refuses
 a pack that needs `FILE`, `FMAP`, `CUES` or `PTCH` (only the SAROO can serve those),
-and refuses an ELF whose BLOB size or boot record offset differs from the `.eng`'s.
+and refuses an ELF whose BLOB size or boot record offset differs from the pack's.
 For Wachenröder draft-24, the two BLOBs differ in 336 words, each an address moved
 by exactly `0x400000`.
 

@@ -110,6 +110,48 @@ int cdboot_drive_status(void)
 	return cd_status();
 }
 
+/* The statuses of the last wait and of the last IP read, for the boot log
+ * (menu.c, disc_fail). */
+CDWAIT cdboot_wait_log[CDBOOT_WAIT_MAX];
+int cdboot_wait_n;
+CDWAIT cdboot_read_log[CDBOOT_WAIT_MAX];
+int cdboot_read_n;
+
+/* A status and its time, if it differs from the last one noted in that log. */
+static void note(CDWAIT *log, int *n, int s)
+{
+	if(*n && log[*n-1].st==s)
+		return;
+	if(*n<CDBOOT_WAIT_MAX){
+		log[*n].ms = TICK2MS(get_timer());
+		log[*n].st = s;
+		*n += 1;
+	}
+}
+
+/* Waits up to ms for the drive to settle; returns its status. stop, if given,
+ * is polled and ends the wait with -1. */
+int cdboot_drive_wait(int ms, int (*stop)(void))
+{
+	int s;
+
+	cdboot_wait_n = 0;
+	reset_timer();
+	while(1){
+		if(stop && stop())
+			return -1;
+		s = cdboot_drive_status();
+		note(cdboot_wait_log, &cdboot_wait_n, s);
+		/* Only a real answer ends the wait. Just after CDON the block is still in
+		 * reset: its registers read as junk and a command gets no reply (0xff),
+		 * which used to end this at once as "not ready". */
+		if(s==STATUS_PAUSE || s==STATUS_STANDBY || s==STATUS_PLAY || s==STATUS_OPEN || s==STATUS_NODISC)
+			return s;
+		if(TICK2MS(get_timer())>ms)
+			return s;
+	}
+}
+
 /******************************************************************************/
 /* JHL auth hack
  *
@@ -265,10 +307,21 @@ static void area_patch(u8 *ip, int area)
 
 #define IP_BUF CDBOOT_IP
 
-/* Reads the 16 IP sectors from FAD 150 into IP_BUF. */
+/* Play FAD 150, 16 sectors. */
+static int play_ip(void)
+{
+	return cd_cmd(0, 0x1080, 150, 0x0080, 16, NULL);
+}
+
+/* Reads the 16 IP sectors from FAD 150 into IP_BUF. 0, or: -1 the play was not
+ * taken, -2 the tray opened or the disc went, -3 no 16 sectors in 8 s, -4 no data
+ * transfer, -5 not a Saturn header, -6 a fatal drive error, -7 read errors. The
+ * statuses seen while waiting are left in cdboot_read_log. */
 int cdboot_read_ip(void)
 {
-	int n = 0;
+	int n = 0, replays = 0;
+
+	cdboot_read_n = 0;
 
 	*(u32 *)0x06000278 = 0;
 	*(u32 *)0x0600027c = 0;
@@ -277,8 +330,15 @@ int cdboot_read_ip(void)
 	cd_end_trans();
 	cd_cmd(HIRQ_ESEL, 0x48fc, 0, 0, 0, NULL);      /* reset all selectors */
 	cd_set_size(0);
+	/* Initialize CD system as the BIOS does before its own read: ECC 5 times, 15
+	 * read retries, the rest as it is. CDON leaves the block at its defaults, and
+	 * without this a sector that does not read cleanly the first time ends the
+	 * play. On a console (2026-11-30) Sakura Taisen 2 and Grandia, which the
+	 * console boots on its own, failed here with -2: a status of 6 or more
+	 * while waiting, when RETRY (8) and ERROR (9) were counted as "no disc". */
+	cd_cmd(0, 0x0400, 0, 0, 0x050f, NULL);
 	cd_cmd(HIRQ_ESEL, 0x3000, 0, 0, 0, NULL);      /* CD device -> filter 0 */
-	if(cd_cmd(0, 0x1080, 150, 0x0080, 16, NULL))   /* play FAD 150, 16 sectors */
+	if(play_ip())
 		return -1;
 
 	/* By the clock: the count this used ran out in well under a second on a
@@ -289,8 +349,23 @@ int cdboot_read_ip(void)
 		if(cd_cmd(0, 0x5100, 0, 0, 0, &r))          /* sectors in selector 0 */
 			continue;
 		n = r.cr4;
-		if(((r.cr1>>8)&0x0f)>=STATUS_OPEN)
+		int s = (r.cr1>>8)&0x0f;
+		note(cdboot_read_log, &cdboot_read_n, s);
+		if(s==STATUS_OPEN || s==STATUS_NODISC)
 			return -2;
+		if(s==STATUS_FATAL)
+			return -6;
+		/* RETRY is the drive trying again: wait. ERROR stopped the play: start
+		 * it again, a few times. */
+		if(s==STATUS_ERROR && n<16){
+			if(++replays>4)
+				return -7;
+			cd_cmd(HIRQ_ESEL, 0x48fc, 0, 0, 0, NULL);
+			cd_cmd(HIRQ_ESEL, 0x3000, 0, 0, 0, NULL);
+			if(play_ip())
+				return -1;
+			n = 0;
+		}
 		for(int d=0; d<3000; d++)
 			__asm volatile("":::"memory");
 	}

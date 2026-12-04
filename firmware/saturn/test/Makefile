@@ -14,6 +14,14 @@ cdboot_test.bin: cdboot_test.elf
 cdboot_test.elf: $(OBJ) ldscript
 	$(CC) -nostartfiles -T ldscript $(OBJ) -lgcc -o $@
 
+# drivewait_test.bin: the menu's wait for the drive, with the tray opened and closed (see drivewait_test.c).
+drivewait_test.bin: drivewait_test.elf
+	$(OBJCOPY) -O binary -j .text -j .rodata $< $@
+	dd if=/dev/zero bs=1 count=0 seek=262144 of=$@ 2>/dev/null
+
+drivewait_test.elf: obj/crt0.o obj/sysid.o obj/drivewait_test.o obj/cdboot.o obj/hal.o obj/string.o ldscript
+	$(CC) -nostartfiles -T ldscript $(filter %.o,$^) -lgcc -o $@
+
 obj/%.o: ../%.c ../main.h | obj
 	$(CC) -c $< -o $@ $(CFLAGS)
 obj/%.o: %.c ../main.h | obj
@@ -71,7 +79,7 @@ obj/savemem_p.o: ../savemem.c ../main.h | obj
 .PRECIOUS: probe_test%.elf obj/probe_test%.o
 
 clean:
-	rm -rf obj cdboot_test.elf cdboot_test.bin bupsd_test.elf bupsd_test.bin bupsd_boot.elf bupsd_boot.bin probe_test?.elf probe_test?.bin
+	rm -rf obj cdboot_test.elf cdboot_test.bin drivewait_test.elf drivewait_test.bin bupsd_test.elf bupsd_test.bin bupsd_boot.elf bupsd_boot.bin probe_test?.elf probe_test?.bin
 
 # bupboot.bin / bupboot_hook.bin: console memory filled, then the BIOS boot or savemem.c's (see bupboot.c).
 bupboot.bin: bupboot.elf

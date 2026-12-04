@@ -36,11 +36,13 @@ __pycache__/
 *.o
 /firmware/saturn/test/cdboot_test.bin
 /firmware/saturn/test/cdboot_test.elf
+/firmware/saturn/test/drivewait_test.bin
+/firmware/saturn/test/drivewait_test.elf
 /tests/cdtiming/cdtiming.bin
 /tests/cdtiming/cdtiming.elf
 /tests/cdtiming/cdtiming.lst
 # Translation packs are built and distributed by roo.lang, not firmware.
-*.eng
+*.lang
 
 # FPGA simulation build outputs
 firmware/fpga/sim/out/
