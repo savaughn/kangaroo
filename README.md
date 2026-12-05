@@ -61,17 +61,20 @@ delete Kangaroo's two files and give SAROO's their old names.
 ### A blank card
 
 1. Format the card as FAT32 or exFAT.
-2. Make a `SAROO` folder on it, and `ISO` inside that.
-3. Copy `mcuapp.bin` and `ssfirm.bin` into the `SAROO` folder.
-4. Put games in `/SAROO/ISO`, each in its own folder as
+2. Download `kangaroo-<version>-sd.zip` from the releases page and unzip it
+   onto the card. It holds the `SAROO` folder with `mcuapp.bin`, `ssfirm.bin`,
+   empty `ISO` and `TRANS` folders, and `SSMaster.rbf` in `update`. To set
+   the card up by hand instead, make `SAROO` and `SAROO/ISO` and copy
+   `mcuapp.bin` and `ssfirm.bin` into `SAROO`.
+3. Put games in `/SAROO/ISO`, each in its own folder as
    `<Game>/game.cue` with its `.bin` files. `<Category>/<Game>/game.cue` and a
    loose `.iso` or `.cue` also work.
-5. Put a translation pack next to its game's `.cue` with the same base name
+4. Put a translation pack next to its game's `.cue` with the same base name
    (`game.cue`, `game.lang`). A pack for a real disc goes in `/SAROO/TRANS` as
    `<product-id>_<version>.lang`, or `<product-id>.lang` for a pack that
    covers several discs.
-6. Put the card in the cartridge and power on.
-7. Update the FPGA (below).
+5. Put the card in the cartridge and power on.
+6. Update the FPGA (below).
 
 Nothing else is needed on the card. `saroocfg.txt` is optional, and Kangaroo
 makes its save and settings files when it first needs them.
@@ -86,6 +89,7 @@ but install it anyway: it is the bitstream Kangaroo is tested on. Do this
 once, after Kangaroo is on the card.
 
 1. Make an `update` folder inside `SAROO` and copy `SSMaster.rbf` into it.
+   A card set up from the release zip already has it.
 2. In the Kangaroo menu, choose Start → Update FPGA now.
 3. Power cycle the console when it says the update succeeded.
 
