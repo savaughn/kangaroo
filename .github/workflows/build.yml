@@ -75,7 +75,7 @@ jobs:
 
   ssfirm:
     # toolchain/build.sh is written for macOS, like the local builds.
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
