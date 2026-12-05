@@ -31,6 +31,10 @@ export CFLAGS="-O2 -std=gnu89 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 \
 TARGET_CFLAGS="-O2"
 # Modern makeinfo can't process the 2004 texinfo sources; skip the manuals.
 MAKEFLAGS_EXTRA="MAKEINFO=true"
+# Skip fixincludes. Its self-test compiles regexes for HP-UX headers that
+# macOS 15's regex library rejects ("Regular expression too big"), and a
+# newlib cross compiler has no system headers for it to fix.
+GCC_MAKEFLAGS="STMP_FIXINC="
 
 export PATH="$PREFIX/bin:$PATH"
 
@@ -83,8 +87,8 @@ rm -rf "$BUILD/gcc" && mkdir -p "$BUILD/gcc" && cd "$BUILD/gcc"
 "$SRC/$GCC/configure" --target=$TARGET --prefix="$PREFIX" \
     --enable-languages=c --with-newlib --disable-nls --disable-shared \
     --disable-threads > configure.log
-make -j"$JOBS" $MAKEFLAGS_EXTRA CFLAGS_FOR_TARGET="$TARGET_CFLAGS" > make.log 2>&1
-make install $MAKEFLAGS_EXTRA CFLAGS_FOR_TARGET="$TARGET_CFLAGS" > install.log 2>&1
+make -j"$JOBS" $MAKEFLAGS_EXTRA $GCC_MAKEFLAGS CFLAGS_FOR_TARGET="$TARGET_CFLAGS" > make.log 2>&1
+make install $MAKEFLAGS_EXTRA $GCC_MAKEFLAGS CFLAGS_FOR_TARGET="$TARGET_CFLAGS" > install.log 2>&1
 
 echo
 "$PREFIX/bin/$TARGET-gcc" --version | head -1
