@@ -15,6 +15,8 @@ I have tested the following discs on hardware:
 - Black/Matrix
 - Sega Rally Championship
 - Magic Knight Rayearth
+- Sakura Wars 2 (Sakura Taisen 2)
+- Grandia
 
 ## Translation packs
 
@@ -22,13 +24,20 @@ I have tested the following discs on hardware:
 the tools that build packs. It's easy to build your own pack with whatever
 language or translation you prefer.
 
+Since v0.6, one pack can cover every disc of a multi-disc game, or several
+pressings of one disc, when you play from the Saturn's own drive. Name it
+`<product-id>.lang` and put it in `/SAROO/TRANS`. The loader compares the
+disc's product ID, version and boot-sector CRC with each disc the pack lists,
+and tells the pack's code which one is in the drive.
+
 Some drawbacks:
 
-- **A pack is tied to one disc version.** The loader checks the product ID,
-  version and checksums. A pack for another revision is not used, and the game
-  boots untranslated.
-- **Multi-disc games on real discs.** Keep only the pack for the disc you are
-  playing on the SD card.
+- **A pack for an SD-card game is tied to one disc image.** The loader checks
+  the product ID, version and checksums. A pack for another revision is not
+  used, and the game boots untranslated. A multi-disc game on the SD card
+  needs a pack next to each disc's `.cue`.
+- **A pack for a real disc must list that disc.** A disc whose boot sector
+  matches none of the pack's entries boots untranslated.
 
 ## Installing
 
@@ -49,10 +58,6 @@ Kangaroo's FPGA bitstream, which you flash once from the Kangaroo menu.
 Your games, saves and `saroocfg.txt` stay where they are. To go back to SAROO,
 delete Kangaroo's two files and give SAROO's their old names.
 
-Saves you made with SAROO are in `SS_SAVE.BIN`. Kangaroo saves to the console's
-own memory by default, so to keep using them choose **SD card (emulated)**
-under Start → System settings.
-
 ### A blank card
 
 1. Format the card as FAT32 or exFAT.
@@ -63,7 +68,8 @@ under Start → System settings.
    loose `.iso` or `.cue` also work.
 5. Put a translation pack next to its game's `.cue` with the same base name
    (`game.cue`, `game.lang`). A pack for a real disc goes in `/SAROO/TRANS` as
-   `<product-id>_<version>.lang`.
+   `<product-id>_<version>.lang`, or `<product-id>.lang` for a pack that
+   covers several discs.
 6. Put the card in the cartridge and power on.
 7. Update the FPGA (below).
 
@@ -95,8 +101,9 @@ you: see [Building the firmware](#building-the-firmware).
 
 - **`.lang` translation packs.** For a game on the SD card, a pack is found
   next to the game's `.cue` or `.iso`, or in `/SAROO/TRANS/`. For a disc in the
-  Saturn's own drive, it is `/SAROO/TRANS/<product-id>_<version>.lang`. The
-  extension is the same for every language. The loader checks the product and
+  Saturn's own drive, it is `/SAROO/TRANS/<product-id>_<version>.lang`, then
+  `/SAROO/TRANS/<product-id>.lang`, which can list several discs or pressings.
+  The extension is the same for every language. The loader checks the product and
   version, the boot-sector and file CRCs and the entry bytes before it uses a
   pack. A pack that fails a check is not used, and the game boots untranslated.
 - **Pick a pack per game (Z).** On a game row, Z lists Automatic, None and each
@@ -121,7 +128,10 @@ you: see [Building the firmware](#building-the-firmware).
   menu. Pressed discs for the console's area and audio CDs go through the
   stock BIOS. Foreign discs and CD-Rs are loaded by the BIOS's own loader,
   with the JHL auth hack for CD-Rs. Hold a button at power-on to reach the
-  menu instead.
+  menu instead. Since v0.6 the menu sets up the drive the way the BIOS does
+  before it reads the disc's header (ECC and read retries) and restarts a read
+  that stops on an error. Sakura Wars 2 and Grandia, which failed this read
+  in v0.5, now boot.
 - **Drive-off cart boot (`cart_boot = 1`).** Boots an SD-card game so the
   console's CD drive stays silent after the reset. Set globally or per game
   in `saroocfg.txt`.
@@ -140,7 +150,10 @@ you: see [Building the firmware](#building-the-firmware).
 - **Physical-disc translations** under Start → System settings enables or
   disables automatic matching packs for original discs. It defaults to On,
   survives power cycles, and works independently of the save destination.
-- Boot log of the CD-block commands, written to `/SAROO/fw_bootlog.txt`.
+- Boot log of the CD-block commands, written to `/SAROO/fw_bootlog.txt`. For
+  a disc in the Saturn's own drive it also records where a failed boot
+  stopped, with the drive statuses it saw, and whether a pack matched the
+  disc and, if not, why.
 - Start page **Manage saves** opens the BIOS Memory Manager over a card kept in
   `/SAROO/BACKUP/CONSOLE/`, so console saves can be copied to the SD card by
   hand. Needs the new bitstream and firmware.

@@ -265,7 +265,7 @@ was consulted.
 The save header has a name, comment, language, date and size, and no product
 ID. The card is one shared pool: any game sees every save, as on a real
 cartridge. So the MCU cannot tell from the card which game a save belongs to.
-`todo.md` says both "one `.BUP` per save" and "one `.BUP` file per game"; the
+The plan said both "one `.BUP` per save" and "one `.BUP` file per game"; the
 format allows only the first. Options, not decided:
 
 - A. Folder per game, one `.BUP` per save: `/SAROO/BACKUP/<product-id>/NAME.BUP`.
@@ -608,7 +608,7 @@ Files: `mcu/backup.c` (new), `mcu/main.c` (config, mount, menu return, poll),
 - **Limits.** Saves written since the last flush are lost if the console is
   powered off. The write is chunked but a disc read can still wait one SD
   write. The `.bak` of a save is the last version before the latest flush,
-  not a history. There is no raw card image export (`todo.md` item 9, optional
+  not a history. There is no raw card image export (an optional
   second export), left out for the size of `mcuapp.bin`.
 - **Tests** (`emu/fwtest.py`, section "backup cart"): fake FPGA registers as
   in the table above (sticky bit, write-1-clears, counter, MCU stores don't
