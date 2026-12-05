@@ -1,5 +1,5 @@
 --- newlib-1.12.0/newlib/doc/makedoc.c	2000-02-17 13:39:46
-+++ newlib-1.12.0/newlib/doc/makedoc.c	2026-12-05 01:15:00
++++ newlib-1.12.0/newlib/doc/makedoc.c	2026-12-05 01:30:00
 @@ -38,9 +38,9 @@
  #include "ansidecl.h"
  #include <stdio.h>
@@ -12,6 +12,15 @@
  
  #define DEF_SIZE 5000
  #define STACK 50
+@@ -799,7 +799,7 @@
+ }
+ 
+ 
+-DEFUN(copy_past_newline,(ptr, idx, dst),
++int DEFUN(copy_past_newline,(ptr, idx, dst),
+       string_type *ptr AND
+       unsigned int idx AND
+       string_type *dst)
 @@ -1317,11 +1317,11 @@
  		     /* Got a number, embedd the magic push number
  			function */
