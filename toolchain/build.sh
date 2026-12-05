@@ -31,10 +31,6 @@ export CFLAGS="-O2 -std=gnu89 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 \
 TARGET_CFLAGS="-O2"
 # Modern makeinfo can't process the 2004 texinfo sources; skip the manuals.
 MAKEFLAGS_EXTRA="MAKEINFO=true"
-# Skip fixincludes. Its self-test compiles regexes for HP-UX headers that
-# macOS 15's regex library rejects ("Regular expression too big"), and a
-# newlib cross compiler has no system headers for it to fix.
-GCC_MAKEFLAGS="STMP_FIXINC="
 
 export PATH="$PREFIX/bin:$PATH"
 
@@ -69,6 +65,13 @@ fetch https://sourceware.org/pub/newlib/$NEWLIB.tar.gz \
 
 extract $BINUTILS.tar.bz2  $BINUTILS binutils-2.15-clang.patch
 extract gcc-core-3.4.3.tar.bz2 $GCC  gcc-3.4.3-darwin-arm64.patch
+# Skip fixincludes. Its self-test compiles regexes for HP-UX headers that
+# macOS 15's regex library rejects ("Regular expression too big"), and a
+# newlib cross compiler has no system headers for it to fix. The top-level
+# Makefile clears MAKEOVERRIDES, so STMP_FIXINC= on the make command line
+# would not reach gcc/; blank it in gcc/Makefile.in instead.
+sed -i '' 's/^STMP_FIXINC = @STMP_FIXINC@$/STMP_FIXINC =/' "$SRC/$GCC/gcc/Makefile.in"
+grep -q '^STMP_FIXINC =$' "$SRC/$GCC/gcc/Makefile.in"
 extract $NEWLIB.tar.gz     $NEWLIB   newlib-1.12.0-makedoc.patch
 
 # newlib is built in-tree with gcc so libc.a comes out of one build.
@@ -87,8 +90,8 @@ rm -rf "$BUILD/gcc" && mkdir -p "$BUILD/gcc" && cd "$BUILD/gcc"
 "$SRC/$GCC/configure" --target=$TARGET --prefix="$PREFIX" \
     --enable-languages=c --with-newlib --disable-nls --disable-shared \
     --disable-threads > configure.log
-make -j"$JOBS" $MAKEFLAGS_EXTRA $GCC_MAKEFLAGS CFLAGS_FOR_TARGET="$TARGET_CFLAGS" > make.log 2>&1
-make install $MAKEFLAGS_EXTRA $GCC_MAKEFLAGS CFLAGS_FOR_TARGET="$TARGET_CFLAGS" > install.log 2>&1
+make -j"$JOBS" $MAKEFLAGS_EXTRA CFLAGS_FOR_TARGET="$TARGET_CFLAGS" > make.log 2>&1
+make install $MAKEFLAGS_EXTRA CFLAGS_FOR_TARGET="$TARGET_CFLAGS" > install.log 2>&1
 
 echo
 "$PREFIX/bin/$TARGET-gcc" --version | head -1
