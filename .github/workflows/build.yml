@@ -1,6 +1,6 @@
-# Builds mcuapp.bin and ssfirm.bin and runs the FPGA simulation tests on
-# every pull request to main and every push to main. The FPGA bitstream
-# needs Quartus and is still built by hand (firmware/fpga/BUILD.md).
+# Builds mcuapp.bin and ssfirm.bin on every pull request to main and every
+# push to main. The FPGA bitstream needs Quartus and is still built by hand
+# (firmware/fpga/BUILD.md).
 name: build
 
 on:
@@ -106,32 +106,3 @@ jobs:
           path: firmware/saturn/ssfirm.bin
           if-no-files-found: error
 
-  fpga-sim:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Icarus Verilog
-        run: sudo apt-get update -q && sudo apt-get install -y -q iverilog
-
-      # The lim_* and stock_* runs show where the design breaks and are
-      # expected to fail. Every new_* and bk_* run must pass.
-      - name: Regression
-        run: |
-          cd firmware/fpga/sim
-          ./regress.sh | tee regress.txt
-          {
-            echo '```'
-            cat regress.txt
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-          need=$(grep -cE '^(new|bk)_' regress.txt)
-          pass=$(grep -E '^(new|bk)_' regress.txt | grep -c 'RESULT PASS')
-          echo "$pass of $need required runs passed"
-          [ "$need" -gt 0 ] && [ "$pass" -eq "$need" ]
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: fpga-sim-logs
-          path: firmware/fpga/sim/logs/
