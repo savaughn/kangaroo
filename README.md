@@ -1,5 +1,11 @@
 # Kangaroo
 
+[![Latest release](https://img.shields.io/github/v/release/savaughn/kangaroo?include_prereleases&sort=semver&label=release)](https://github.com/savaughn/kangaroo/releases)
+[![Build](https://github.com/savaughn/kangaroo/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/savaughn/kangaroo/actions/workflows/build.yml)
+[![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE)
+[![Platform: Sega Saturn](https://img.shields.io/badge/platform-Sega%20Saturn-1f4e9c)](https://github.com/tpunix/SAROO)
+[![Downloads](https://img.shields.io/github/downloads/savaughn/kangaroo/total)](https://github.com/savaughn/kangaroo/releases)
+
 Now that I have fully embraced the era of AI slop-fest, I present to you, reader, a patch-free firmware for the [SAROO](https://github.com/tpunix/SAROO) Saturn flash cartridge. I made it to play my Japanese discs in English. Games launch through the stock BIOS with no compatibility patches to the BIOS or the game. To make that work, the cartridge updates its CD-block timings to emulate a real Saturn disc drive: true seek times, BUSY windows, sector-rate streaming, and 4.45 s authentication.
 
 The main push for this firmware is translation. Kangaroo loads compiled `.lang` translation packs built with [roo.lang](https://github.com/savaughn/roo.lang). A pack sits next to a game on the SD card, where the menu lets you pick one, or goes in `/SAROO/TRANS` for a disc in the Saturn's own drive. A pack loads into the cartridge's RAM, so translated text doesn't have to fit the original's byte sizes. Packs can draw subtitles over video, replace text rendered into video, and replace in-game text. A pack adds its own code to the game, so a translated game is the one case where Kangaroo changes game code.

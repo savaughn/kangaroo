@@ -1,0 +1,108 @@
+# Builds mcuapp.bin and ssfirm.bin on every pull request to main and every
+# push to main. The FPGA bitstream needs Quartus and is still built by hand
+# (firmware/fpga/BUILD.md).
+name: build
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # tpunix/SAROO commit whose Firm_MCU drivers firmware/mcu builds against.
+  SAROO_REF: 0905f618c02ffb7d140d8a2fba910e9b1a0c4ff0
+
+jobs:
+  mcuapp:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: SAROO checkout
+        uses: actions/checkout@v4
+        with:
+          repository: tpunix/SAROO
+          ref: ${{ env.SAROO_REF }}
+          path: SAROO
+
+      - name: Patch SAROO for GCC
+        run: git -C SAROO apply ../mcu-gcc/saroo-mcu-gcc.patch
+
+      - name: CMSIS sources
+        run: |
+          mkdir -p mcu-gcc/deps
+          cd mcu-gcc/deps
+          git clone -q --depth 1 --branch 5.6.0 --filter=blob:none --sparse \
+            https://github.com/ARM-software/CMSIS_5.git
+          git -C CMSIS_5 sparse-checkout set CMSIS/Core/Include \
+            CMSIS/RTOS2/Include CMSIS/RTOS2/RTX CMSIS/RTOS2/Source
+          git clone -q --filter=blob:none --sparse \
+            https://github.com/STMicroelectronics/cmsis_device_h7.git
+          git -C cmsis_device_h7 checkout -q 81db1ec63cdc191fae1565b772da3ea5aa29a683
+          git -C cmsis_device_h7 sparse-checkout set Include
+
+      # The same compiler as the release builds: mcuapp.bin has under 1 KB
+      # to spare, and another GCC can push it over 64 KB.
+      - name: Arm GNU Toolchain 14.2.Rel1
+        run: |
+          url=https://developer.arm.com/-/media/Files/downloads/gnu/14.2.rel1/binrel/arm-gnu-toolchain-14.2.rel1-x86_64-arm-none-eabi.tar.xz
+          curl -fsSL --retry 3 -o /tmp/arm.tar.xz "$url"
+          mkdir -p /opt/arm && tar -C /opt/arm --strip-components=1 -xf /tmp/arm.tar.xz
+          echo /opt/arm/bin >> "$GITHUB_PATH"
+
+      - name: Build
+        run: |
+          arm-none-eabi-gcc --version | head -1
+          make -C firmware/mcu -j"$(nproc)"
+          size=$(stat -c %s firmware/mcu/build/mcuapp.bin)
+          echo "mcuapp.bin: $size of 65536 bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$size" -le 65536 ]
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mcuapp
+          path: firmware/mcu/build/mcuapp.bin
+          if-no-files-found: error
+
+  ssfirm:
+    # toolchain/build.sh is written for macOS, like the local builds.
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache sh-elf toolchain
+        id: toolchain
+        uses: actions/cache@v4
+        with:
+          path: toolchain/sh-elf
+          key: sh-elf-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('toolchain/build.sh', 'toolchain/patches/**') }}
+
+      - name: Build GCC 3.4.3 for sh-elf
+        if: steps.toolchain.outputs.cache-hit != 'true'
+        run: |
+          brew list automake >/dev/null 2>&1 || brew install automake
+          if ! toolchain/build.sh; then
+            tail -n 40 toolchain/build/*/make.log toolchain/build/*/configure.log 2>/dev/null
+            exit 1
+          fi
+
+      - name: Build
+        run: |
+          make -C firmware/saturn
+          echo "ssfirm.bin: $(stat -f %z firmware/saturn/ssfirm.bin) bytes" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ssfirm
+          path: firmware/saturn/ssfirm.bin
+          if-no-files-found: error
+
