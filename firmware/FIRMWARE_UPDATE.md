@@ -1,7 +1,7 @@
 # Updating the MCU app and ssfirm from the menu
 
 Status: implemented (2026-11-01), tested in the emulator only (`emu/fwtest.py`);
-not run on hardware. Item 6 of `todo.md` assumed this needed a bootloader
+not run on hardware. An earlier plan assumed this needed a bootloader
 design. It does not: on this cart both files are loaded from the SD card on
 every boot, so an update is a file replace, and nothing here erases or
 programs the MCU's flash, the bootloader or the SPI config.
