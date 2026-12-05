@@ -4,19 +4,7 @@ Now that I have fully embraced the era of AI slop-fest, I present to you, reader
 
 The main push for this firmware is translation. Kangaroo loads compiled `.lang` translation packs built with [roo.lang](https://github.com/savaughn/roo.lang). A pack sits next to a game on the SD card, where the menu lets you pick one, or goes in `/SAROO/TRANS` for a disc in the Saturn's own drive. A pack loads into the cartridge's RAM, so translated text doesn't have to fit the original's byte sizes. Packs can draw subtitles over video, replace text rendered into video, and replace in-game text. A pack adds its own code to the game, so a translated game is the one case where Kangaroo changes game code.
 
-[Kangaroo_000010.bmp](https://github.com/user-attachments/files/34410673/Kangaroo_000010.bmp)
-
-## Tested discs
-
-I have tested the following discs on hardware:
-
-- Wachenröder
-- Neon Genesis Evangelion (the first game)
-- Black/Matrix
-- Sega Rally Championship
-- Magic Knight Rayearth
-- Sakura Wars 2 (Sakura Taisen 2)
-- Grandia
+<img width="1302" height="1103" alt="Screenshot 2026-12-04 at 10 06 10 PM" src="https://github.com/user-attachments/assets/7c65ce96-3e9b-4114-bd38-19a0ca3d5d3e" />
 
 ## Translation packs
 
@@ -30,6 +18,10 @@ pressings of one disc, when you play from the Saturn's own drive. Name it
 disc's product ID, version and boot-sector CRC with each disc the pack lists,
 and tells the pack's code which one is in the drive.
 
+<img width="591" height="379" alt="Screenshot 2026-12-04 at 9 41 34 PM" src="https://github.com/user-attachments/assets/67a72f8e-7d61-45bb-89c8-7ffb4ffb98bc" />
+<img width="2560" height="1920" alt="snapshot-shown-saturn-2560x1920-2026-12-01-04-16-17" src="https://github.com/user-attachments/assets/67921c36-35ee-4d57-89f4-d56df278e986" />
+
+
 Some drawbacks:
 
 - **A pack for an SD-card game is tied to one disc image.** The loader checks
@@ -38,6 +30,19 @@ Some drawbacks:
   needs a pack next to each disc's `.cue`.
 - **A pack for a real disc must list that disc.** A disc whose boot sector
   matches none of the pack's entries boots untranslated.
+
+## Tested discs
+
+I have tested the following discs on hardware:
+
+- Wachenröder
+- Neon Genesis Evangelion (the first game)
+- Black/Matrix
+- Sega Rally Championship
+- Magic Knight Rayearth
+- Sakura Wars 2 (Sakura Taisen 2)
+- Grandia
+
 
 ## Installing
 
