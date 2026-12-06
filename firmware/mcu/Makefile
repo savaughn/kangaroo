@@ -7,7 +7,7 @@ GCCPORT := ../../mcu-gcc
 SAROO   := ../../SAROO/Firm_MCU
 DEPS    := $(GCCPORT)/deps
 BUILD   ?= build
-VERSION ?= 0.6
+VERSION ?= 0.7
 
 CROSS   = arm-none-eabi-
 CC      = $(CROSS)gcc
