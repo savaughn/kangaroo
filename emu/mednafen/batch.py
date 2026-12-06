@@ -37,12 +37,13 @@ import shutil
 import subprocess
 import sys
 import zipfile
+import os
 from pathlib import Path
 
 from PIL import Image, ImageStat
 
 HERE = Path(__file__).resolve().parent
-LIBRARY = Path('/Volumes/Backup20TB/Games/Redump - Sega - Saturn (2024-11-20)_')
+LIBRARY = Path(os.environ.get('SATURN_IMAGE_LIBRARY') or Path.home() / 'saturn-images')
 SCRATCH = Path.home() / 'saturn-scratch'
 PRESSES = ['20:start', '35:start', '50:start', '65:start', '80:start']
 # Our firmware authenticates the disc in 4.45 s, as the real drive does

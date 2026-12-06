@@ -82,8 +82,8 @@ This document lists every entry and its status on our firmware.
   - **unclear**: the source has no comment and the change doesn't
     identify itself. Listed as CD where SAROO's `saroocfg.txt` also gives
     the game CD delays (Gotha, Batman Forever).
-- **Disc**: Redump zip in `/Volumes/Backup20TB/Games/Redump - Sega - Saturn
-  (2024-11-20)_/`, matched by the product ID in the disc header (offset
+- **Disc**: disc image zip in the local image library
+  (`SATURN_IMAGE_LIBRARY`), matched by the product ID in the disc header (offset
   0x20 of the IP), with the header's area codes. Every disc whose ID
   matches the entry is listed.
 - **Emulator**: `emu/mednafen/batch.py` verdict, our CD block against

@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""Find and extract Saturn Redump ZIPs. Prints the resulting CUE path."""
+"""Find and extract Saturn disc image ZIPs. Prints the resulting CUE path.
+
+The ZIPs are looked for in the folder named by SATURN_IMAGE_LIBRARY
+(default ~/saturn-images)."""
 import argparse
+import os
 from pathlib import Path
 from zipfile import ZipFile
 
-LIBRARY = Path('/Volumes/Backup20TB/Games/Redump - Sega - Saturn (2024-11-20)_')
+LIBRARY = Path(os.environ.get('SATURN_IMAGE_LIBRARY') or Path.home() / 'saturn-images')
 SCRATCH = Path.home() / 'saturn-scratch'
 
 

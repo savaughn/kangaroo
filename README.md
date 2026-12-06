@@ -63,6 +63,10 @@ Download `mcuapp.bin`, `ssfirm.bin` and `SSMaster.rbf` from the
 are the firmware and go in the `SAROO` folder on the SD card. `SSMaster.rbf` is
 Kangaroo's FPGA bitstream, which you flash once from the Kangaroo menu.
 
+Kangaroo has run on one cartridge and one console. Before you install, copy
+your card's `SAROO` folder somewhere safe and keep SAROO's own `SSMaster.rbf`
+at hand: it is how you put the cartridge's FPGA back.
+
 ### A card that already runs SAROO
 
 1. In the card's `SAROO` folder, rename `mcuapp.bin` to `mcuapp_saroo.bin` and
@@ -73,7 +77,9 @@ Kangaroo's FPGA bitstream, which you flash once from the Kangaroo menu.
 4. Update the FPGA (below).
 
 Your games, saves and `saroocfg.txt` stay where they are. To go back to SAROO,
-delete Kangaroo's two files and give SAROO's their old names.
+delete Kangaroo's two files and give SAROO's their old names. If you flashed
+Kangaroo's bitstream, put SAROO's back as well: see
+[Going back to SAROO's bitstream](#going-back-to-saroos-bitstream).
 
 ### A blank card
 
@@ -112,6 +118,12 @@ once, after Kangaroo is on the card.
 
 This is the only step that changes the cartridge itself. The firmware files
 stay on the card.
+
+#### Going back to SAROO's bitstream
+
+Copy SAROO's own `SSMaster.rbf` into `/SAROO/update/` and start the
+cartridge on SAROO's firmware. When that file is there, SAROO's menu shows an
+entry that updates the FPGA. Run it, then power cycle the console.
 
 If you build from source on a Mac, `firmware/install.sh` does the copying for
 you: see [Building the firmware](#building-the-firmware).
