@@ -14,15 +14,20 @@ The main push for this firmware is translation. Kangaroo loads compiled `.lang` 
 
 ## Translation packs
 
-[roo.lang](https://github.com/savaughn/roo.lang) has my AI translations and
-the tools that build packs. It's easy to build your own pack with whatever
-language or translation you prefer.
+[roo.lang](https://github.com/savaughn/roo.lang) has the tools that build
+packs and my proof-of-concept AI translations. Those exist to show the
+firmware working and are not finished translations. It's easy to build your
+own pack with whatever language or translation you prefer.
 
-Since v0.6, one pack can cover every disc of a multi-disc game, or several
-pressings of one disc, when you play from the Saturn's own drive. Name it
-`<product-id>.lang` and put it in `/SAROO/TRANS`. The loader compares the
-disc's product ID, version and boot-sector CRC with each disc the pack lists,
-and tells the pack's code which one is in the drive.
+One pack can cover every disc of a multi-disc game, or several pressings of
+one disc. The pack lists each disc it serves. The loader compares the product
+ID, version and checksums with each entry, uses the first that matches, and
+tells the pack's code which one it is.
+
+For a disc in the Saturn's own drive, name the pack `<product-id>.lang` and
+put it in `/SAROO/TRANS`. For a game on the SD card, each entry has its own
+table of replaced sectors, and the sectors they share are stored once.
+roo.lang's `trans merge` joins packs built per pressing into one.
 
 <img width="591" height="379" alt="Screenshot 2026-12-04 at 9 41 34 PM" src="https://github.com/user-attachments/assets/67a72f8e-7d61-45bb-89c8-7ffb4ffb98bc" />
 <img width="2560" height="1920" alt="snapshot-shown-saturn-2560x1920-2026-12-01-04-16-17" src="https://github.com/user-attachments/assets/67921c36-35ee-4d57-89f4-d56df278e986" />
@@ -30,12 +35,13 @@ and tells the pack's code which one is in the drive.
 
 Some drawbacks:
 
-- **A pack for an SD-card game is tied to one disc image.** The loader checks
-  the product ID, version and checksums. A pack for another revision is not
-  used, and the game boots untranslated. A multi-disc game on the SD card
-  needs a pack next to each disc's `.cue`.
-- **A pack for a real disc must list that disc.** A disc whose boot sector
-  matches none of the pack's entries boots untranslated.
+- **A pack must list the disc or image it is used with.** The loader checks
+  the product ID, version and checksums against each entry in the pack. A disc
+  or image that matches none of them boots untranslated. A pack built for one
+  pressing lists only that one.
+- **A multi-disc game on the SD card needs a pack file next to each disc's
+  `.cue`.** A pack is found by the image's base name, so one pack that covers
+  every disc is copied once per disc, or chosen for each disc in the picker.
 
 ## Tested discs
 
@@ -118,6 +124,7 @@ you: see [Building the firmware](#building-the-firmware).
   next to the game's `.cue` or `.iso`, or in `/SAROO/TRANS/`. For a disc in the
   Saturn's own drive, it is `/SAROO/TRANS/<product-id>_<version>.lang`, then
   `/SAROO/TRANS/<product-id>.lang`, which can list several discs or pressings.
+  A pack for an SD-card game can list several too.
   The extension is the same for every language. The loader checks the product and
   version, the boot-sector and file CRCs and the entry bytes before it uses a
   pack. A pack that fails a check is not used, and the game boots untranslated.
@@ -143,10 +150,9 @@ you: see [Building the firmware](#building-the-firmware).
   menu. Pressed discs for the console's area and audio CDs go through the
   stock BIOS. Foreign discs and CD-Rs are loaded by the BIOS's own loader,
   with the JHL auth hack for CD-Rs. Hold a button at power-on to reach the
-  menu instead. Since v0.6 the menu sets up the drive the way the BIOS does
-  before it reads the disc's header (ECC and read retries) and restarts a read
-  that stops on an error. Sakura Wars 2 and Grandia, which failed this read
-  in v0.5, now boot.
+  menu instead. The menu sets up the drive the way the BIOS does before it
+  reads the disc's header (ECC and read retries) and restarts a read that
+  stops on an error.
 - **Drive-off cart boot (`cart_boot = 1`).** Boots an SD-card game so the
   console's CD drive stays silent after the reset. Set globally or per game
   in `saroocfg.txt`.

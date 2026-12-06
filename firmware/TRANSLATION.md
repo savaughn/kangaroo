@@ -51,6 +51,28 @@ pack before `BLOB` is copied. The `VARS` layout is in roo.lang
 `docs/MULTI_REVISION_PACKS.md`. The cartridge loader (`cartloader/`) does not
 read `VARS` and treats such a pack as variant 0 only.
 
+An SD image picks its variant the same way, without the menu's help, because
+the MCU reads the image itself. The whole identity check (product and version,
+IP CRC, first-read CRC, entry bytes) runs against the pack's own `MTCH` and
+`ENTR`, then against each `VARS` record in order. The first record that passes
+is used and its index is written to the variant word once `BLOB` is copied. No
+record passes: the pack is refused. Such a pack needs no `DISC` section.
+
+A `VMAP` section gives each variant its own run table and `XTND` count, so
+pressings whose files sit at different sectors share one pack. It holds one
+12-byte record per `VARS` record: the offset of that variant's run records
+within `FMAP`, the run count, and the number of sectors to append to track 1
+(0 for none). The replacement sectors stay in `FMAP` and runs of different
+variants may point at the same data. Only the selected variant's runs are
+checked and served. With `VMAP` the `XTND` section is not read. Without it
+every variant uses the plain `FMAP` table and the `XTND` section. A `VMAP`
+whose length is not 12 bytes per `VARS` record, or a table that does not fit
+in `FMAP`, refuses the pack. The verified-sector marker in
+`/SAROO/trans-verified` is named from the pack's path and the image's IP CRC,
+so each pressing is verified once. Markers written by older firmware are not
+found, and each pack is verified once more. `emu/vars_test.py` tests the
+physical-disc path and `emu/vmap_test.py` the SD-image variants and `VMAP`.
+
 Implementation: [mcu/trans.c](mcu/trans.c), its declarations in
 [mcu/fw.h](mcu/fw.h), and the existing boot/read/play integration in the MCU.
 The headless Mednafen runner supports `--pack` to test a supplied pack.

@@ -13,13 +13,15 @@ typedef struct { u32 magic, key, size, date_time, checksum, record_crc; } VERIFY
 static int verify_record(const char *path, const FILINFO *info, int write, u32 *checksum);
 
 typedef struct { u32 off, len; } SECTION;
-static SECTION mtch, blob, entr, cues, filesec, discsec, xtndsec, varssec;
+static SECTION mtch, blob, entr, cues, filesec, discsec, xtndsec, varssec, vmapsec;
 static int active;
 /* Stays open while a pack with replacement sectors is active. */
 static FIL pack_fp;
 static int pack_open;
 static DWORD pack_clmt[PACK_CLMT];
 static u32 pack_version, file_count;
+/* The run table's offset in FMAP, and the VARS record in use (0 without VARS). */
+static u32 run_tab, variant;
 /* FAD order. FILE records become one-sector runs, FMAP records map directly. */
 static u32 run_count, sector_total;
 static struct { u32 fad, count, data_off; } run_map[RUN_MAX];
@@ -31,6 +33,7 @@ static u16 entry_off;
 static u8 original[12];
 static u8 sector[2352];
 static void cue_word(u32 off, u32 v);
+static void blob_word(u32 off, u32 v);
 
 static u16 le16(const u8 *p) { return (u16)p[0] | ((u16)p[1]<<8); }
 static u32 le32(const u8 *p) { return (u32)le16(p) | ((u32)le16(p+2)<<16); }
@@ -98,6 +101,7 @@ void trans_reset(void)
 	memset(&discsec, 0, sizeof(discsec));
 	memset(&xtndsec, 0, sizeof(xtndsec));
 	memset(&varssec, 0, sizeof(varssec));
+	memset(&vmapsec, 0, sizeof(vmapsec));
 	disc_extend(0);
 	cue_count=0;
 	file_count=0;
@@ -129,7 +133,7 @@ static int file_record(u32 i, FILE_REC *r)
 		r->new_crc=le32(rec+8);
 		r->data_off=le32(rec+12);
 	}else{
-		if(!read_at(&pack_fp, filesec.off+4+i*20, rec, 20)) return 0;
+		if(!read_at(&pack_fp, filesec.off+run_tab+i*20, rec, 20)) return 0;
 		r->fad=le32(rec);
 		r->count=le32(rec+4);
 		r->data_off=le32(rec+8);
@@ -220,7 +224,10 @@ static int identity_ok(const u8 *m, const u8 *e, ENTRY *en, int cache)
  * disc_id_len is 16, or 20 when the menu also sent the IP CRC, in MTCH's byte order. The
  * pack's MTCH is tried first, then each record of a VARS section (one pack for several
  * pressings or discs): the first whose leading bytes equal the disc's is the one returned,
- * and its index goes to the variant word in the BLOB. */
+ * and its index goes to the variant word in the BLOB.
+ * An SD image picks its VARS record the same way, by the whole identity check. With a
+ * VMAP section each record has its own run table in FMAP and its own XTND count; the
+ * replacement sectors are shared. */
 static const u8 *disc_id;
 static int disc_id_len;
 
@@ -229,7 +236,7 @@ static int trans_open(const char *path, int list_only)
 	u32 started=now_us();
 	u8 hdr[12], row[12], m[56], *e=m+32, b[8], cr[8];
 	u32 file_size, count, version, blob_size, verified_crc=0xffffffffu, cached_crc=0;
-	u32 variant=0, vword=0xffffffffu;
+	u32 vword=0xffffffffu, xt=0;
 	FILINFO finfo;
 	ENTRY en;
 	int ok = -1;
@@ -249,7 +256,9 @@ static int trans_open(const char *path, int list_only)
 	file_size = f_size(&pack_fp);
 	fs_lock(); int stat_ok=f_stat(path,&finfo)==FR_OK; fs_unlock();
 	if(!stat_ok || finfo.fsize!=file_size) goto done;
-	int cached=verify_record(path,&finfo,0,&cached_crc);
+	int cached;
+	variant = 0;
+	run_tab = 4;
 	if(!read_at(&pack_fp, 0, hdr, sizeof(hdr)) || memcmp(hdr, "SRTR", 4) ||
 	   ((version=le16(hdr+4))!=1 && version!=2) || (count=le16(hdr+6))>SECTION_MAX ||
 	   file_size<12+count*12 || le32(hdr+8)!=file_size) goto done;
@@ -265,6 +274,7 @@ static int trans_open(const char *path, int list_only)
 		if(!memcmp(row, "DISC", 4)) discsec=s;
 		if(!memcmp(row, "XTND", 4)) xtndsec=s;
 		if(!memcmp(row, "VARS", 4)) varssec=s;
+		if(!memcmp(row, "VMAP", 4)) vmapsec=s;
 		/* Version 2 replaces FILE with FMAP; version 1 ignores FMAP as unknown. */
 		if(!memcmp(row, "FILE", 4)){
 			if(version!=1) goto done;
@@ -277,7 +287,6 @@ static int trans_open(const char *path, int list_only)
 	   !read_at(&pack_fp, blob.off, b, 8)) goto done;
 	if(le32(b)!=0x02800000u || (blob_size=le32(b+4))>PACK_MAX ||
 	   blob_size!=blob.len-8) goto done;
-	entry_fad = le32(e);
 	if(cues.len){
 		if(cues.len<8 || !read_at(&pack_fp, cues.off, cr, 8)) goto done;
 		cue_offset=le32(cr);
@@ -292,17 +301,46 @@ static int trans_open(const char *path, int list_only)
 			if(cue_map[i].start>=cue_map[i].end || !cue_map[i].id) goto done;
 		}
 	}
+	{
+		u32 n=0, i=0;
+		if(disc_id && discsec.len!=4) goto done;
+		if(varssec.len){
+			if(varssec.len<8 || !read_at(&pack_fp, varssec.off, cr, 8)) goto done;
+			vword=le32(cr);
+			n=le32(cr+4);
+			if(n>16 || varssec.len!=8+n*56 ||
+			   (vword!=0xffffffffu && (blob_size<4 || vword>blob_size-4))) goto done;
+		}
+		while(disc_id? memcmp(m, disc_id, disc_id_len) || !entry_ok(m, e, &en) :
+		      !identity_ok(m, e, &en, list_only)){
+			if(i>=n || !read_at(&pack_fp, varssec.off+8+i*56, m, 56)) goto done;
+			variant=i++;
+		}
+		if(vmapsec.len){
+			u8 v[12];
+			if(version==1 || vmapsec.len!=n*12 ||
+			   !read_at(&pack_fp, vmapsec.off+variant*12, v, 12)) goto done;
+			run_tab=le32(v);
+			file_count=le32(v+4);
+			xt=le32(v+8);
+		}else if(xtndsec.len){
+			if(xtndsec.len!=4 || !read_at(&pack_fp, xtndsec.off, cr, 4)) goto done;
+			xt=le32(cr);
+		}
+	}
+	entry_fad = en.fad;
 	if(filesec.len){
 		if(filesec.len<4 || !read_at(&pack_fp, filesec.off, cr, 4)) goto done;
-		file_count=le32(cr);
+		if(!vmapsec.len) file_count=le32(cr);
 		u32 rec_size = version==1? 16 : 20;
 		if(version==1){
 			if(file_count>256 || filesec.len<4+file_count*(16+2048)) goto done;
-		}else if(!file_count || file_count>RUN_MAX || filesec.len<4+file_count*20) goto done;
+		}else if(!file_count || file_count>RUN_MAX || run_tab>filesec.len ||
+		   file_count>(filesec.len-run_tab)/20) goto done;
 		for(u32 i=0; i<file_count; i++){
 			FILE_REC r;
 			if(!file_record(i, &r)) goto done;
-			u32 table_end=4+file_count*rec_size;
+			u32 table_end=run_tab+file_count*rec_size;
 			if(!r.count || r.data_off<table_end || r.data_off>filesec.len ||
 			   r.count>(filesec.len-r.data_off)/2048 || r.fad>0x1000000u ||
 			   r.count>0x1000000u || (entry_fad>=r.fad && entry_fad-r.fad<r.count))
@@ -322,29 +360,11 @@ static int trans_open(const char *path, int list_only)
 			run_count=i+1;
 		}
 	}
-	if(disc_id){
-		u32 n=0, i=0;
-		if(discsec.len!=4) goto done;
-		if(varssec.len){
-			if(varssec.len<8 || !read_at(&pack_fp, varssec.off, cr, 8)) goto done;
-			vword=le32(cr);
-			n=le32(cr+4);
-			if(n>16 || varssec.len!=8+n*56 ||
-			   (vword!=0xffffffffu && (blob_size<4 || vword>blob_size-4))) goto done;
-		}
-		while(memcmp(m, disc_id, disc_id_len)){
-			if(i>=n || !read_at(&pack_fp, varssec.off+8+i*56, m, 56)) goto done;
-			variant=i++;
-		}
-		if(!entry_ok(m, e, &en)) goto done;
-	}else if(!identity_ok(m, e, &en, list_only)) goto done;
-	entry_fad = en.fad;
 	/* XTND: sectors appended to track 1 (SD images only). Applied before the
 	 * runs are verified, so runs there check against zero-filled sectors. */
-	if(xtndsec.len){
-		u8 xb[4];
-		if(version==1 || disc_id || xtndsec.len!=4 || !read_at(&pack_fp, xtndsec.off, xb, 4)) goto done;
-		if(!list_only && disc_extend(le32(xb))) goto done;
+	if(xt){
+		if(version==1 || disc_id) goto done;
+		if(!list_only && disc_extend(xt)) goto done;
 	}
 	entry_off = en.off;
 	entry_addr = en.addr;
@@ -354,6 +374,7 @@ static int trans_open(const char *path, int list_only)
 		goto done;
 	}
 	sector_total=0;
+	cached=verify_record(path,&finfo,0,&cached_crc);
 	for(u32 i=0; !disc_id && i<file_count; i++){
 		FILE_REC r;
 		if(!file_record(i, &r)) goto done;
@@ -368,19 +389,16 @@ static int trans_open(const char *path, int list_only)
 		if(!read_at(&pack_fp, blob.off+8+pos, (void *)(TRANS_ADDR+pos), n)) goto done;
 		pos+=n;
 	}
+	/* All ones: a pack whose code doesn't ask which variant it is, or which boot. */
+	if(vword!=0xffffffffu) blob_word(vword, variant);
 	if(disc_id){
-		u32 word, v=1;
-		/* All ones: a pack whose code doesn't ask which boot it is, or which variant. */
+		u32 word;
 		if(!read_at(&pack_fp, discsec.off, &word, 4)) goto done;
 		memcpy((void *)MSG_ADDR, m, 56);
 		cue_offset = 0;
-		for(int k=0; k<2; k++){
-			if(word!=0xffffffffu){
-				if(blob_size<4 || word>blob_size-4) goto done;
-				cue_word(word, v);
-			}
-			word = vword;
-			v = variant;
+		if(word!=0xffffffffu){
+			if(blob_size<4 || word>blob_size-4) goto done;
+			blob_word(word, 1);
 		}
 		list_only = 1;
 	}
@@ -476,7 +494,8 @@ static int verify_record(const char *path, const FILINFO *info, int write, u32 *
 	char marker[48], temp[52];
 	VERIFY_REC rec;
 	UINT n=0;
-	u32 key=path_crc(path);
+	/* Per image, so a pack for several pressings is verified against each. */
+	u32 key=path_crc(path)+ip_crc();
 	strcpy(marker, VERIFY_DIR "/");
 	int prefix=strlen(marker);
 	for(int i=0; i<8; i++)
@@ -981,7 +1000,12 @@ void trans_patch_sector(u32 fad, u8 *raw)
 
 static void cue_word(u32 off, u32 v)
 {
-	volatile u8 *p=(volatile u8 *)(TRANS_ADDR+cue_offset+off);
+	blob_word(cue_offset+off, v);
+}
+
+static void blob_word(u32 off, u32 v)
+{
+	volatile u8 *p=(volatile u8 *)(TRANS_ADDR+off);
 #ifdef SAROO_HOST
 	p[1]=v>>24; p[0]=v>>16; p[3]=v>>8; p[2]=v;
 #else
