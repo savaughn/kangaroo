@@ -2,7 +2,7 @@
 # Needs the sh-elf GCC 3.4.3 toolchain from ../../toolchain.
 
 TOOLCHAIN ?= ../../toolchain/sh-elf/bin
-VERSION   ?= 0.7
+VERSION   ?= 0.8
 CC      = $(TOOLCHAIN)/sh-elf-gcc
 AS      = $(TOOLCHAIN)/sh-elf-as
 OBJCOPY = $(TOOLCHAIN)/sh-elf-objcopy
