@@ -186,8 +186,7 @@ you: see [Building the firmware](#building-the-firmware).
   Saves are `/SAROO/BACKUP/<product id>/NAME.BUP` files. System-memory routing
   preserves RAM-cart modes.
 - **Limits.** BIOS 1.03 cannot use the SD system-memory hook, and `rom:` games
-  keep console memory. The global setting and physical-disc saves need console
-  validation. A power cut during a system-memory save can damage that game's
+  keep console memory. A power cut during a system-memory save can damage that game's
   slot. Details are in [`firmware/SD_SAVES.md`](firmware/SD_SAVES.md) and
   [`firmware/fpga/SAVES.md`](firmware/fpga/SAVES.md).
 
