@@ -65,6 +65,13 @@ fetch https://sourceware.org/pub/newlib/$NEWLIB.tar.gz \
 
 extract $BINUTILS.tar.bz2  $BINUTILS binutils-2.15-clang.patch
 extract gcc-core-3.4.3.tar.bz2 $GCC  gcc-3.4.3-darwin-arm64.patch
+# Skip fixincludes. Its self-test compiles regexes for HP-UX headers that
+# macOS 15's regex library rejects ("Regular expression too big"), and a
+# newlib cross compiler has no system headers for it to fix. The top-level
+# Makefile clears MAKEOVERRIDES, so STMP_FIXINC= on the make command line
+# would not reach gcc/; blank it in gcc/Makefile.in instead.
+sed -i '' 's/^STMP_FIXINC = @STMP_FIXINC@$/STMP_FIXINC =/' "$SRC/$GCC/gcc/Makefile.in"
+grep -q '^STMP_FIXINC =$' "$SRC/$GCC/gcc/Makefile.in"
 extract $NEWLIB.tar.gz     $NEWLIB   newlib-1.12.0-makedoc.patch
 
 # newlib is built in-tree with gcc so libc.a comes out of one build.
