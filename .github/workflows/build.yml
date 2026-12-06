@@ -91,6 +91,9 @@ jobs:
         run: |
           brew list automake >/dev/null 2>&1 || brew install automake
           if ! toolchain/build.sh; then
+            echo "::group::error lines"
+            grep -n -A4 'error:' toolchain/build/*/make.log | head -n 80 || true
+            echo "::endgroup::"
             tail -n 40 toolchain/build/*/make.log toolchain/build/*/configure.log 2>/dev/null
             exit 1
           fi
