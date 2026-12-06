@@ -14,9 +14,10 @@ The main push for this firmware is translation. Kangaroo loads compiled `.lang` 
 
 ## Translation packs
 
-[roo.lang](https://github.com/savaughn/roo.lang) has my AI translations and
-the tools that build packs. It's easy to build your own pack with whatever
-language or translation you prefer.
+[roo.lang](https://github.com/savaughn/roo.lang) has the tools that build
+packs and my proof-of-concept AI translations. Those exist to show the
+firmware working and are not finished translations. It's easy to build your
+own pack with whatever language or translation you prefer.
 
 Since v0.6, one pack can cover every disc of a multi-disc game, or several
 pressings of one disc, when you play from the Saturn's own drive. Name it
